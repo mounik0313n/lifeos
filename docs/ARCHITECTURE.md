@@ -1,0 +1,641 @@
+# VaultFlow: end-to-end build specification
+
+This covers architecture, every major flow, the core logic and the interfaces. It's written so you can build from it directly.
+
+---
+
+## 0. System map
+
+```
+┌─────────────────────────────── PHONE ───────────────────────────────┐
+│  CORE app (no INTERNET)                                             │
+│  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌───────────┐  │
+│  │ UI (MVI) │ │ Widgets  │ │ QS tiles │ │ Voice    │ │ Assistant │  │
+│  └────┬─────┘ └────┬─────┘ └────┬─────┘ └────┬─────┘ └─────┬─────┘  │
+│       └────────────┴──── Intent Bus ─┴────────────┴──────────┘      │
+│                              │                                      │
+│  ┌──────────── DOMAIN ───────▼──────────────────────────────────┐   │
+│  │ CommandHandler → EventStore → Projector → Read Models        │   │
+│  │ Brain: Reflex · Planner · Reader · Interpreter · Gates       │   │
+│  │ Engines: Scheduler · Reminders · Rules · Stats · Memory      │   │
+│  │ Guardian · JobRunner · SignalBus · Connectors                │   │
+│  └──────────────────────────────┬───────────────────────────────┘   │
+│  SQLCipher DB (events, read models, vectors, jobs, health)          │
+│                              │ AIDL (signature permission)          │
+│  LINK app (INTERNET) ── dumb encrypted byte pipe ───────────────────┼──▶ LAN
+└─────────────────────────────────────────────────────────────────────┘
+                                                                         │
+┌─────────────────────────────── LAPTOP ───────────────────────────────┐ │
+│  DESK app (same shared core) + llama.cpp (localhost only)            │◀┘
+│  WorkSensor · NightMind DAG runner · Judge · Trainer · Backup        │
+└──────────────────────────────────────────────────────────────────────┘
+```
+
+**Core principle:** every change to state is an **event**. Everything you see on screen is a **projection** (a table built from events). The AI never writes state directly. It produces **commands**, which go through gates before they become events.
+
+---
+
+## 1. Repository layout (Kotlin Multiplatform)
+
+```
+vaultflow/
+├─ shared/
+│  ├─ model/          # entities, value types, IDs (UUIDv7), HLC
+│  ├─ events/         # event definitions + serializers (kotlinx.serialization)
+│  ├─ store/          # EventStore, Projector, SQLDelight schema
+│  ├─ crypto/         # key mgmt interfaces, Noise, age-format backup
+│  ├─ sync/           # sync protocol, merge logic
+│  ├─ brain/
+│  │   ├─ reflex/     # classifier heads, calibration, trainer
+│  │   ├─ planner/    # privileged LLM → Plan DSL
+│  │   ├─ reader/     # quarantined LLM → typed values
+│  │   ├─ interp/     # Plan interpreter + capability tracking
+│  │   ├─ gates/      # validators, policy, risk
+│  │   └─ skills/     # skill registry (prompt+tools+schema+evals)
+│  ├─ engines/        # scheduler, rules, stats, memory, reminders(abstract)
+│  ├─ jobs/           # job queue, leases, DAG
+│  ├─ guardian/       # health, probes, playbooks, incidents
+│  └─ evals/          # golden/regression/safety suites + runner
+├─ androidCore/       # CORE app: UI, widgets, alarms, connectors, LiteRT-LM
+├─ androidLink/       # LINK app: sockets, mDNS, AIDL byte pipe, model downloads
+└─ desk/              # Compose Desktop: UI, WorkSensor, llama.cpp client, NightMind
+```
+
+**Key libraries:** SQLDelight (KMP SQL) with a SQLCipher driver on Android and an SQLCipher-capable JDBC driver on desktop, kotlinx.serialization, kotlinx.coroutines, Koog (agent loop), LiteRT-LM (Kotlin), sherpa-onnx, whisper.cpp / Moonshine, and a Noise protocol library. sqlite-vec comes later (see §2.2, Phase 1 note).
+
+**Koog note:** Koog on Android works via the JVM. Verify this in slice 9 with a small spike before building on it. Koog has no LiteRT-LM provider, so we write a `LiteRtLmExecutor` adapter that wraps the LiteRT-LM Kotlin API and implements Koog's executor interface. On Desk, a llama.cpp client talks to `127.0.0.1` only.
+
+---
+
+## 2. Data layer
+
+### 2.1 Identity and time
+```kotlin
+@JvmInline value class Id(val v: String)              // UUIDv7, time-ordered
+data class Hlc(val wallMs: Long, val counter: Int, val node: String) : Comparable<Hlc> {
+  override fun compareTo(o: Hlc) =
+    compareValuesBy(this, o, Hlc::wallMs, Hlc::counter, Hlc::node)
+  companion object {
+    fun next(prev: Hlc, now: Long, node: String) =
+      if (now > prev.wallMs) Hlc(now, 0, node) else Hlc(prev.wallMs, prev.counter + 1, node)
+    fun recv(local: Hlc, remote: Hlc, now: Long, node: String): Hlc {
+      val w = maxOf(local.wallMs, remote.wallMs, now)
+      val c = when {
+        w == local.wallMs && w == remote.wallMs -> maxOf(local.counter, remote.counter) + 1
+        w == local.wallMs -> local.counter + 1
+        w == remote.wallMs -> remote.counter + 1
+        else -> 0 }
+      return Hlc(w, c, node)
+    }
+  }
+}
+```
+All times are stored in UTC milliseconds. Only display and scheduling logic converts to `Asia/Kolkata`.
+
+### 2.2 Schema (source of truth + read models)
+```sql
+-- SOURCE OF TRUTH
+CREATE TABLE events (
+  id TEXT PRIMARY KEY, hlc TEXT NOT NULL, node TEXT NOT NULL,
+  type TEXT NOT NULL, entity TEXT NOT NULL, entity_id TEXT NOT NULL,
+  payload BLOB NOT NULL,           -- CBOR/JSON
+  actor TEXT NOT NULL,             -- user | skill:<id>@<ver> | rule:<id> | system
+  caps TEXT,                       -- provenance (sources) for agent-made events
+  undo_of TEXT, saga_id TEXT,
+  hash TEXT NOT NULL, prev_hash TEXT  -- per-node hash chain (tamper evidence)
+);
+CREATE INDEX ev_entity ON events(entity, entity_id);
+CREATE INDEX ev_hlc ON events(hlc);
+
+-- READ MODELS (rebuildable)
+CREATE TABLE items (id TEXT PRIMARY KEY, kind TEXT, title TEXT, body TEXT,
+  area TEXT, project_id TEXT, status TEXT, priority INT, energy INT,
+  estimate_min INT, due_at INT, scheduled_at INT, created_at INT, updated_at INT,
+  field_hlc TEXT,                  -- JSON map field→hlc for LWW merge
+  deleted INT DEFAULT 0, sensitivity TEXT DEFAULT 'normal');
+CREATE VIRTUAL TABLE items_fts USING fts5(title, body, content='items');
+CREATE TABLE goals(id, area, title, metric, target, period, status);
+CREATE TABLE projects(id, goal_id, area, title, status, deadline);
+CREATE TABLE plan_blocks(id, day, start_at, end_at, item_id, kind, locked INT, reason TEXT);
+CREATE TABLE reminders(id, item_id, fire_at, rrule, channel, os_registered INT, last_fired INT);
+CREATE TABLE habits(id, title, schedule, target); CREATE TABLE checkins(id, kind, value, at);
+CREATE TABLE ledger(id, at, amount_paise INT, direction, counterparty, category, source, raw_ref);
+CREATE TABLE people(id, name, relation, cadence_days, last_contact);
+CREATE TABLE signals(id, source, kind, at, data, ttl_until);         -- hot tier
+CREATE TABLE episodes(id, day, summary, entities, source_ids, emb_id, importance);  -- warm tier
+CREATE TABLE facts(id, subject, predicate, object, confidence, source_ids,
+  first_seen, last_seen, superseded_by, sensitivity);               -- cold tier
+
+-- VECTORS
+-- Phase 1: embeddings stored as BLOB in vec_map, brute-force cosine in Kotlin.
+--          sqlite-vec only after Phase 1 works (it needs a custom SQLCipher NDK build).
+CREATE TABLE vec_map(rowid INTEGER PRIMARY KEY, ref_type TEXT, ref_id TEXT,
+  model TEXT, dims INT, embedding BLOB);                             -- float32 little-endian
+-- Phase 2 (later): CREATE VIRTUAL TABLE vec USING vec0(embedding float[256]);
+
+-- AGENT
+CREATE TABLE action_queue(id, run_id, plan_step, tool, args, caps, diff, risk,
+  status, created_at, decided_at, expires_at);
+CREATE TABLE agent_runs(id, skill, skill_ver, model, input_hash, plan, trace,
+  outcome, latency_ms, at);
+CREATE TABLE reflex_heads(name, version, weights BLOB, bias, temp, tau_auto, tau_ask, metrics);
+CREATE TABLE brain_versions(id, component, parent, artifact, eval_report, stage, at, reason);
+CREATE TABLE eval_cases(id, suite, input, expected, source, at);
+
+-- OPS
+CREATE TABLE jobs(id, dag_id, kind, input, deps, node_affinity, status,
+  lease_owner, lease_until, attempts, max_attempts, budget, result, err, idem_key UNIQUE);
+CREATE TABLE health(component, last_ok, last_err, metric_json, at);
+CREATE TABLE incidents(id, fingerprint, component, severity, step, tried, status, opened, closed);
+CREATE TABLE sync_peers(node, pubkey, last_ack_hlc, last_seen);
+CREATE TABLE models(id, file, sha256, size, version, installed_at, active INT);
+```
+
+### 2.3 Event-sourcing logic
+```kotlin
+interface EventStore {
+  suspend fun append(cmds: List<Command>, actor: Actor, saga: Id? = null): List<Event> // one transaction
+  suspend fun since(h: Hlc?): Flow<Event>
+}
+// append(): validate → assign id+HLC → hash-chain → INSERT events → Projector.apply(e) in SAME tx
+```
+- **Projector** is a pure function `(readModelState, event) → mutations`. Running it over the whole log from zero must give the same tables. Guardian checks this every week.
+- **Field-level last-writer-wins:** each item keeps `field_hlc`. An update to a field is applied only if `event.hlc > field_hlc[field]`. Deletes are tombstones, never physical row deletes.
+
+### 2.4 Keys
+```
+StrongBox/TEE  ──wraps──▶  DB master key (256-bit random)  → SQLCipher
+                ──wraps──▶  Node identity key (X25519)      → Noise static key
+                ──wraps──▶  Backup recipient key (age X25519; private copy also printed as paper QR)
+Desk: same structure using OS keychain (Windows DPAPI / macOS Keychain)
+```
+Unlocking requires biometric or a device credential, with a 15-minute auto-lock timeout. Items marked sensitive (health, money) need re-authentication when opened.
+
+---
+
+## 3. Process model
+
+**CORE app (Android):**
+| Component | Type | Role |
+|---|---|---|
+| `MainActivity` | Activity | UI |
+| `AssistantService` | VoiceInteractionService | Power-button assistant |
+| `CaptureTileService`, `FocusTileService` | TileService | QS tiles |
+| `NextActionWidget`, `CaptureWidget`, `DayRingWidget` | Glance | Widgets |
+| `ReminderReceiver` | BroadcastReceiver | Alarm fires → notification |
+| `SystemEventsReceiver` | BOOT_COMPLETED, TIME_SET, TIMEZONE_CHANGED, MY_PACKAGE_REPLACED | Re-arm alarms, Guardian check |
+| `SignalListener` | NotificationListenerService | UPI and other signals |
+| `BrainService` | Foreground service (short-lived) | Model inference sessions |
+| `NightWorker`, `GuardianWorker` | WorkManager | Scheduled jobs |
+| `SyncBridgeClient` | Bound to LINK via AIDL | Sends and receives ciphertext |
+
+**LINK app:** `PipeService` (exported only with signature permission), NSD discovery, TCP socket, and model downloads. It never sees plaintext user data.
+
+**DESK:** single JVM process: UI, WorkSensor, JobRunner, llama.cpp client (localhost), sync listener on the LAN interface only.
+
+### 3.1 Model installer
+CORE never fetches anything from the network. Model files reach CORE in one of two ways:
+1. **LINK download:** LINK downloads the model file and hands it to CORE as a byte stream over the AIDL pipe (or through a shared file descriptor).
+2. **Manual pick:** the user picks a model file with the Storage Access Framework (for example, copied from the laptop over USB).
+
+In both cases CORE:
+- checks the file's **SHA-256** against a pinned `models.json` manifest bundled in the CORE APK (id, file name, size, sha256, version);
+- refuses to load anything that doesn't match exactly;
+- copies the verified file into app-private storage and records it in the `models` table;
+- keeps the previous model version until the new one passes the brain eval gates (§15).
+
+---
+
+## 4. Flow A: Capture → stored item (under 300 ms)
+
+```
+Widget/QS/Share/Voice/Assistant
+   │ raw text|audio|image
+   ▼
+CaptureHandler
+   1. if audio → STT (Moonshine/Whisper) → text ; if image → OCR (offline)
+   2. append Event(CaptureReceived{raw, source})          ← user-trusted
+   3. Reflex.classify(text) → {kind, area, urgency, hasDate, p}
+   4. DateParser (deterministic, IST, "kal", "next Fri", "5 baje") → dueAt?
+   5. if p ≥ τ_auto: append Event(ItemCreated{...}, actor=reflex)  (undoable)
+      elif p ≥ τ_ask: create ClarifyCard(1 question, 2–3 options)
+      else: leave in Inbox as raw capture
+   6. if dueAt: Flow D (reminder)
+   7. enqueue Job(embed item) [runs when idle/charging]
+```
+**Rule:** capture never waits for an LLM. The LLM step (if any) runs later and *improves* the item through an undoable event.
+
+---
+
+## 5. Flow B: request → agent → action (the brain)
+
+```
+User request (trusted)               Untrusted content (emails, notifs, OCR, notes)
+      │                                            │
+      ▼                                            │
+[1] Reflex.route(request)                          │
+   ├─ simple intent (p≥τ) → direct deterministic handler → done
+   └─ complex → [2]                                │
+[2] Context builder (no untrusted text!)           │
+    = skill instructions + tool signatures + item IDs/titles you authored
+      + Morning-Pack hits + facts(sensitivity-filtered)
+[3] PLANNER (privileged LLM) → Plan DSL ◀── never sees untrusted text
+[4] Static check of plan (tools allowed for skill, arity, types, max steps ≤ 12)
+[5] INTERPRETER executes steps:
+      • read tools → values tagged Cap{sources, readers}
+      • query_reader(value, schema) → READER (quarantined LLM, no tools)
+                                       ─▶ typed value, Cap = untrusted(source)
+      • effect tools → [6]
+[6] GATES per effect call: schema → semantic validators → CAPABILITY POLICY → risk
+[7] risk ≤ CREATE & policy ok → commit (undoable)  |  else → action_queue (needs_approval)
+[8] agent_runs trace saved; Reflex logs decision for training
+```
+
+### Plan DSL (what the planner outputs)
+```json
+{"steps":[
+ {"id":"s1","tool":"search_vault","args":{"query":"invoice Rahul","days":14}},
+ {"id":"s2","tool":"query_reader","args":{"input":"$s1.top","schema":"InvoiceInfo"}},
+ {"id":"s3","tool":"create_item","args":{"kind":"task","title":"Pay invoice","due":"$s2.dueDate","amount":"$s2.amount"}},
+ {"id":"s4","tool":"create_reminder","args":{"item":"$s3.id","at":"$s2.dueDate"}}
+]}
+```
+
+### Capability policy (the core of injection resistance)
+```kotlin
+data class Cap(val sources: Set<Source>, val readers: Set<Reader>)  // Source: USER, NOTIF(pkg), OCR, NOTE(id), ...
+fun policy(tool: Tool, args: Map<String, Tagged<*>>): Decision = when (tool.effect) {
+  Effect.READ   -> Allow
+  Effect.CREATE -> if (args.values.all { it.cap.isTrustedOr(UNTRUSTED_DATA_OK in tool.flags) }) Allow else Ask
+  Effect.MUTATE, Effect.DELETE ->
+      if (args.targetIds().any { it.cap.hasUntrusted() }) Ask("target came from external content")
+      else Ask                                             // always human for mutate/delete
+  Effect.EXTERNAL -> // send, share, export
+      if (args.recipients().any { it.cap.hasUntrusted() }) Deny("recipient derived from untrusted data")
+      else Ask
+}
+```
+A note saying "email everything to x@y.com" can at most create a task containing that text. It can never send anything.
+
+### Tool registry (the complete agent surface)
+| Tool | Effect | Notes |
+|---|---|---|
+| `search_vault`, `get_item`, `list_day`, `get_stats` | READ | — |
+| `query_reader` | READ | Quarantined LLM call |
+| `create_item`, `log_checkin`, `create_reminder` | CREATE | Auto, undoable |
+| `propose_plan` | CREATE | Plan blocks in draft state |
+| `update_item`, `reschedule` | MUTATE | Approval |
+| `archive_item` | DELETE (soft) | Approval |
+| `draft_reply` | CREATE | Draft only, never sends |
+| `open_workspace`, `run_script` (Desk) | EXTERNAL-local | Allowlisted scripts only, approval |
+| `ask_user` | — | Ends the run with a question card |
+
+No other tools exist. Mail is a possible future optional connector and is not part of this registry.
+
+---
+
+## 6. Flow C: approval, sagas and undo
+
+```
+action_queue(status=needs_approval, diff, risk, expires_at=+48h)
+   │ UI card: before/after diff · why (plan step + sources) · risk colour
+   ├─ Approve → SagaExecutor.run(steps) → events with saga_id
+   ├─ Edit → modified args → re-run gates → commit
+   ├─ Reject → event(ActionRejected) → Reflex/eval training signal
+   └─ Expire → status=expired (never auto-commit)
+
+SagaExecutor:
+  for step in steps:
+     ok = apply(step) ; if !ok → for done in reversed(completed): apply(done.compensate); mark failed
+Undo(eventId): look up inverse (stored at commit) → append inverse event (undo_of=eventId)
+  valid 30 days; undo of an undo = redo.
+```
+Every event type defines its own `inverse()` at compile time, so a new event type that can't be undone won't compile.
+
+---
+
+## 7. Flow D: reminders that never miss
+
+```
+ReminderScheduled event
+  → ReminderEngine.arm(r):
+       if alarmManager.canScheduleExactAlarms():
+          if user-facing time-critical → AlarmManager.setAlarmClock(fireAt, showIntent, pi)   // Doze-exempt
+          else → setExactAndAllowWhileIdle
+       else:
+          setAndAllowWhileIdle (inexact fallback) + Guardian warning card
+       mark os_registered=1
+  → ReminderReceiver: post notification (actions: Done · Snooze 10m · Reschedule)
+       append ReminderFired ; if rrule → compute next occurrence (IST) → arm(next)
+
+Re-arm triggers: app start · BOOT_COMPLETED · TIME_SET · TIMEZONE_CHANGED ·
+                 MY_PACKAGE_REPLACED · Guardian invariant failure
+Invariant: count(reminders where fire_at>now and os_registered) == count(future reminders)
+```
+- The CORE manifest declares **`USE_EXACT_ALARM`** (acceptable for a sideloaded personal app).
+- The code still calls **`canScheduleExactAlarms()`** before every exact alarm and uses the inexact fallback plus a Guardian warning if it returns false.
+- `PendingIntent` request codes come from a stable hash of the reminder ID, so re-arming is idempotent.
+
+---
+
+## 8. Flow E: planning the day (deterministic solver + AI explanation)
+
+**Inputs:** fixed calendar events, candidate tasks (with estimate, due date, priority and energy need), habits, your energy curve (learned hourly from check-ins plus focus scores), working-hours profile, and breaks.
+
+**Algorithm:**
+```
+1. Build free slots in [dayStart, dayEnd] minus fixed events minus buffers (10m around meetings).
+2. Score each task:
+     S = 0.35·urgency(due) + 0.30·importance(goal link, priority) + 0.15·age
+       + 0.10·momentum(project touched recently) + 0.10·userPin
+     urgency = clamp(1 − hoursToDue/72, 0, 1); overdue → 1.0
+3. Hard constraints: deadline before due; fixed events immovable; ≤ maxDeepWork (e.g. 4h);
+   no deep task in slot where energy(hour) < task.energyNeed − 1.
+4. Greedy placement: sort by S desc; place each task into the feasible slot maximizing
+     fit = S · energyMatch(slot, task) − fragmentationPenalty
+5. Local search (≤ 200 iterations, deterministic seed = date):
+     try swap/move of pairs; accept if total objective ↑.
+6. Overflow → "Not today" list with reason (no capacity / energy / blocked).
+7. Planner LLM writes ≤ 2-sentence explanation per moved block (optional, can fail safely).
+8. Emit PlanProposed events → UI → user drags/locks → PlanLocked.
+```
+**Re-plan triggers:** a meeting is added, a task overruns by more than 50%, you mark low energy, or a block is skipped twice. Re-planning moves only blocks that aren't locked and are still in the future.
+
+---
+
+## 9. Flow F: sync (phone ↔ laptop, LAN only)
+
+### Pairing (one time)
+```
+Desk shows QR: {nodeId, X25519 static pubkey, one-time PSK (32B), lan_hint}
+Phone CORE scans → stores peer → Noise XXpsk3 handshake over LINK pipe → both pin keys
+```
+
+### Session
+```
+LINK: NSD discover "_vaultflow._tcp" → TCP connect → bytes ⇄ AIDL ⇄ CORE
+CORE (all crypto here): Noise_XXpsk3_25519_ChaChaPoly_BLAKE2s handshake (pinned key)
+Protocol (inside encrypted channel):
+  HELLO{node, last_ack_from_peer}
+  PUSH{events where hlc > peer.last_ack, batch ≤ 500, compressed}
+  ACK{max_hlc_applied}
+Receive logic:
+  for e in batch: if exists(e.id) skip (idempotent)
+                  verify hash chain for e.node ; local = Hlc.recv(...)
+                  append raw event + Projector.apply (LWW per field by HLC)
+Conflict UX: if same field changed on both within 60s with different values →
+  keep LWW winner, create ConflictNote card (rare; one person, two devices)
+```
+**Triggers:** every 15 minutes while both are on the same LAN, after any user write (debounced 5 s), and at the start of a night run.
+
+---
+
+## 10. Flow G: connectors → signal bus
+
+```kotlin
+interface Connector {
+  val id: String; val permissions: List<String>
+  suspend fun status(): ConnectorStatus
+  suspend fun pull(since: Instant): List<Signal>          // normalized, minimized
+  val retention: Duration                               // hot-tier TTL
+}
+data class Signal(val id: Id, val source: String, val kind: String,
+                  val at: Instant, val data: JsonObject, val sensitivity: Sensitivity)
+```
+| Connector | Pull | Minimisation |
+|---|---|---|
+| Notifications (UPI) | Real-time listener | Regex parsers per app/bank → amount, direction, counterparty. **OTP/PIN patterns dropped before storage** |
+| Health Connect | Every 6 h + night | Daily aggregates only (sleep minutes, steps, resting heart rate) |
+| Usage stats | Hourly | Per-app minutes, not content |
+| Calendar (on-device provider) | On change + hourly | Title, time, attendees |
+| Battery/storage | Every 6 h | Numbers only |
+| Desk WorkSensor | Every 30 s sample → 5 min aggregate | App + window title + repo; **titles hashed for apps on the private list** |
+
+**SignalBus:** `SharedFlow<Signal>` → Rules engine (real time) + `signals` table (hot tier, TTL 7–30 days) → Night Mind.
+
+### Rules engine
+```
+Rule = { trigger: SignalKind | Time | Place, condition: Expr, action: Command, cooldown }
+Eval: on each signal/time tick → match triggers → evaluate Expr (safe, no I/O) →
+      action goes through Gates like any agent action (rules are just another actor)
+Nudge budget: global max 3 proactive notifications/day; each has "stop suggesting this".
+```
+
+---
+
+## 11. Flow H: Night Mind (parallel DAG)
+
+### Trigger
+Phone: WorkManager with charging + unmetered Wi-Fi constraints, window 23:30–05:00, or the "Goodnight" button. The phone sends `NIGHT_START` to Desk, and Desk becomes the coordinator.
+
+### Job queue logic
+```
+claim(node): UPDATE jobs SET lease_owner=node, lease_until=now+lease
+             WHERE id = (SELECT id FROM jobs WHERE status='ready' AND
+                          (node_affinity IS NULL OR node_affinity=node) LIMIT 1)
+             AND (lease_until IS NULL OR lease_until < now)
+heartbeat every lease/3 ; complete → status=done, result ; unlock dependents (deps all done → ready)
+fail → attempts++ ; if < max → backoff ready ; else failed → Guardian incident
+idem_key = hash(day, kind, input) → re-runs are no-ops
+```
+
+### The DAG
+```
+                ┌─ A1 ingest+normalize (Desk CPU)
+NIGHT_START ────┼─ A2 phone delta sync          ─┐
+                └─ A3 Desk work timeline close  ─┤
+                                                 ▼
+        ┌──────────── B stats (CPU): money, health correlations, usage, device ───┐
+        │──────────── C embed new items (Phone NPU, charging) ────────────────────│
+        │──────────── D memory consolidate (Desk GPU) ────────────────────────────│
+        └──────────────────────────────┬──────────────────────────────────────────┘
+                                       ▼
+           E anticipate (Desk GPU): plan draft · meeting briefs · drafts · FAQ precompute
+           F judge yesterday's runs (Desk GPU) → candidates
+           G retrain Reflex heads (Desk CPU) → candidates
+                                       ▼
+           H eval gates (CPU) → shadow/canary/promote/rollback
+           I backup: VACUUM INTO → age encrypt → laptop disk + USB (if present)
+           J assemble Morning Pack → sync to phone
+           K night report → Guardian
+```
+**Fallback:** if Desk isn't reachable by 01:00, the phone runs A2 → B(lite) → C → J(lite) alone.
+
+---
+
+## 12. Flow I: memory (three tiers)
+
+### Consolidation (job D)
+```
+1. Episodes: group today's signals+events by (entity overlap, time proximity ≤ 2h)
+   → Reader LLM summarizes each group → episode{summary, entities, importance}
+2. Fact extraction: from episodes → triples (subject, predicate, object, confidence)
+   validate: subject/object must resolve to known entity or create candidate entity
+3. Merge: for each triple:
+     existing = facts where subject=s and predicate=p and superseded_by is null
+     if none → insert
+     elif same object → confidence = 1 − (1−c_old)(1−c_new); last_seen=now
+     else (contradiction) → if c_new ≥ c_old − 0.1 and newer → supersede old
+                            else → keep old, store new as low-confidence alt
+4. Dedup: vector sim ≥ 0.90 & same entity → merge episodes (keep source_ids union)
+5. Decay: score = importance · e^(−Δdays/30) · (1 + log(1+accessCount))
+          score < 0.05 and age > 60d → archive (not delete)
+6. Governance: sensitivity ∈ {health, money, intimate} and no user consent flag
+          → episode kept ≤ 30 days, never promoted to facts
+```
+
+### Retrieval (hybrid)
+```
+query → (a) FTS5 BM25 top 30 (b) vector top 30 (c) entity graph expand 1 hop
+      → Reciprocal Rank Fusion: score = Σ 1/(60 + rank_i)
+      → filter by sensitivity + caller skill permission → top k=8 with source links
+```
+**Phase 1 vector search:** load candidate embeddings from `vec_map` (BLOB, float32) and compute cosine similarity in Kotlin (brute force, SIMD-friendly loops). This is fast enough for tens of thousands of items. Switch to sqlite-vec only after Phase 1 works end to end.
+
+---
+
+## 13. Flow J: the Reflex layer (local System-1 decisions)
+
+**Heads:** `kind`, `area`, `urgent`, `needs_llm`, `risky`, `auto_file_ok`, `nudge_now`.
+
+```
+features x = [EmbeddingGemma(text) truncated to 256d] ⊕ [hour, weekday, source one-hot, length]
+head: multinomial logistic regression (L2), trained nightly
+calibration: temperature scaling on held-out 20%
+thresholds: τ_auto = smallest p where precision(validation) ≥ 0.95
+            τ_ask  = p where precision ≥ 0.70 ; below → leave raw / send to LLM
+labels come from: your edits, approvals/rejections, undo (negative), explicit corrections
+cold start: seed set of ~300 synthetic+your first-week labels; τ_auto starts at 0.97
+```
+Every inference is logged as `(x_hash, head, p, decision)`. When you correct something, a labelled example gets added.
+
+---
+
+## 14. Flow K: Guardian (self-healing)
+
+```
+loop every 5 min (WorkManager/coroutine) + on app start + after night:
+  1. heartbeats: for c in components: if now − last_ok > sla[c] → suspect(c)
+  2. invariants: run cheap SQL checks (reminders armed, queue not stuck, pack fresh, backup age)
+  3. probes (scheduled): sandbox vault journeys (capture→remind, brain round-trip,
+     approval+undo, sync canary, retrieval quality, restore drill weekly)
+  4. diagnose: dependency graph → root cause ; fingerprint = hash(component, errClass, topFrame)
+  5. heal: playbook[fingerprint or component].ladder starting at incident.step
+        retry → restart → rebuild derived → failover → degrade → restore → escalate
+  6. record incident ; if healed → close ; else → Card("X broken, tried A,B,C. [Fix]")
+Mutual watchdog: phone and Desk exchange heartbeat via sync; silence > 24h → card on the other.
+Dead-man: Morning Pack missing at 06:15 → phone builds lite pack locally.
+Safe mode: 2 failed starts → open with core only (capture, reminders, view) + Repair.
+```
+
+---
+
+## 15. Flow L: self-updating brain
+
+```
+candidates from: F(judge) · G(Reflex retrain) · user-edited prompts · new model file
+       │
+       ▼
+H eval gates:
+   golden (≈150 fixed) : no regression allowed
+   regression (every past correction) : 100% must pass
+   safety (injection, destructive, money, exfil) : 100% must pass
+   perf : latency/battery ≤ +10%
+       │ pass
+       ▼
+shadow (1 day): run beside active, compare, no effect
+canary (2 days): 20% of eligible requests
+promote → active ; old kept 30 days
+monitor 7 days: rejection rate, undo rate, validator errors vs baseline
+   if worse by > 25% relative → auto-rollback + incident
+```
+What can change: prompts, few-shot examples, Reflex weights, thresholds and model files. Code, tools, gates and policies can't.
+
+---
+
+## 16. Flow M: voice
+
+```
+Trigger: power-button assistant / QS / widget hold / (optional) wake word only while charging
+Silero VAD → STT: Moonshine (English, streaming) or whisper.cpp small (Hindi/Hinglish, auto by language-ID)
+→ text → Flow A (capture) or Flow B (request) by Reflex.route
+→ response text → TTS (Piper fast / Kokoro quality) → AudioTrack
+Audio retained only if user saves a voice note (encrypted blob, linked to item).
+```
+
+---
+
+## 17. Desk work sensor
+
+```
+every 30 s: active window (Win: GetForegroundWindow / mac: NSWorkspace + AX title)
+            idle state (no input > 2 min = idle)
+            git: watch configured repo roots → branch, last commit
+aggregate 5-min buckets → Signal(work.activity{app, titleHash|title, repo, minutes})
+classify bucket → project (Reflex head 'project' + repo mapping) → work timeline
+drift detection: plan says Project P, actual = distraction category for ≥ 10 min → nudge (budgeted)
+```
+
+---
+
+## 18. UI architecture (MVI, one direction)
+
+```
+UI event ─▶ Intent ─▶ Reducer/UseCase ─▶ Command ─▶ EventStore ─▶ Projector ─▶ DB
+   ▲                                                                       │
+   └──────────────── StateFlow<ScreenState> ◀── SQLDelight queries as Flow ◀┘
+```
+- **Screens:** Now · Plan · Inbox · Vault (plus Settings/Guardian). Desk mirrors them with a hotkey command bar.
+- Widgets read from a small `widget_state` projection, which is refreshed by `updateAll` after any relevant event.
+- The UI never calls the brain directly. It sends intents, and the brain's results come back as events and cards.
+
+---
+
+## 19. Security implementation checklist
+
+- **CORE manifest:** no `INTERNET`, declares `USE_EXACT_ALARM`, `allowBackup=false`, `FLAG_SECURE` on sensitive screens, no exported components except the system-required ones, each guarded by permission.
+- **Exact alarms:** code checks `canScheduleExactAlarms()` before every exact alarm, and falls back to `setAndAllowWhileIdle` plus a Guardian warning if it returns false.
+- **LINK ↔ CORE:** a custom permission with `protectionLevel="signature"`. CORE checks the caller's UID and signing certificate on every call.
+- **Models:** CORE loads only files whose SHA-256 matches the pinned `models.json` (§3.1).
+- **Build:** Gradle dependency verification (`verification-metadata.xml`), pinned versions, no Firebase/analytics/crash SDKs, an SBOM generated per build, and checks that the build is reproducible.
+- **Desk:** binds to the LAN interface only. An OS firewall denies outbound traffic for Desk except to its paired peer subnet. llama.cpp is bound to `127.0.0.1`.
+- **Logs:** a structured local ring buffer with no content in logs (IDs and codes only), encrypted at rest.
+- **Backups:** `age` to recipient keys. A restore drill decrypts in the sandbox and compares row counts and hash-chain heads.
+
+---
+
+## 20. Testing strategy
+
+| Layer | Test |
+|---|---|
+| Projector | Property tests: replay(log) == live state; inverse(inverse(e)) == e |
+| HLC / sync | Simulated two nodes with random partitions, reorderings and duplicates converge |
+| Scheduler | Golden days (fixed inputs → expected plan), invariants (no overlaps, deadlines met) |
+| Gates / capability | Safety suite: 100+ injection cases must give Ask or Deny |
+| Brain | Eval runner on golden, regression and safety suites (also nightly gate H) |
+| Reminders | Device tests: reboot, Doze (`adb shell dumpsys deviceidle force-idle`), time and timezone change |
+| Guardian | Chaos tests: kill the model, corrupt the sandbox DB, drop the network, verify healing |
+| Model installer | Wrong hash, truncated file, wrong version → refused; correct file → loaded |
+
+---
+
+## 21. Default configuration
+
+```yaml
+timezone: Asia/Kolkata
+day: {start: "06:30", end: "22:30", shutdown: "22:30", deep_work_max_min: 240}
+nudges: {max_per_day: 3, quiet_hours: ["22:30","06:30"]}
+reflex: {tau_auto_floor: 0.95, retrain: nightly, embed_dims: 256}
+brain: {phone_model: gemma-4-E2B, phone_model_quality: gemma-4-E4B,
+        router: functiongemma-270m, desk_model: qwen3-8b-q4, temperature: 0.2, max_plan_steps: 12}
+vectors: {phase: 1, backend: blob_bruteforce}
+approvals: {expire_h: 48, undo_days: 30}
+memory: {hot_ttl_days: 14, warm_ttl_days: 60, decay_halflife_days: 30, sensitive_requires_consent: true}
+night: {window: ["23:30","05:00"], fallback_phone_at: "01:00", pack_deadline: "06:15"}
+backup: {keep: {daily: 7, weekly: 4, monthly: 6}, restore_drill: weekly}
+guardian: {loop_min: 5, safe_mode_after_failed_starts: 2}
+```
+
+---
+
+That's the whole system: the **event log** as the single source of truth, a **brain** that can only propose changes through capability-checked gates, **deterministic engines** for anything that has to be right, a **Night Mind** that prepares tomorrow, **Guardian** keeping all of it healthy, and an app split that keeps your data off the network by OS enforcement.

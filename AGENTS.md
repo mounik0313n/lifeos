@@ -1,0 +1,23 @@
+# VaultFlow — Agent Rules
+Source of truth: @docs/ARCHITECTURE.md. If code and spec disagree, stop and ask.
+
+## Hard rules (never break)
+- androidCore/AndroidManifest.xml must NEVER contain android.permission.INTERNET.
+- No analytics, Firebase, crash-reporting, or telemetry SDKs anywhere. Disable Koog OpenTelemetry export.
+- Every state change = an Event via EventStore.append(). No direct writes to read-model tables.
+- Every Event type must implement inverse(). Code that can't undo must not compile.
+- AI code never writes state: Planner → Plan DSL → Interpreter → Gates → Commands.
+- Planner context must never include untrusted text (mail, notifications, OCR, notes).
+- Times stored as UTC epoch ms; convert to Asia/Kolkata only in scheduling/display.
+- Add new dependencies only with a pinned version, recorded in gradle/verification-metadata.xml.
+
+## Stack
+Kotlin Multiplatform, Compose Multiplatform (Android + Desktop), SQLDelight, kotlinx.serialization,
+coroutines, Koog, LiteRT-LM. Kotlin 2.4.x.
+
+## Working style
+- At the start of every task read docs/PROGRESS.md; at the end of every slice update it.
+- Before coding: write an implementation plan, list files to touch, list tests. Wait for approval.
+- One slice at a time. Each slice ends with passing tests + a short CHANGELOG entry.
+- Prefer boring, explicit code. No reflection magic, no code generation beyond SQLDelight/serialization.
+- Shared logic goes in shared/; platform code stays thin (< 150 lines per Android component).
