@@ -1,0 +1,16 @@
+# /build — build the next slice end to end
+1. Read AGENTS.md, docs/PROGRESS.md, docs/BUILD_PLAN.md, docs/MILESTONES.md.
+2. Pick the first unchecked slice in PROGRESS.md (skip 6b on Windows and mark it
+   "blocked: needs macOS"). Say which slice you are starting.
+3. Read the ARCHITECTURE.md sections that slice references.
+4. Write an implementation plan: files, interfaces, tests, risks, any new dependencies with
+   versions. STOP and wait for my approval.
+5. After approval implement: shared/ first with tests, then platform code.
+6. Run ./gradlew check until green. Verify every global requirement in BUILD_PLAN.md.
+7. Check every "DONE WHEN" item. For items needing my phone/manual testing, give me exact
+   steps and wait for my PASS/FAIL reply.
+8. When all pass: tick the slice in PROGRESS.md, append an entry to docs/MILESTONES.md using
+   the template, add a CHANGELOG.md line, then
+   git add -A && git commit -m "feat(slice N): <title>" && git push
+9. Print the milestone entry and tell me to start a new chat and run /build for the next slice.
+If anything fails or is ambiguous: stop, explain, and ask. Never skip a DONE WHEN item.

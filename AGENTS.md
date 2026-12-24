@@ -9,6 +9,7 @@ Source of truth: @docs/ARCHITECTURE.md. If code and spec disagree, stop and ask.
 - AI code never writes state: Planner → Plan DSL → Interpreter → Gates → Commands.
 - Planner context must never include untrusted text (mail, notifications, OCR, notes).
 - Times stored as UTC epoch ms; convert to Asia/Kolkata only in scheduling/display.
+- commonMain must never use java.*, android.*, or JVM-only libraries.
 - Add new dependencies only with a pinned version, recorded in gradle/verification-metadata.xml.
 
 ## Stack
@@ -16,6 +17,8 @@ Kotlin Multiplatform, Compose Multiplatform (Android + Desktop), SQLDelight, kot
 coroutines, Koog, LiteRT-LM. Kotlin 2.4.x.
 
 ## Working style
+- Build process: use /build. WHAT to build = docs/BUILD_PLAN.md. HOW = docs/ARCHITECTURE.md.
+  After every slice append to docs/MILESTONES.md and update docs/PROGRESS.md.
 - At the start of every task read docs/PROGRESS.md; at the end of every slice update it.
 - Before coding: write an implementation plan, list files to touch, list tests. Wait for approval.
 - One slice at a time. Each slice ends with passing tests + a short CHANGELOG entry.

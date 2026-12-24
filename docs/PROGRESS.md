@@ -1,13 +1,16 @@
 # VaultFlow — Progress
 
-- [ ] Slice 1: Repo scaffold, shared model, UUIDv7 IDs & HLC
-- [ ] Slice 2: EventStore, Projector & SQLDelight schema
-- [ ] Slice 3: Undo (`inverse()`), sagas & approval queue
-- [ ] Slice 4: Capture flow & deterministic date parser
-- [ ] Slice 5: Reminders engine & alarm scheduling
-- [ ] Slice 6: Day planner / deterministic scheduler
-- [ ] Slice 7: Keys, SQLCipher & offline model installer
-- [ ] Slice 8: Memory (vector BLOB brute-force, FTS5, hybrid retrieval)
-- [ ] Slice 9: Brain (Plan DSL, Interpreter, Gates & Koog + LiteRT-LM spike)
-- [ ] Slice 10: LINK ↔ CORE AIDL bridge, Noise pairing & LAN sync
-- [ ] Slice 11: Connectors, Rules, Night Mind DAG & Guardian
+- [ ] 1 Project skeleton
+- [ ] 2 Event core
+- [ ] 3 Capture → item → Now screen
+- [ ] 4 Reminders
+- [ ] 5 Encryption + Guardian v0
+- [ ] 6 Day planner
+- [ ] 6b iOS app shell (macOS)
+- [ ] 7 LINK + pairing + sync
+- [ ] 8 Desk + work sensor
+- [ ] 9 Brain v1
+- [ ] 10a Retrieval + Reflex
+- [ ] 10b Memory + Night Mind + backup
+- [ ] 10c Self-update
+- [ ] 11 Voice, connectors, hardening
