@@ -1,5 +1,5 @@
 # VaultFlow — Handoff (read this first in any new chat)
-Last updated: 2026-12-24 23:36 IST · by: Antigravity · last commit: 6801f87 (preceding Slice 1 commit)
+Last updated: 2026-12-24 23:52 IST · by: Antigravity · last commit: 8d7381e (preceding Slice 1.1 commit)
 
 ## 1. What this is
 VaultFlow (repo: github.com/mounik0313n/lifeos, private) is a personal, offline-first,
@@ -35,7 +35,7 @@ and life. Runs only on the owner's devices: OnePlus 13 (Android), Windows laptop
 - AGENTS.md — rules for coding agents; .agents/workflows/build.md — /build command
 
 ## 4. Current status
-- Done: setup (spec, rules, build plan, milestones); Slice 1 Project skeleton
+- Done: setup (spec, rules, build plan, milestones); Slice 1 Project skeleton (`8d7381e`); Slice 1.1 hardening
 - In progress: none
 - Next: Slice 2 Event core
 - Blocked / waiting on owner: none
@@ -48,6 +48,9 @@ and life. Runs only on the owner's devices: OnePlus 13 (Android), Windows laptop
 
 ## 6. Open questions & known issues
 - Gradle wrapper download times out via Java's HttpURLConnection on this network (CDN redirect). Wrapper cache was pre-populated with the SHA-256-verified zip. On a new machine: set JAVA_OPTS=-Djava.net.preferIPv4Stack=true or pre-populate the cache.
+- iOS targets not yet compiled — compile on MacBook after slice 2.
+- Replace grep-based outbound-intent guard in `:androidCore` with a custom Android Lint detector (future).
+- PGP key download times out on this network; most deps are SHA-256 (TOFU) only — retry from another network.
 
 ## 7. Decision log (append-only, newest last)
 - 2026-12-24 — Chose KMP over Flutter/RN: deep Android system integration, one language,
@@ -56,6 +59,8 @@ and life. Runs only on the owner's devices: OnePlus 13 (Android), Windows laptop
 - 2026-12-24 — Model files reach CORE only via LINK download or SAF pick + SHA-256 check.
 - 2026-12-24 — Project moved out of OneDrive (privacy + Gradle file locks).
 - 2026-12-24 — compileSdk 37.1 + Compose Multiplatform 1.13.0 (1.13 requires 37.1). Desk hot reload: .\gradlew.bat :desk:hotRun --mainClass com.vaultflow.desk.MainKt --auto
+- 2026-12-24 — Single release keystore for CORE + LINK stored outside repo at C:\Dev\lifeos-keys\vaultflow-release.jks (created by owner via scripts/create-release-key.ps1); release builds fail closed without signing.properties; R8 mappings archived under C:\Dev\lifeos-keys\mappings\<version>\.
+- 2026-12-24 — androidCore enforces an outbound-intent & exported-component guard (allowlist-only) alongside verifyNoInternet and full cloud/device-transfer backup exclusion.
 
 ## 8. How to resume (for any new AI chat)
 Read this file, then the newest entry in docs/MILESTONES.md, then docs/PROGRESS.md.

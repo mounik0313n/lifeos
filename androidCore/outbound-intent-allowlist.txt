@@ -1,0 +1,11 @@
+# VaultFlow CORE — Outbound Intent & Exported Component Allowlist
+# Format: <type>:<identifier>
+# Types:
+#   exported-component:<fully-qualified-or-manifest-name>
+#   call:<relative-path-from-androidCore>:<line-substring>
+#
+# Currently empty of app code entries: MainActivity (launcher) and BIND_* system-bound
+# components are implicitly allowed by verifyNoOutboundIntents.
+#
+# Merged transitively from AndroidX profileinstaller (protected by android.permission.DUMP):
+exported-component:androidx.profileinstaller.ProfileInstallReceiver

@@ -49,4 +49,8 @@ desktop.ini
 *.onnx
 *.bin
 
+# Personal / local notes
+golden.md
+/notes/
+
 golden.md

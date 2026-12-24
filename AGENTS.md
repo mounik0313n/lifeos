@@ -12,6 +12,7 @@ Source of truth: @docs/ARCHITECTURE.md. If code and spec disagree, stop and ask.
 - Times stored as UTC epoch ms; convert to Asia/Kolkata only in scheduling/display.
 - commonMain must never use java.*, android.*, or JVM-only libraries.
 - Add new dependencies only with a pinned version, recorded in gradle/verification-metadata.xml.
+- Never read, print, or copy contents of: C:\Dev\lifeos-keys, *.jks, signing.properties, golden.md, /notes/, any *.db/*.sqlite/*.age file, or backups. Never paste real personal data into prompts or tests — use synthetic data.
 
 ## Stack
 Kotlin Multiplatform, Compose Multiplatform (Android + Desktop), SQLDelight, kotlinx.serialization,

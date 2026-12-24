@@ -12,7 +12,7 @@ Template:
 - Known issues / TODO: <list>
 - Next: <next slice>
 
-## Slice 1 — Project skeleton  ·  2026-12-24 23:36 IST  ·  commit (see git log: feat(slice 1): project skeleton)
+## Slice 1 — Project skeleton  ·  2026-12-24 23:36 IST  ·  commit 8d7381e
 - Built:
   - KMP project skeleton with `:shared`, `:androidCore` (`com.vaultflow.core`, `allowBackup=false`, no `INTERNET`), `:androidLink` (`com.vaultflow.link`, no `INTERNET`), and `:desk` (Compose Desktop).
   - Shared `VaultFlowStrings` and placeholder `NowScreen` rendered in all three apps.
@@ -30,4 +30,30 @@ Template:
 - New dependencies: Gradle `9.9.4`, AGP `9.5.3`, Kotlin `2.4.21`, Compose Multiplatform `1.13.0`, Compose Material 3 `1.13.0`, `androidx.activity:activity-compose:1.13.1`, `androidx.core:core-ktx:1.20.0` (all stable, pinned in `gradle/libs.versions.toml` and verified in `gradle/verification-metadata.xml`).
 - Security checks: verifyNoInternet PASS · no telemetry deps · no state bypassing EventStore
 - Known issues / TODO: Gradle wrapper download times out via Java's `HttpURLConnection` on this network (CDN redirect); wrapper cache was pre-populated with the SHA-256-verified zip.
+- Next: Slice 2 — Event core
+
+## Slice 1.1 — hardening  ·  2026-12-24 23:52 IST  ·  commit (see git log: feat(slice 1.1): hardening)
+- Built:
+  - Backup & extraction disabled on both `androidCore` and `androidLink` (`allowBackup=false`, `data_extraction_rules.xml`, `backup_rules.xml` excluding all domains) + Gradle task `verifyBackupDisabled`.
+  - Tightened `verifyNoOutboundIntents` guard on `androidCore` with `androidCore/outbound-intent-allowlist.txt` (allows only launcher, `BIND_*`-protected, or explicitly listed items; flags `<queries>`, `SEND`/`SENDTO`/`VIEW` http/https, `createChooser`, `setPrimaryClip`, `WebView`, `Uri.parse("http`, `DownloadManager`, `CustomTabs`, `startActivity`/`startService`/`sendBroadcast`, and exported `<provider>`). Added allowlist entry for AndroidX `ProfileInstallReceiver` (protected by `android.permission.DUMP`).
+  - Release signing helper `scripts/create-release-key.ps1` (owner-run, single PKCS12 keystore outside repo at `C:\Dev\lifeos-keys\vaultflow-release.jks`), fail-closed `verifyReleaseSigning` (never falls back to debug), R8 enabled (`isMinifyEnabled=true`, `isShrinkResources=true`), mapping archive to `C:\Dev\lifeos-keys\mappings\<version>\`.
+  - PGP signature verification enabled (`<verify-signatures>true</verify-signatures>`) with `keys.openpgp.org`, `keyserver.ubuntu.com`, `pgp.mit.edu` and offline keyring exported (`gradle/verification-keyring.gpg` + `.keys`, 37 keys).
+  - Strict Android lint (`warningsAsErrors=true`, `abortOnError=true`) + Kotlin `allWarningsAsErrors=true` across all 4 modules; minimal vector launcher icons added to fix `MissingApplicationIcon`.
+  - Git pre-commit hook (`scripts/hooks/pre-commit` + `scripts/install-hooks.ps1`), `docs/SIGNING.md`, `docs/SETUP.md` (with verified Gradle `9.9.4` wrapper jar SHA-256 `621008afc4f5d59357fcf06ffa644dd5aade5e091bdc363742710445f73cdaf8`).
+  - Added `golden.md` and `/notes/` to `.gitignore`; added secret/PII hard rule to `AGENTS.md`; backfilled Slice 1 commit hash `8d7381e`.
+- Files/modules touched: `AGENTS.md`, `.gitignore`, `CHANGELOG.md`, `shared/build.gradle.kts`, `desk/build.gradle.kts`, `androidCore/*`, `androidLink/*`, `gradle/verification-metadata.xml`, `gradle/verification-keyring.*`, `scripts/*`, `docs/SIGNING.md`, `docs/SETUP.md`, `docs/MILESTONES.md`, `docs/HANDOFF.md`
+- Tests: `.\gradlew.bat check --no-daemon` green with strict lint, Kotlin warnings-as-errors, and PGP+SHA-256 verification; negative test with temporary `<queries>` + `ACTION_SEND` failed on `:androidCore:verifyNoOutboundIntentsDebug` (3 violations reported), passed after removal; `:androidCore:assembleRelease` & `:androidLink:assembleRelease` green with R8 + release signing + mappings archived.
+- Acceptance check:
+  - Data extraction & backup exclusion + check → PASS
+  - Outbound-intent guard + negative test → PASS
+  - Fail-closed release signing outside repo + `SIGNING.md` → PASS (owner created key via `scripts/create-release-key.ps1`)
+  - R8 release builds + CORE release installed on OnePlus 13 → PASS (`Success`, launched, no `DEBUGGABLE`, no `INTERNET`, no `ALLOW_BACKUP`)
+  - PGP signature verification + exported keyring → PASS (7 direct PGP + 348 `<trusted-keys>` group-covered + 414 SHA-256-only out of 769; 36 trusted keys, 22 ignored keys unreachable on keyservers)
+  - Wrapper jar SHA-256 verified + `SETUP.md` → PASS
+  - Strict lint & Kotlin warnings-as-errors → PASS
+  - Pre-commit hook scripts → PASS
+  - `.gitignore` covers `golden.md` & `/notes/` → PASS
+- New dependencies: none
+- Security checks: verifyNoInternet PASS · verifyBackupDisabled PASS · verifyNoOutboundIntents PASS · verifyReleaseSigning PASS · no telemetry deps · no state bypassing EventStore
+- Known issues / TODO: 22 PGP keys could not be downloaded from keyservers on this network (SHA-256 fallback recorded); iOS targets not yet compiled (compile on MacBook after Slice 2); replace grep-based outbound-intent guard with custom Android Lint detector (future).
 - Next: Slice 2 — Event core

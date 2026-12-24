@@ -1,0 +1,9 @@
+#!/bin/sh
+set -e
+
+echo "Running VaultFlow pre-commit check..."
+if [ -f "./gradlew.bat" ] && command -v cmd.exe >/dev/null 2>&1; then
+  cmd.exe /c "gradlew.bat check --no-daemon"
+else
+  ./gradlew check --no-daemon
+fi
