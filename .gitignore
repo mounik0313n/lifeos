@@ -48,3 +48,5 @@ desktop.ini
 *.gguf
 *.onnx
 *.bin
+
+golden.md
