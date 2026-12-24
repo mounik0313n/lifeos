@@ -10,7 +10,9 @@
 7. Check every "DONE WHEN" item. For items needing my phone/manual testing, give me exact
    steps and wait for my PASS/FAIL reply.
 8. When all pass: tick the slice in PROGRESS.md, append an entry to docs/MILESTONES.md using
-   the template, add a CHANGELOG.md line, then
-   git add -A && git commit -m "feat(slice N): <title>" && git push
+   the template, update docs/HANDOFF.md (refresh header date and last commit, section 4
+   status, section 6 issues, and append any new decisions to section 7; keep sections 1–3, 5, 8
+   unless something truly changed, then note it in the decision log), add a CHANGELOG.md line,
+   then git add -A && git commit -m "feat(slice N): <title>" && git push
 9. Print the milestone entry and tell me to start a new chat and run /build for the next slice.
 If anything fails or is ambiguous: stop, explain, and ask. Never skip a DONE WHEN item.

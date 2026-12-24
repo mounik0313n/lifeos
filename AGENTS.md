@@ -1,4 +1,5 @@
 # VaultFlow — Agent Rules
+Start every task by reading docs/HANDOFF.md.
 Source of truth: @docs/ARCHITECTURE.md. If code and spec disagree, stop and ask.
 
 ## Hard rules (never break)

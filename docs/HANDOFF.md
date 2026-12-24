@@ -1,0 +1,61 @@
+# VaultFlow — Handoff (read this first in any new chat)
+Last updated: 2026-12-24 22:54 IST · by: Antigravity · last commit: c3a43cc
+
+## 1. What this is
+VaultFlow (repo: github.com/mounik0313n/lifeos, private) is a personal, offline-first,
+zero-cost AI assistant that plans and guides the owner's day across work, health, money
+and life. Runs only on the owner's devices: OnePlus 13 (Android), Windows laptop
+(HP Omen 16), later MacBook M2 / iOS. No servers, no accounts, no paid APIs, no telemetry.
+
+## 2. Non-negotiable decisions (do not change without the owner's explicit OK)
+- Kotlin Multiplatform + Compose Multiplatform; SQLDelight; Koog; LiteRT-LM (Gemma 4 E2B/E4B);
+  llama.cpp on Desk bound to 127.0.0.1. Java 21. Stable library versions only.
+- Two Android apps: CORE (com.vaultflow.core) has NO INTERNET permission (OS-enforced air gap);
+  LINK (com.vaultflow.link) is a dumb encrypted byte pipe. CORE does all crypto.
+- Event sourcing: every state change is an Event via EventStore.append(); every Event has
+  inverse(); read models are rebuildable projections. HLC + field-level LWW for sync.
+- Brain = CaMeL pattern: privileged Planner (never sees untrusted text) → Plan DSL →
+  Interpreter with capability tags → Gates → commit or approval queue. AI never writes state.
+- Deterministic engines for anything that must be right (scheduler, reminders, dates, stats).
+- Reflex layer (local classifiers with calibrated probabilities) handles most decisions.
+- Night Mind (sleep-time compute) on Desk; Guardian self-healing; self-update changes data only
+  (prompts, weights, thresholds, models), never code; eval gates + auto-rollback.
+- Sync is LAN-only (Noise XXpsk3, QR pairing). Backups: age-encrypted, local + USB.
+- Rejected on purpose: CrewAI (Python, telemetry, can't run on Android), Jev (hosted paid API),
+  Tailscale as default (third-party coordination), cloud hosting, Telegram bot, Play Store.
+- iOS: shared core targets iOS now; iOS app shell after slice 6 (needs MacBook). iOS loses
+  UPI auto-tracking, usage stats, assistant replacement, hard network air gap.
+- Timezone Asia/Kolkata; owner uses English + Hindi/Hinglish.
+
+## 3. Where things are
+- docs/ARCHITECTURE.md — HOW (full spec, §0–§21)
+- docs/BUILD_PLAN.md — WHAT per slice + DONE WHEN criteria + global requirements
+- docs/PROGRESS.md — checklist of slices
+- docs/MILESTONES.md — append-only log of completed slices
+- AGENTS.md — rules for coding agents; .agents/workflows/build.md — /build command
+
+## 4. Current status
+- Done: setup (spec, rules, build plan, milestones)
+- In progress: none
+- Next: Slice 1 Project skeleton
+- Blocked / waiting on owner: Android SDK install
+
+## 5. Environment
+- Windows laptop, repo at C:\Dev\lifeos (NOT OneDrive). JDK 21 (Temurin).
+- Android SDK at C:\Users\mouni\AppData\Local\Android\Sdk (ANDROID_HOME).
+- Git identity mounik0313n <mounik0313n@gmail.com>; remote origin = github.com/mounik0313n/lifeos.
+- IDE/agent: Google Antigravity. Phone: OnePlus 13 via USB debugging.
+
+## 6. Open questions & known issues
+<bullets; remove when resolved>
+
+## 7. Decision log (append-only, newest last)
+- 2026-12-24 — Chose KMP over Flutter/RN: deep Android system integration, one language,
+  iOS via KMP. Compose Hot Reload (stable) for fast UI iteration.
+- 2026-12-24 — Phase 1 vectors = BLOB + brute-force cosine; sqlite-vec later.
+- 2026-12-24 — Model files reach CORE only via LINK download or SAF pick + SHA-256 check.
+- 2026-12-24 — Project moved out of OneDrive (privacy + Gradle file locks).
+
+## 8. How to resume (for any new AI chat)
+Read this file, then the newest entry in docs/MILESTONES.md, then docs/PROGRESS.md.
+Continue with the "Next" slice using /build. Never contradict section 2 without asking.
