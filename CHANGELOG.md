@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.2 — Docs realignment: build first, harden later (2026-12-24)
+- Reordered build plan & progress (Slices 2–10, hardening phases H1–H4, iOS app shell after slice 5), adopted DEBUG-ONLY development rule until H3, added `docs/REVIEW_CHECKLIST.md`, wired self-review into `/build`, updated `AGENTS.md`, `docs/ARCHITECTURE.md` §0, `docs/HANDOFF.md`, `docs/MILESTONES.md`, `docs/SETUP.md`, and `docs/SIGNING.md`.
+
 ## 0.1.1 — Slice 1.1: Hardening (2026-12-24)
 - Added full backup/device-transfer exclusion + checks (`androidCore`, `androidLink`), tightened outbound-intent/exported-component guard + allowlist (`androidCore`), fail-closed release signing via `C:\Dev\lifeos-keys` + `scripts/create-release-key.ps1`, R8 release builds + mapping archive, PGP signature verification + exported offline keyring, strict lint/Kotlin warnings-as-errors, vector launcher icons, git pre-commit hook scripts, `docs/SIGNING.md`, `docs/SETUP.md`, and `.gitignore` entries for `golden.md` and `/notes/`.
 

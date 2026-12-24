@@ -32,7 +32,7 @@ Template:
 - Known issues / TODO: Gradle wrapper download times out via Java's `HttpURLConnection` on this network (CDN redirect); wrapper cache was pre-populated with the SHA-256-verified zip.
 - Next: Slice 2 — Event core
 
-## Slice 1.1 — hardening  ·  2026-12-24 23:52 IST  ·  commit (see git log: feat(slice 1.1): hardening)
+## Slice 1.1 — hardening  ·  2026-12-24 23:52 IST  ·  commit 37fcb50
 - Built:
   - Backup & extraction disabled on both `androidCore` and `androidLink` (`allowBackup=false`, `data_extraction_rules.xml`, `backup_rules.xml` excluding all domains) + Gradle task `verifyBackupDisabled`.
   - Tightened `verifyNoOutboundIntents` guard on `androidCore` with `androidCore/outbound-intent-allowlist.txt` (allows only launcher, `BIND_*`-protected, or explicitly listed items; flags `<queries>`, `SEND`/`SENDTO`/`VIEW` http/https, `createChooser`, `setPrimaryClip`, `WebView`, `Uri.parse("http`, `DownloadManager`, `CustomTabs`, `startActivity`/`startService`/`sendBroadcast`, and exported `<provider>`). Added allowlist entry for AndroidX `ProfileInstallReceiver` (protected by `android.permission.DUMP`).
@@ -56,4 +56,14 @@ Template:
 - New dependencies: none
 - Security checks: verifyNoInternet PASS · verifyBackupDisabled PASS · verifyNoOutboundIntents PASS · verifyReleaseSigning PASS · no telemetry deps · no state bypassing EventStore
 - Known issues / TODO: 22 PGP keys could not be downloaded from keyservers on this network (SHA-256 fallback recorded); iOS targets not yet compiled (compile on MacBook after Slice 2); replace grep-based outbound-intent guard with custom Android Lint detector (future).
+- Next: Slice 2 — Event core
+
+## Plan realignment — build first, harden later  ·  2026-12-24 23:58 IST  ·  docs only
+- Built: Docs-and-plan realignment (no app code). Reordered slices in `docs/BUILD_PLAN.md` and `docs/PROGRESS.md` to build first (Slices 2–10) and harden later (`H1`–`H4`, plus iOS app shell on MacBook after slice 5); added `docs/REVIEW_CHECKLIST.md`; wired checklist self-review into `.agents/workflows/build.md`; updated `AGENTS.md`, `docs/ARCHITECTURE.md` §0, `docs/HANDOFF.md`, `docs/SETUP.md`, `docs/SIGNING.md`, and `CHANGELOG.md`.
+- Files/modules touched: `docs/BUILD_PLAN.md`, `docs/PROGRESS.md`, `docs/REVIEW_CHECKLIST.md`, `.agents/workflows/build.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/HANDOFF.md`, `docs/MILESTONES.md`, `docs/SETUP.md`, `docs/SIGNING.md`, `CHANGELOG.md`
+- Tests: `./gradlew check` (docs-only change; no app code changed).
+- Acceptance check: All docs aligned with BUILD FIRST, HARDEN LATER policy and DEBUG-ONLY rule.
+- New dependencies: none
+- Security checks: Existing guards retained (`verifyNoInternet`, `verifyNoOutboundIntents`, `verifyBackupDisabled`, strict lint, dependency verification).
+- Known issues / TODO: Phone may still have release-signed CORE (uninstall before debug install); USB copy of keys folder deferred (owner's choice); iOS targets never compiled.
 - Next: Slice 2 — Event core

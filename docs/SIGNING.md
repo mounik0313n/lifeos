@@ -1,5 +1,8 @@
 # VaultFlow Release Signing
 
+> [!NOTE]
+> Under the 2026-12-24 **build first, harden later** policy, development uses **debug builds only** until hardening phase **H3**. Release builds and signing are deferred until H3.
+
 Both `androidCore` (`com.vaultflow.core`) and `androidLink` (`com.vaultflow.link`) are signed
 with a **single** release keystore stored **outside** the repository at:
 

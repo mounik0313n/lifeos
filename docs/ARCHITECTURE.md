@@ -21,6 +21,8 @@ This covers architecture, every major flow, the core logic and the interfaces. I
 │  │ Guardian · JobRunner · SignalBus · Connectors                │   │
 │  └──────────────────────────────┬───────────────────────────────┘   │
 │  SQLCipher DB (events, read models, vectors, jobs, health)          │
+│    (SQLCipher arrives in hardening phase H1; plain SQLite before    │
+│     that via DbFactory)                                             │
 │                              │ AIDL (signature permission)          │
 │  LINK app (INTERNET) ── dumb encrypted byte pipe ───────────────────┼──▶ LAN
 └─────────────────────────────────────────────────────────────────────┘

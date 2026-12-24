@@ -15,11 +15,18 @@ Source of truth: @docs/ARCHITECTURE.md. If code and spec disagree, stop and ask.
 - Never read, print, or copy contents of: C:\Dev\lifeos-keys, *.jks, signing.properties, golden.md, /notes/, any *.db/*.sqlite/*.age file, or backups. Never paste real personal data into prompts or tests — use synthetic data.
 
 ## Stack
-Kotlin Multiplatform, Compose Multiplatform (Android + Desktop), SQLDelight, kotlinx.serialization,
-coroutines, Koog, LiteRT-LM. Kotlin 2.4.x.
+Kotlin Multiplatform, Compose Multiplatform (Android + Desktop + iOS (shared core)), SQLDelight,
+kotlinx.serialization, coroutines, Koog, LiteRT-LM. Kotlin 2.4.x.
+
+## Policy (owner decision, 2026-12-24): BUILD FIRST, HARDEN LATER
+- Keep all existing checks (`verifyNoInternet`, `verifyNoOutboundIntents`, `verifyBackupDisabled`,
+  strict lint, dependency verification). Do not remove them.
+- No NEW security work until the hardening phases (`H1`–`H4`).
+- **DEBUG-ONLY rule:** Development uses DEBUG builds only on the phone. No release builds or signing until `H3`.
 
 ## Working style
 - Build process: use /build. WHAT to build = docs/BUILD_PLAN.md. HOW = docs/ARCHITECTURE.md.
+  Review every plan and finished slice against `docs/REVIEW_CHECKLIST.md`.
   After every slice append to docs/MILESTONES.md and update docs/PROGRESS.md.
 - At the start of every task read docs/PROGRESS.md; at the end of every slice update it.
 - Before coding: write an implementation plan, list files to touch, list tests. Wait for approval.
