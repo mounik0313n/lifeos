@@ -1,5 +1,5 @@
 # VaultFlow — Handoff (read this first in any new chat)
-Last updated: 2026-12-24 22:54 IST · by: Antigravity · last commit: c3a43cc
+Last updated: 2026-12-24 23:36 IST · by: Antigravity · last commit: 6801f87 (preceding Slice 1 commit)
 
 ## 1. What this is
 VaultFlow (repo: github.com/mounik0313n/lifeos, private) is a personal, offline-first,
@@ -35,10 +35,10 @@ and life. Runs only on the owner's devices: OnePlus 13 (Android), Windows laptop
 - AGENTS.md — rules for coding agents; .agents/workflows/build.md — /build command
 
 ## 4. Current status
-- Done: setup (spec, rules, build plan, milestones)
+- Done: setup (spec, rules, build plan, milestones); Slice 1 Project skeleton
 - In progress: none
-- Next: Slice 1 Project skeleton
-- Blocked / waiting on owner: Android SDK install
+- Next: Slice 2 Event core
+- Blocked / waiting on owner: none
 
 ## 5. Environment
 - Windows laptop, repo at C:\Dev\lifeos (NOT OneDrive). JDK 21 (Temurin).
@@ -47,7 +47,7 @@ and life. Runs only on the owner's devices: OnePlus 13 (Android), Windows laptop
 - IDE/agent: Google Antigravity. Phone: OnePlus 13 via USB debugging.
 
 ## 6. Open questions & known issues
-<bullets; remove when resolved>
+- Gradle wrapper download times out via Java's HttpURLConnection on this network (CDN redirect). Wrapper cache was pre-populated with the SHA-256-verified zip. On a new machine: set JAVA_OPTS=-Djava.net.preferIPv4Stack=true or pre-populate the cache.
 
 ## 7. Decision log (append-only, newest last)
 - 2026-12-24 — Chose KMP over Flutter/RN: deep Android system integration, one language,
@@ -55,6 +55,7 @@ and life. Runs only on the owner's devices: OnePlus 13 (Android), Windows laptop
 - 2026-12-24 — Phase 1 vectors = BLOB + brute-force cosine; sqlite-vec later.
 - 2026-12-24 — Model files reach CORE only via LINK download or SAF pick + SHA-256 check.
 - 2026-12-24 — Project moved out of OneDrive (privacy + Gradle file locks).
+- 2026-12-24 — compileSdk 37.1 + Compose Multiplatform 1.13.0 (1.13 requires 37.1). Desk hot reload: .\gradlew.bat :desk:hotRun --mainClass com.vaultflow.desk.MainKt --auto
 
 ## 8. How to resume (for any new AI chat)
 Read this file, then the newest entry in docs/MILESTONES.md, then docs/PROGRESS.md.

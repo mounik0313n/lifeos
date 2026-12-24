@@ -23,6 +23,14 @@ captures/
 *.jks
 *.keystore
 
+# Databases & backups
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.age
+/backups/
+
 # IntelliJ IDEA / Android Studio
 .idea/
 *.iml

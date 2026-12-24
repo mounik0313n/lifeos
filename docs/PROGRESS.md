@@ -1,6 +1,6 @@
 # VaultFlow — Progress
 
-- [ ] 1 Project skeleton
+- [x] 1 Project skeleton
 - [ ] 2 Event core
 - [ ] 3 Capture → item → Now screen
 - [ ] 4 Reminders
