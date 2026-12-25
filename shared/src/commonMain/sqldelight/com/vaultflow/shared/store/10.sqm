@@ -1,0 +1,2 @@
+-- PLACEHOLDER (Slice 7b): migration number reserved for H2. SQLDelight rejects gaps, so this no-op keeps
+-- 11.sqm verifiable. H2: replace this file with your real 10.sqm (take yours on the add/add conflict).

@@ -127,6 +127,9 @@ class NoiseSymmetricState(
     }
 }
 
+/** Responder had no PSK for the initiator's static key (unpaired / unpaired-since / no pairing offer). */
+class NoisePeerRefusedException : Exception("no PSK for this peer")
+
 data class NoiseTransport(
     val sendCipher: NoiseCipherState,
     val recvCipher: NoiseCipherState,
@@ -148,7 +151,12 @@ class NoiseXXpsk3Handshake(
     prologue: ByteArray,
     private val localStatic: NoiseKeyPair,
     private val localEphemeral: NoiseKeyPair,
-    private val psk: ByteArray,
+    private val psk: ByteArray?,
+    /**
+     * Responder only (Slice 7b): picks the PSK from the initiator's static key, which `psk3` reveals
+     * (encrypted) in message 2 before the PSK is mixed. Null result = unknown peer -> handshake refused.
+     */
+    private val pskLookup: ((remoteStaticPublicKey: ByteArray) -> ByteArray?)? = null,
 ) {
     private val sym = NoiseSymmetricState(crypto, PROTOCOL_NAME)
     private var remoteEphemeralPub: ByteArray? = null
@@ -156,7 +164,8 @@ class NoiseXXpsk3Handshake(
     private var messageIndex: Int = 0
 
     init {
-        require(psk.size == 32) { "Noise PSK must be 32 bytes" }
+        require(psk != null || (pskLookup != null && !initiator)) { "Noise PSK (or a responder pskLookup) required" }
+        require(psk == null || psk.size == 32) { "Noise PSK must be 32 bytes" }
         sym.mixHash(prologue)
     }
 
@@ -185,7 +194,7 @@ class NoiseXXpsk3Handshake(
                 val re = checkNotNull(remoteEphemeralPub)
                 val sEnc = sym.encryptAndHash(localStatic.publicKey)
                 sym.mixKey(crypto.x25519Dh(localStatic.privateKey, re))
-                sym.mixKeyAndHash(psk)
+                sym.mixKeyAndHash(checkNotNull(psk))
                 sEnc + sym.encryptAndHash(payload)
             }
             else -> error("Handshake already complete")
@@ -221,7 +230,9 @@ class NoiseXXpsk3Handshake(
                 val rs = sym.decryptAndHash(message.copyOfRange(0, 48))
                 remoteStaticPub = rs
                 sym.mixKey(crypto.x25519Dh(localEphemeral.privateKey, rs))
-                sym.mixKeyAndHash(psk)
+                val chosen = psk ?: pskLookup?.invoke(rs) ?: throw NoisePeerRefusedException()
+                require(chosen.size == 32) { "Noise PSK must be 32 bytes" }
+                sym.mixKeyAndHash(chosen)
                 sym.decryptAndHash(message.copyOfRange(48, message.size))
             }
             else -> error("Handshake already complete")

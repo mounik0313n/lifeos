@@ -62,6 +62,9 @@ data class PairingQrPayload(
 ) {
     fun encode(): String = json.encodeToString(this)
 
+    /** Never prints the one-time PSK (Slice 7b: PSKs and keys are never logged). */
+    override fun toString(): String = "PairingQrPayload(nodeId=$nodeId, pubkey=${pubkeyHex.take(8)}..., lanHint=$lanHint)"
+
     companion object {
         private val json = Json { ignoreUnknownKeys = false }
 
@@ -116,6 +119,8 @@ class SyncSession(
     private val eventStore: EventStore,
     private val clockNowMs: () -> Long,
     val scheduleConfig: SyncScheduleConfig = SyncScheduleConfig(),
+    /** Slice 7b: ConflictNote on concurrent same-field edits (§9). Null disables (simulation tests). */
+    private val conflictDetector: SyncConflictDetector? = SyncConflictDetector(database, localNode, clockNowMs),
 ) {
     private val queries = database.vaultFlowQueries
 
@@ -180,6 +185,8 @@ class SyncSession(
             }
             when (outcome) {
                 is RemoteApplyOutcome.Applied -> {
+                    // LWW already applied by the Projector; only records a device-local note.
+                    runCatching { conflictDetector?.check(record) }
                     if (!stoppedAdvancing && record.seq == contiguousSeq + 1L) {
                         contiguousSeq = record.seq
                         if (maxHlc == null || record.hlc > maxHlc) maxHlc = record.hlc

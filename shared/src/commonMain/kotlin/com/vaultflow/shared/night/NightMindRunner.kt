@@ -212,6 +212,30 @@ class NightMindRunner(
         }
     }
 
+    /**
+     * Step A2 (Slice 7b): sync with every dialable paired peer at night start. A phone has no listener (it
+     * dials Desk), so Desk<->phone night sync still needs the phone side (next mobile slice). An
+     * unreachable peer is `unavailable` (the night continues on local data), never "done".
+     */
+    private suspend fun nightSync(): StepOutcome {
+        val sync = wiring.syncNow ?: return StepOutcome.Unavailable("sync not wired on this device")
+        val r = sync("night_start")
+        return when {
+            r.note == "sync_disabled" -> StepOutcome.Unavailable("LAN sync is off on this device")
+            r.note != null -> StepOutcome.Unavailable("no dialable paired peer (${r.note}); a phone dials Desk itself")
+            !r.ok -> StepOutcome.Unavailable("peer unreachable: " + r.sessions.filter { !it.ok }.joinToString { "${it.peer}: ${it.error}" }.take(200))
+            else -> StepOutcome.Done(
+                "${r.sessions.size} peer(s): sent ${r.sessions.sumOf { it.sent }}, received ${r.sessions.sumOf { it.received }}",
+                buildJsonObject {
+                    put("peers", r.sessions.size)
+                    put("sent", r.sessions.sumOf { it.sent })
+                    put("received", r.sessions.sumOf { it.received })
+                    put("held", r.sessions.sumOf { it.heldByUs })
+                },
+            )
+        }
+    }
+
     private suspend fun step(kind: String, day: LocalDate, ctx: NightContext): StepOutcome = when (kind) {
         NightSteps.INGEST -> {
             val recs = ActivityIngest.records(database, day)
@@ -225,7 +249,7 @@ class NightMindRunner(
                 },
             )
         }
-        NightSteps.PHONE_SYNC -> StepOutcome.Unavailable("phone sync transport not wired (Slice 7 PARTIAL); Desk-only night")
+        NightSteps.PHONE_SYNC -> nightSync()
         NightSteps.WORK_TIMELINE -> WorkDaySummary.summarize(database, day, clockNowMs())
         NightSteps.STATS -> NightStats.compute(
             database, day, ActivityIngest.records(database, day), NightStats.workMinutesOf(ctx.results[NightSteps.WORK_TIMELINE]),

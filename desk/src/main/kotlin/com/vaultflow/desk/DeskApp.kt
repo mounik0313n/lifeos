@@ -27,11 +27,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.ApplicationScope
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.isTraySupported
+import com.vaultflow.desk.sync.DeskSyncService
+import com.vaultflow.desk.sync.SyncPanel
 import com.vaultflow.shared.store.VaultFlowRuntime
+import kotlinx.coroutines.CoroutineScope
 import com.vaultflow.shared.ui.VaultFlowApp
 import com.vaultflow.shared.ui.VaultFlowIntentHandler
 
-private enum class DeskTab { APP, WORK, VOICE, SCRIPTS }
+private enum class DeskTab { APP, WORK, VOICE, SCRIPTS, SYNC }
 
 /**
  * Desk UI shell: main window (shared VaultFlowApp + Desk-only Work tab), tray, hotkey command bar
@@ -43,6 +46,8 @@ internal fun ApplicationScope.DeskApp(
     controller: DeskController,
     notices: DeskNotices,
     voice: DeskVoice?,
+    sync: DeskSyncService,
+    appScope: CoroutineScope,
     onQuit: () -> Unit,
 ) {
     var mainVisible by remember { mutableStateOf(true) }
@@ -91,6 +96,12 @@ internal fun ApplicationScope.DeskApp(
                         TextButton(onClick = { tab = DeskTab.SCRIPTS }) { // Slice 8d
                             Text("Scripts", fontWeight = if (tab == DeskTab.SCRIPTS) FontWeight.Bold else FontWeight.Normal)
                         }
+                        TextButton(onClick = {
+                            tab = DeskTab.SYNC
+                            sync.refresh()
+                        }) {
+                            Text("Sync", fontWeight = if (tab == DeskTab.SYNC) FontWeight.Bold else FontWeight.Normal)
+                        }
                         TextButton(onClick = { controller.openCommandBar() }) { Text("Command bar") }
                         if (voice != null) {
                             TextButton(onClick = { tab = DeskTab.VOICE }) {
@@ -114,6 +125,7 @@ internal fun ApplicationScope.DeskApp(
                 DeskTab.WORK -> MaterialTheme { Surface { WorkPanel(controller) } }
                 DeskTab.VOICE -> if (voice != null) VoiceTab(voice)
                 DeskTab.SCRIPTS -> MaterialTheme { Surface { ScriptsPanel(controller) } }
+                DeskTab.SYNC -> MaterialTheme { Surface { SyncPanel(sync, appScope) } }
             }
         }
     }

@@ -154,6 +154,8 @@ class NightWiring(
     val brainSession: NightBrainSession? = null,
     /** Start the 23:30–05:00 IST window watcher (Desk app). Tests drive [goodnight] directly. */
     val autoWindow: Boolean = false,
+    /** Slice 7b: step A2 "sync at night start" (`VaultFlowRuntime.syncNow`). Null = no sync on this device. */
+    val syncNow: (suspend (reason: String) -> com.vaultflow.shared.sync.SyncNowReport)? = null,
 )
 
 /** Night window 23:30–05:00 IST and the "which day is tonight" rule. Pure (no clock reads). */
