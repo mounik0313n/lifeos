@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.3 — Chore: build-logic convention plugins + audit gaps (2026-12-25)
+- Extracted `verifyNoInternet`, `verifyNoOutboundIntents`, `verifyBackupDisabled`, `verifyReleaseSigning`, and `archiveReleaseMapping` into `build-logic/` convention plugins (`vaultflow.android.app-common`, `vaultflow.android.core-guards`), slimming `androidCore`/`androidLink` build scripts. Made all custom tasks configuration-cache compatible (verified via `--configuration-cache`, not enabled by default), recorded `kotlin-dsl` plugin checksums + unreachable key `51FBF517CE6D6B80`, and documented KGP `2.4.21` deprecation in `docs/HANDOFF.md`.
+
 ## 0.1.2 — Docs realignment: build first, harden later (2026-12-24)
 - Reordered build plan & progress (Slices 2–10, hardening phases H1–H4, iOS app shell after slice 5), adopted DEBUG-ONLY development rule until H3, added `docs/REVIEW_CHECKLIST.md`, wired self-review into `/build`, updated `AGENTS.md`, `docs/ARCHITECTURE.md` §0, `docs/HANDOFF.md`, `docs/MILESTONES.md`, `docs/SETUP.md`, and `docs/SIGNING.md`.
 

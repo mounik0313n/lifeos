@@ -54,7 +54,9 @@ and life. Runs only on the owner's devices: OnePlus 13 (Android), Windows laptop
 - Phone may still have release-signed CORE: run `adb uninstall com.vaultflow.core` before debug install (no data yet).
 - iOS targets never compiled — compile on MacBook later (any time after slice 5).
 - Replace grep-based outbound-intent guard in `:androidCore` with a custom Android Lint detector (future).
-- PGP key download times out on this network; most deps are SHA-256 (TOFU) only — retry from another network (deferred to H3).
+- PGP key download times out on this network; most deps are SHA-256 (TOFU) only — retry from another network (deferred to H3; now 23 ignored keys including `51FBF517CE6D6B80` for `gradle-kotlin-dsl-plugins:6.7.13`).
+- Gradle 9 deprecation warning from plugin (not our scripts): `KotlinNativeBundleArtifactsTypes` enum used as attribute value type in **Kotlin Gradle Plugin `2.4.21`** (fixed in KGP `2.5.0+`; error in Gradle 10).
+- Configuration cache: all `build-logic/` guard tasks are compatible (`check --configuration-cache` stored in 31s, reused in 14s); not enabled by default yet.
 
 ## 7. Decision log (append-only, newest last)
 - 2026-12-24 — Chose KMP over Flutter/RN: deep Android system integration, one language,
@@ -69,6 +71,7 @@ and life. Runs only on the owner's devices: OnePlus 13 (Android), Windows laptop
 - 2026-12-24 — DEBUG-ONLY rule: development uses DEBUG builds only on the phone; no release builds or signing until H3.
 - 2026-12-24 — `"5 baje"` rule for Slice 3 DateParser: no am/pm → 1–7 = PM, 8–11 = AM, 12 = noon (configurable).
 - 2026-12-24 — Added `docs/REVIEW_CHECKLIST.md` self-review (PASS/FAIL table) in `/build` both before plan approval and before marking a slice done.
+- 2026-12-25 — Extracted Android guard tasks, signing verification, and mapping archive into `build-logic/` convention plugins (`vaultflow.android.app-common`, `vaultflow.android.core-guards`).
 
 ## 8. How to resume (for any new AI chat)
 Read this file, then the newest entry in docs/MILESTONES.md, then docs/PROGRESS.md.

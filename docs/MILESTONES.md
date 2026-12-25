@@ -67,3 +67,19 @@ Template:
 - Security checks: Existing guards retained (`verifyNoInternet`, `verifyNoOutboundIntents`, `verifyBackupDisabled`, strict lint, dependency verification).
 - Known issues / TODO: Phone may still have release-signed CORE (uninstall before debug install); USB copy of keys folder deferred (owner's choice); iOS targets never compiled.
 - Next: Slice 2 — Event core
+
+## Audit follow-up — build-logic convention plugins + audit gaps  ·  2026-12-25 08:53 IST  ·  chore
+- Built: Moved guard/signing/mapping tasks from `androidCore`/`androidLink` into `build-logic/` convention plugins (`vaultflow.android.app-common`, `vaultflow.android.core-guards`) with configuration-cache-safe typed `DefaultTask` implementations. Slimmed `androidCore/build.gradle.kts` (408 → 22 lines) and `androidLink/build.gradle.kts` (207 → 21 lines).
+- Files/modules touched: `build-logic/*`, `settings.gradle.kts`, `androidCore/build.gradle.kts`, `androidLink/build.gradle.kts`, `gradle/verification-metadata.xml`, `docs/HANDOFF.md`, `CHANGELOG.md`, `docs/MILESTONES.md`
+- Tests:
+  - Secret history scan: no `*.jks`/`*.keystore`/`*signing.properties*`/`*.p12` in git; `storePassword|keyPassword` matches only property/variable names.
+  - Telemetry scan: 0 hits on `:desk` (`runtimeClasspath`, 467 lines) and `:androidLink` (`debugRuntimeClasspath`, 751 lines); `buildEnvironment` showed only AGP's build-time `com.android.tools.analytics-library:32.5.3`.
+  - Test XMLs: `VaultFlowStringsTest` desktop `1/1`, Android host `1/1` (`0` failures/errors/skipped).
+  - Negative tests (before AND after `build-logic/` move): 4a `INTERNET` failed `:androidCore:verifyNoInternetDebug` on both `assembleDebug` and `check`; 4b `<queries>` failed `:androidCore:verifyNoOutboundIntentsDebug`; 4c `Intent(Intent.ACTION_SEND)` failed `:androidCore:verifyNoOutboundIntentsDebug`.
+  - Config cache (`--configuration-cache`, not enabled by default): run 1 stored (`31s`, exit `0`), run 2 reused (`14s`, exit `0`).
+  - Final `.\gradlew.bat check --no-daemon --rerun-tasks`: `BUILD SUCCESSFUL in 1m 27s` (`135 actionable tasks: 135 executed`).
+- Acceptance check: All audit items and `build-logic/` refactor PASS.
+- New dependencies: `org.gradle.kotlin.kotlin-dsl` `6.7.13` (Gradle bundled DSL plugin) + transitive Kotlin DSL artifacts recorded in `gradle/verification-metadata.xml` (48 lines + ignored key `51FBF517CE6D6B80`, SHA-256 verified).
+- Security checks: verifyNoInternet PASS · verifyBackupDisabled PASS · verifyNoOutboundIntents PASS · no telemetry deps
+- Known issues / TODO: KGP `2.4.21` emits `KotlinNativeBundleArtifactsTypes` Gradle 9 deprecation warning (fixed in KGP `2.5.0+`).
+- Next: Slice 2 — Event core
