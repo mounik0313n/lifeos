@@ -31,6 +31,8 @@ compose.desktop {
 
         nativeDistributions {
             targetFormats(TargetFormat.Msi)
+            // Slice 8a+8c: LlamaCppExecutor uses java.net.http (127.0.0.1 only).
+            modules("java.net.http")
             packageName = "VaultFlow"
             packageVersion = "0.1.0"
         }

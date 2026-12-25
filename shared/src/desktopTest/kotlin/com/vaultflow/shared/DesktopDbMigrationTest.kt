@@ -12,6 +12,7 @@ import com.vaultflow.shared.events.ItemSnapshot
 import com.vaultflow.shared.events.ProjectSnapshot
 import com.vaultflow.shared.events.PlanBlockSnapshot
 import com.vaultflow.shared.model.Actor
+import com.vaultflow.shared.model.CapSource
 import com.vaultflow.shared.model.Id
 import com.vaultflow.shared.store.Command
 import com.vaultflow.shared.store.DesktopDbFactory
@@ -26,11 +27,12 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * Migrations 2.sqm (v2 → v3) and 3.sqm (v3 → v4, Slice 5a) on a populated file DB: every existing row
- * survives, `plan_blocks` gains `title`/`field_hlc`/`deleted` with defaults, and the new planning tables
- * (incl. goals / projects / habits / habit_checkins / plan_block_progress) accept event-sourced writes.
+ * Migrations 2.sqm (v2 → v3), 3.sqm (v3 → v4, Slice 5a) and 4.sqm (v4 → v5, Slice 8c) on a populated file DB:
+ * every existing row survives, `plan_blocks` gains `title`/`field_hlc`/`deleted` with defaults, `action_queue`
+ * gains `field_hlc`, and the new planning tables (incl. goals / projects / habits / habit_checkins /
+ * plan_block_progress) accept event-sourced writes.
  * The v2 shape is rebuilt explicitly (old `plan_blocks` columns, no planning tables, user_version 2).
- * 4.sqm (v4 → v5, Slice 6) adds `signals`, `local_nudges`, `local_nudge_mutes` and the `ev_saga`
+ * 5.sqm (v5 → v6, Slice 6) adds `signals`, `local_nudges`, `local_nudge_mutes` and the `ev_saga`
  * index; every older shape here also lacks the Slice 6 tables, so each test runs it too.
  */
 class DesktopDbMigrationTest {
@@ -42,7 +44,7 @@ class DesktopDbMigrationTest {
     ).value
 
     @Test
-    fun v2DatabaseMigratesToV3KeepingAllRows() = runBlockingTest {
+    fun v2DatabaseMigratesToLatestKeepingAllRows() = runBlockingTest {
         val dir = createTempDirectory("vf-desk-migrate-").toFile()
         try {
             val factory = DesktopDbFactory(dir)
@@ -61,14 +63,24 @@ class DesktopDbMigrationTest {
                 0,
             )
             d1.execute(null, "INSERT INTO plan_blocks VALUES ('old-b', '2026-12-24', 1, 2, 'keep-1', 'task', 1, 'legacy')", 0)
+            // v2 action_queue shape (no field_hlc; added by 4.sqm).
+            d1.execute(null, "DROP TABLE action_queue", 0)
+            d1.execute(
+                null,
+                "CREATE TABLE action_queue (id TEXT PRIMARY KEY NOT NULL, run_id TEXT NOT NULL, plan_step TEXT NOT NULL, tool TEXT NOT NULL, " +
+                    "args TEXT NOT NULL, caps TEXT NOT NULL, diff TEXT NOT NULL, risk TEXT NOT NULL, status TEXT NOT NULL, " +
+                    "created_at INTEGER NOT NULL, decided_at INTEGER, expires_at INTEGER NOT NULL)",
+                0,
+            )
+            d1.execute(null, "INSERT INTO action_queue VALUES ('old-a', 'r1', 's1', 'reschedule', '{}', '[\"USER\"]', 'd', 'MEDIUM', 'needs_approval', 5, NULL, 9)", 0)
             d1.execute(null, "PRAGMA user_version = 2", 0)
             d1.close()
 
-            // Reopen → factory migrates 2 → 5 (2.sqm, 3.sqm, 4.sqm).
+            // Reopen → factory migrates 2 → 3.
             val d2 = factory.createDriver(name)
             try {
                 assertEquals(VaultFlowDatabase.Schema.version, userVersion(d2))
-                assertEquals(5L, VaultFlowDatabase.Schema.version)
+                assertEquals(6L, VaultFlowDatabase.Schema.version)
                 val db = VaultFlowDatabase(d2)
                 val q = db.vaultFlowQueries
                 assertEquals("Survives migration", q.selectItemById("keep-1").executeAsOne().title)
@@ -76,6 +88,8 @@ class DesktopDbMigrationTest {
                 assertEquals(listOf("2026-12-24", "keep-1", "legacy", "", "{}"), listOf(old.day, old.item_id, old.reason, old.title, old.field_hlc))
                 assertEquals(1L, old.locked)
                 assertEquals(0L, old.deleted)
+                val oldAction = q.selectActionQueueById("old-a").executeAsOne()
+                assertEquals(listOf("needs_approval", "{}"), listOf(oldAction.status, oldAction.field_hlc))
 
                 // New tables accept event-sourced writes.
                 val store2 = EventStore(db, node = "desk01", clockNowMs = { 1_798_000_100_000L })
@@ -117,12 +131,13 @@ class DesktopDbMigrationTest {
             )
             val eventsBefore = store1.readAllRawEvents().size
             for (t in SLICE_5A_TABLES + SLICE_6_TABLES) d1.execute(null, "DROP TABLE $t", 0)
+            downgradeActionQueueToV4(d1)
             d1.execute(null, "PRAGMA user_version = 3", 0)
             d1.close()
 
             val d2 = factory.createDriver(name)
             try {
-                assertEquals(5L, userVersion(d2))
+                assertEquals(VaultFlowDatabase.Schema.version, userVersion(d2))
                 val db = VaultFlowDatabase(d2)
                 assertEquals("Survives v4", db.vaultFlowQueries.selectItemById("keep-4").executeAsOne().title)
                 assertEquals(1, db.vaultFlowQueries.selectActivePlanBlocksForDay("2026-12-25").executeAsList().size)
@@ -186,7 +201,8 @@ class DesktopDbMigrationTest {
     }
 
     @Test
-    fun v4DatabaseMigratesToV5KeepingAllRowsAndAddsSignals() = runBlockingTest {
+    fun v4DatabaseMigratesToV5KeepingActionQueueRows() = runBlockingTest {
+        // Slice 8c 4.sqm: action_queue gains field_hlc (status LWW by HLC); queued rows survive.
         val dir = createTempDirectory("vf-desk-migrate5-").toFile()
         try {
             val factory = DesktopDbFactory(dir)
@@ -196,24 +212,66 @@ class DesktopDbMigrationTest {
             store1.append(
                 listOf(
                     Command.CreateItem(Id("keep-5"), ItemSnapshot(kind = "task", title = "Survives v5")),
-                    Command.ProposePlan("2026-12-25", "manual", listOf(PlanBlockSnapshot("plan:2026-12-25:keep-5", "2026-12-25", 10, 20, "keep-5", "task", "Survives v5")), emptyList(), emptyList()),
-                    GoalsCommand.CreateGoal(Id("g-5"), GoalSnapshot("Kept goal")),
+                    Command.QueueAction(Id("act-5"), "run-5", "s1", "archive_item", "{\"id\":\"keep-5\"}", "archive_item(id=keep-5)", "HIGH", 1_798_172_800_000L, listOf(CapSource.USER)),
+                ),
+                Actor.USER,
+            )
+            val eventsBefore = store1.readAllRawEvents().size
+            downgradeActionQueueToV4(d1)
+            for (t in SLICE_6_TABLES) d1.execute(null, "DROP TABLE $t", 0)
+            d1.execute(null, "PRAGMA user_version = 4", 0)
+            d1.close()
+
+            val d2 = factory.createDriver(name)
+            try {
+                assertEquals(VaultFlowDatabase.Schema.version, userVersion(d2))
+                val db = VaultFlowDatabase(d2)
+                val row = db.vaultFlowQueries.selectActionQueueById("act-5").executeAsOne()
+                assertEquals(listOf("needs_approval", "{}", "archive_item"), listOf(row.status, row.field_hlc, row.tool))
+                val store2 = EventStore(db, node = "desk01", clockNowMs = { 1_798_000_100_000L })
+                assertEquals(eventsBefore, store2.readAllRawEvents().size)
+                store2.append(listOf(Command.DecideAction(Id("act-5"), "rejected")), Actor.USER)
+                assertEquals("rejected", db.vaultFlowQueries.selectActionQueueById("act-5").executeAsOne().status)
+                assertEquals("Survives v5", db.vaultFlowQueries.selectItemById("keep-5").executeAsOne().title)
+            } finally {
+                d2.close()
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun v5DatabaseMigratesToV6KeepingAllRowsAndAddsSignals() = runBlockingTest {
+        val dir = createTempDirectory("vf-desk-migrate6-").toFile()
+        try {
+            val factory = DesktopDbFactory(dir)
+            val name = "migrate6.db"
+            val d1 = factory.createDriver(name)
+            val store1 = EventStore(VaultFlowDatabase(d1), node = "desk01", clockNowMs = { 1_798_000_000_000L })
+            store1.append(
+                listOf(
+                    Command.CreateItem(Id("keep-6"), ItemSnapshot(kind = "task", title = "Survives v6")),
+                    Command.ProposePlan("2026-12-25", "manual", listOf(PlanBlockSnapshot("plan:2026-12-25:keep-6", "2026-12-25", 10, 20, "keep-6", "task")), emptyList(), emptyList()),
+                    GoalsCommand.CreateGoal(Id("g-6"), GoalSnapshot("Kept goal")),
+                    Command.QueueAction(Id("act-6"), "run-6", "s1", "archive_item", "{\"id\":\"keep-6\"}", "archive_item(id=keep-6)", "HIGH", 1_798_172_800_000L, listOf(CapSource.USER)),
                 ),
                 Actor.USER,
             )
             val eventsBefore = store1.readAllRawEvents()
             for (t in SLICE_6_TABLES) d1.execute(null, "DROP TABLE $t", 0)
             d1.execute(null, "DROP INDEX ev_saga", 0)
-            d1.execute(null, "PRAGMA user_version = 4", 0)
+            d1.execute(null, "PRAGMA user_version = 5", 0)
             d1.close()
 
             val d2 = factory.createDriver(name)
             try {
-                assertEquals(5L, userVersion(d2))
+                assertEquals(6L, userVersion(d2))
                 val db = VaultFlowDatabase(d2)
-                assertEquals("Survives v5", db.vaultFlowQueries.selectItemById("keep-5").executeAsOne().title)
+                assertEquals("Survives v6", db.vaultFlowQueries.selectItemById("keep-6").executeAsOne().title)
                 assertEquals(1, db.vaultFlowQueries.selectActivePlanBlocksForDay("2026-12-25").executeAsList().size)
                 assertEquals(1, db.goalsQueries.selectVisibleGoals().executeAsList().size)
+                assertEquals("needs_approval", db.vaultFlowQueries.selectActionQueueById("act-6").executeAsOne().status)
                 val store2 = EventStore(db, node = "desk01", clockNowMs = { 1_798_000_100_000L })
                 assertEquals(eventsBefore, store2.readAllRawEvents())
                 assertSlice6TablesWork(db, store2)
@@ -248,6 +306,24 @@ class DesktopDbMigrationTest {
         db.workQueries.muteNudgeKey("reddit", 1L)
         assertEquals(1L, db.workQueries.countNudgesForDay("2026-12-25").executeAsOne())
         assertEquals(listOf("reddit"), db.workQueries.selectNudgeMutes().executeAsList().map { it.nudge_key })
+    }
+
+    /** Rebuilds `action_queue` in its pre-4.sqm shape (no `field_hlc`), keeping every row. */
+    private fun downgradeActionQueueToV4(d: SqlDriver) {
+        d.execute(
+            null,
+            "CREATE TABLE action_queue_v4 (id TEXT PRIMARY KEY NOT NULL, run_id TEXT NOT NULL, plan_step TEXT NOT NULL, tool TEXT NOT NULL, " +
+                "args TEXT NOT NULL, caps TEXT NOT NULL, diff TEXT NOT NULL, risk TEXT NOT NULL, status TEXT NOT NULL, " +
+                "created_at INTEGER NOT NULL, decided_at INTEGER, expires_at INTEGER NOT NULL)",
+            0,
+        )
+        d.execute(
+            null,
+            "INSERT INTO action_queue_v4 SELECT id, run_id, plan_step, tool, args, caps, diff, risk, status, created_at, decided_at, expires_at FROM action_queue",
+            0,
+        )
+        d.execute(null, "DROP TABLE action_queue", 0)
+        d.execute(null, "ALTER TABLE action_queue_v4 RENAME TO action_queue", 0)
     }
 
     private suspend fun assertSlice5aTablesWork(db: VaultFlowDatabase, store: EventStore) {

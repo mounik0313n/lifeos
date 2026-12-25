@@ -38,13 +38,18 @@ import kotlinx.coroutines.withTimeoutOrNull
  * `--selftest --profile <dir> --phase N` (always a temp profile; never the real one).
  * 1/2 capture + reopen · 3/4 plan + lock + reopen (Slice 5b) · 5/6 goals (Slice 5a, GoalsSelfTest.kt) ·
  * 7 real JNA probe + hotkey register/unregister (prints lengths/hashes only, never titles) ·
- * 8 Desk reminders + work sensor on the real file DB · 9 fresh process: persisted + missed-once.
+ * 8 Desk reminders + work sensor on the real file DB · 9 fresh process: persisted + missed-once ·
+ * `brain` real local-model round trip (Slice 8a+8c, BrainSelfTest.kt).
  */
 internal object DeskSelfTest {
     fun run(args: Array<String>): Int {
         val profileDir = DeskProfile.resolve(args)
         val phaseIdx = args.indexOf("--phase")
-        val phase = if (phaseIdx >= 0 && phaseIdx + 1 < args.size) args[phaseIdx + 1].toIntOrNull() ?: 1 else 1
+        val phase = if (phaseIdx >= 0 && phaseIdx + 1 < args.size) {
+            args[phaseIdx + 1].let { if (it == "brain") PHASE_BRAIN else it.toIntOrNull() ?: 1 }
+        } else {
+            1
+        }
         if (phase == 7) return probePhase7()
         val dbFile = File(profileDir, "vaultflow.db")
         val nodeId = DeskProfile.loadOrCreateNodeId(profileDir)
@@ -75,6 +80,7 @@ internal object DeskSelfTest {
                 4 -> planPhase4(db)
                 5 -> runBlocking { goalsSelfTestPhase5(db, nodeId) } // Slice 5a (GoalsSelfTest.kt)
                 6 -> goalsSelfTestPhase6(db)
+                PHASE_BRAIN -> runBrainSelfTest(profileDir, db, nodeId) // Slice 8a+8c (BrainSelfTest.kt)
                 8 -> runBlocking { deskPhase8(profileDir, nodeId) }
                 9 -> runBlocking { deskPhase9(db, nodeId) }
                 else -> {
@@ -89,6 +95,8 @@ internal object DeskSelfTest {
             runCatching { driver.close() }
         }
     }
+
+    private const val PHASE_BRAIN = 100
 
     private fun pass(ok: Boolean) = if (ok) "PASS" else "FAIL"
     private fun code(ok: Boolean) = if (ok) 0 else 1

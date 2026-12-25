@@ -1,20 +1,25 @@
 package com.vaultflow.shared.brain
 
 import com.vaultflow.shared.events.EventCodec
-import com.vaultflow.shared.events.ItemSnapshot
-import com.vaultflow.shared.events.ReminderSnapshot
+import com.vaultflow.shared.events.STATUS_ACTIVE
 import com.vaultflow.shared.model.Actor
 import com.vaultflow.shared.model.CapSource
 import com.vaultflow.shared.model.Id
+import com.vaultflow.shared.model.IstTime
+import com.vaultflow.shared.store.AppendOutcome
 import com.vaultflow.shared.store.Command
+import com.vaultflow.shared.store.DayPlanService
 import com.vaultflow.shared.store.EventStore
 import com.vaultflow.shared.store.VaultFlowDatabase
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import org.kotlincrypto.hash.sha2.SHA256
 
 interface Planner {
     val modelName: String
+
+    /** Returns a plan or throws [PlannerFailure] (no state change). */
     suspend fun plan(request: String, context: List<ContextRow>): Plan
 }
 
@@ -22,6 +27,7 @@ interface Reader {
     suspend fun extract(input: TaggedValue<String>, schema: String): TaggedValue<Map<String, String>>
 }
 
+/** Test boundary fake. App composition roots never use it (brain offline = explicit failure). */
 class FakePlanner(
     private val planFactory: (request: String, context: List<ContextRow>) -> Plan,
     override val modelName: String = "fake-planner",
@@ -48,29 +54,50 @@ class FakeReader(
 data class StepTrace(
     val stepId: String,
     val tool: String,
-    val decision: String, // "allow" | "ask" | "deny" | "gate_reject" | "read"
+    val decision: String, // "allow" | "ask" | "deny" | "gate_reject" | "read" | "planner_failed"
     val risk: String,
     val caps: List<String>,
     val note: String = "",
+    /** Event ids appended by an auto-committed step (undo targets). */
+    val eventIds: List<String> = emptyList(),
 )
 
 data class AgentRunResult(
     val runId: Id,
-    val outcome: String, // "completed" | "queued" | "denied" | "static_check_failed"
+    /** "completed" | "queued" | "denied" | "static_check_failed" | "planner_unavailable" | "planner_failed" */
+    val outcome: String,
     val trace: List<StepTrace>,
     val committedItemIds: List<String>,
     val queuedActionIds: List<String>,
     val deniedCount: Int,
-)
+    /** Companion reply (display-only, never executed). */
+    val reply: String? = null,
+    /** Planner failure code when outcome is planner_unavailable / planner_failed. */
+    val failure: String? = null,
+    val latencyMs: Long = 0L,
+    /** Reminders auto-committed by this run (id → fireAt) so the platform can arm OS alarms. */
+    val scheduledReminders: List<Pair<String, Long>> = emptyList(),
+) {
+    val plannerUnavailable: Boolean get() = outcome == OUTCOME_PLANNER_UNAVAILABLE
+
+    companion object {
+        const val OUTCOME_PLANNER_UNAVAILABLE = "planner_unavailable"
+        const val OUTCOME_PLANNER_FAILED = "planner_failed"
+    }
+}
 
 /**
  * Deterministic CaMeL Plan Interpreter (ARCHITECTURE §5, §6).
- * - Feeds ONLY `USER`-provenance rows to the privileged `Planner`.
+ * - Feeds ONLY `USER`-provenance rows (items + today's plan blocks) to the privileged `Planner`.
+ * - A [PlannerFailure] is recorded as a failed run with zero state change besides `agent_runs`.
  * - Runs `StaticPlanChecker` before executing any step.
  * - Resolves `$sN` / `$sN.field` references while conservatively propagating `CapSource` sets.
- * - Sends every effect step through: schema check → semantic validator → `CapabilityPolicy` → risk.
- * - Commits only `Allow` + `risk <= CREATE`; queues `Ask` in `action_queue` (48 h expiry, never
- *   auto-commit); records `Deny` as `ActionRejected` (zero state change).
+ *   The plan's `reply` is never resolved or executed.
+ * - Sends every effect step through: schema/semantic validation ([ToolCommandBuilder]) →
+ *   `CapabilityPolicy` → risk.
+ * - Commits only `Allow` (events share `saga_id = runId`, so a run can be undone as a unit);
+ *   queues `Ask` in `action_queue` (48 h expiry, never auto-commit); records `Deny` as
+ *   `ActionRejected` (zero state change).
  * - Records every execution in `agent_runs` via `EventStore.append()`.
  */
 class PlanInterpreter(
@@ -80,6 +107,57 @@ class PlanInterpreter(
     private val deviceAffinity: String = "phone",
 ) {
     private val queries = database.vaultFlowQueries
+    private val goalsQueries = database.goalsQueries
+    private val builder = ToolCommandBuilder(queries, deviceAffinity)
+
+    /** USER-only planner context from the real read models. */
+    fun plannerContext(nowMs: Long = clockNowMs()): List<ContextRow> {
+        val itemRows = queries.selectActiveItems().executeAsList()
+        val itemCaps = itemRows.associate { it.id to EventCodec.decodeCaps(it.caps).toSet() }
+        val items = itemRows.map { row ->
+            val text = if (row.body.isNotBlank()) "${row.title} ${row.body}" else row.title
+            val detail = buildList {
+                row.due_at?.let { add("due " + PlannerPromptBuilder.isoMinute(IstTime.toLocalDateTime(it))) }
+                if (row.status != "open") add(row.status)
+            }.joinToString(", ")
+            ContextRow(id = row.id, text = text, caps = itemCaps.getValue(row.id), kind = row.kind, detail = detail)
+        }
+        // Slice 5a read models: goals / projects / habits (each row carries its own caps).
+        val goals = goalsQueries.selectVisibleGoals().executeAsList().filter { it.status == STATUS_ACTIVE }.map { g ->
+            val detail = listOf(g.area, g.metric, g.target, g.period).filter { it.isNotBlank() }.joinToString(", ")
+            ContextRow(id = g.id, text = g.title, caps = EventCodec.decodeCaps(g.caps).toSet(), kind = "goal", detail = detail)
+        }
+        val projects = goalsQueries.selectVisibleProjects().executeAsList().filter { it.status == STATUS_ACTIVE }.map { p ->
+            val detail = buildList {
+                p.goal_id?.let { add("goal=$it") }
+                if (p.area.isNotBlank()) add(p.area)
+                p.deadline?.let { add("deadline " + PlannerPromptBuilder.isoMinute(IstTime.toLocalDateTime(it))) }
+            }.joinToString(", ")
+            ContextRow(id = p.id, text = p.title, caps = EventCodec.decodeCaps(p.caps).toSet(), kind = "project", detail = detail)
+        }
+        val day = DayPlanService.istDay(nowMs)
+        val habitRows = goalsQueries.selectVisibleHabits().executeAsList().filter { it.status == STATUS_ACTIVE }
+        val doneToday = goalsQueries.selectHabitIdsDoneOnDay(day).executeAsList().toSet()
+        val habitCaps = habitRows.associate { it.id to EventCodec.decodeCaps(it.caps).toSet() }
+        val habits = habitRows.map { h ->
+            val detail = listOf(h.schedule, h.target, "${h.duration_min} min", if (h.id in doneToday) "done today" else "")
+                .filter { it.isNotBlank() }.joinToString(", ")
+            ContextRow(id = h.id, text = h.title, caps = habitCaps.getValue(h.id), kind = "habit", detail = detail)
+        }
+        // Today's plan: blocks store ids only (no titles), so the title AND the caps come from the
+        // source item / habit row. A block whose source is unknown is dropped (provenance unknown).
+        val itemTitles = itemRows.associate { it.id to it.title }
+        val habitTitles = habitRows.associate { it.id to it.title }
+        val blocks = queries.selectActivePlanBlocksForDay(day).executeAsList().mapNotNull { b ->
+            val src = b.item_id ?: return@mapNotNull null
+            val isHabit = b.kind == DayPlanService.KIND_HABIT
+            val caps = (if (isHabit) habitCaps[src] else itemCaps[src]) ?: return@mapNotNull null
+            val title = (if (isHabit) habitTitles[src] else itemTitles[src]) ?: return@mapNotNull null
+            val slot = "${hhmm(b.start_at)}-${hhmm(b.end_at)}" + if (b.locked == 1L) " (locked)" else ""
+            ContextRow(id = b.id, text = title, caps = caps, kind = PlannerPromptBuilder.KIND_PLAN_BLOCK, detail = slot)
+        }
+        return PlannerContextBuilder.build(items + goals + projects + habits + blocks)
+    }
 
     suspend fun run(
         request: String,
@@ -93,112 +171,123 @@ class PlanInterpreter(
         val inputHash = sha256Hex(request)
 
         // 1. Build USER-only planner context from real read model rows.
-        val allRows = queries.selectActiveItems().executeAsList().map { row ->
-            val text = if (row.body.isNotBlank()) "${row.title} ${row.body}" else row.title
-            ContextRow(
-                id = row.id,
-                text = text,
-                caps = EventCodec.decodeCaps(row.caps).toSet(),
-            )
-        }
-        val trustedContext = PlannerContextBuilder.build(allRows)
+        val trustedContext = plannerContext(startMs)
 
-        // 2. Call privileged planner (never sees untrusted rows).
-        val plan = planner.plan(request, trustedContext)
+        // 2. Call privileged planner (never sees untrusted rows). Failure = safe, recorded.
+        val plan = try {
+            planner.plan(request, trustedContext)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val code = (e as? PlannerFailure)?.code ?: "error:${e::class.simpleName}"
+            val outcome = if ((e as? PlannerFailure)?.isUnavailable == true) {
+                AgentRunResult.OUTCOME_PLANNER_UNAVAILABLE
+            } else {
+                AgentRunResult.OUTCOME_PLANNER_FAILED
+            }
+            val trace = listOf(StepTrace("planner", planner.modelName, "planner_failed", "NONE", emptyList(), code))
+            val latency = recordRun(runId, skill, skillVer, planner.modelName, inputHash, "{}", trace, outcome, startMs)
+            return AgentRunResult(runId, outcome, trace, emptyList(), emptyList(), 0, failure = code, latencyMs = latency)
+        }
         val planJson = EventCodec.json.encodeToString(plan)
 
-        // 3. Static check (loop-free, branch-free, max 12 steps, valid refs).
-        val staticErrors = StaticPlanChecker.check(plan)
+        // 3. Static check (loop-free, branch-free, max 12 steps, valid refs, reply length).
+        val staticErrors = StaticPlanChecker.check(plan, skill)
         if (staticErrors.isNotEmpty()) {
             val trace = listOf(
                 StepTrace("static", "StaticPlanChecker", "gate_reject", "HIGH", emptyList(), staticErrors.joinToString("; ")),
             )
-            recordRun(runId, skill, skillVer, planner.modelName, inputHash, planJson, trace, "static_check_failed", startMs)
-            return AgentRunResult(runId, "static_check_failed", trace, emptyList(), emptyList(), 0)
+            val latency = recordRun(runId, skill, skillVer, planner.modelName, inputHash, planJson, trace, "static_check_failed", startMs)
+            return AgentRunResult(runId, "static_check_failed", trace, emptyList(), emptyList(), 0, latencyMs = latency)
         }
 
         val stepOutputs = mutableMapOf<String, TaggedValue<Map<String, String>>>()
         val trace = mutableListOf<StepTrace>()
         val committedItems = mutableListOf<String>()
         val queuedActions = mutableListOf<String>()
+        val reminders = mutableListOf<Pair<String, Long>>()
         var deniedCount = 0
 
         for (step in plan.steps) {
             val tool = ToolRegistry.TOOLS.getValue(step.tool)
-            val resolvedArgs = resolveArgs(step.args, stepOutputs)
-            val mergedCaps = resolvedArgs.values.flatMap { it.caps }.toSet().ifEmpty { setOf(CapSource.USER) }
-
-            when (tool.effect) {
-                Effect.READ -> {
-                    val output = executeRead(step, resolvedArgs, reader)
-                    stepOutputs[step.id] = output
-                    trace.add(
-                        StepTrace(
-                            step.id,
-                            step.tool,
-                            "read",
-                            "NONE",
-                            output.caps.map { it.tag }.sorted(),
-                        ),
-                    )
+            val resolvedArgs = when (val r = resolveArgs(step.args, stepOutputs)) {
+                is Resolved.Ok -> r.args
+                is Resolved.Unresolved -> {
+                    trace.add(StepTrace(step.id, step.tool, "gate_reject", "HIGH", emptyList(), "unresolved reference ${r.ref}"))
+                    continue
                 }
-                else -> {
-                    // 4-stage gate pipeline: schema → semantic → CapabilityPolicy → risk
-                    val gateError = validateSchemaAndSemantics(tool, resolvedArgs)
-                    if (gateError != null) {
-                        trace.add(StepTrace(step.id, step.tool, "gate_reject", "HIGH", mergedCaps.map { it.tag }.sorted(), gateError))
-                        continue
-                    }
-                    val policyDecision = CapabilityPolicy.evaluate(tool, resolvedArgs)
-                    val risk = classifyRisk(tool, resolvedArgs)
+            }
+            val mergedCaps = resolvedArgs.values.flatMap { it.caps }.toSet().ifEmpty { setOf(CapSource.USER) }
+            val capTags = mergedCaps.map { it.tag }.sorted()
 
-                    when (policyDecision) {
-                        is PolicyDecision.Allow -> {
-                            val createdId = commitEffect(tool, resolvedArgs, mergedCaps.toList())
-                            if (createdId != null) {
-                                committedItems.add(createdId)
-                                stepOutputs[step.id] = TaggedValue(mapOf("id" to createdId), mergedCaps)
-                            }
-                            trace.add(StepTrace(step.id, step.tool, "allow", risk, mergedCaps.map { it.tag }.sorted()))
+            if (tool.effect == Effect.READ) {
+                val output = executeRead(step, resolvedArgs, reader)
+                stepOutputs[step.id] = output
+                trace.add(StepTrace(step.id, step.tool, "read", "NONE", output.caps.map { it.tag }.sorted()))
+                continue
+            }
+
+            // Gate pipeline: schema/semantic → CapabilityPolicy → risk
+            val plainArgs = resolvedArgs.mapValues { it.value.value }
+            val build = builder.build(tool.name, plainArgs, mergedCaps.sorted(), clockNowMs())
+            if (build is EffectBuild.Invalid && !build.code.startsWith("no_executor")) {
+                trace.add(StepTrace(step.id, step.tool, "gate_reject", "HIGH", capTags, build.code))
+                continue
+            }
+            val policyDecision = CapabilityPolicy.evaluate(tool, resolvedArgs)
+            val risk = classifyRisk(tool, resolvedArgs)
+
+            when (policyDecision) {
+                is PolicyDecision.Allow -> {
+                    if (build is EffectBuild.Ready) {
+                        val outcomes = eventStore.append(build.commands, Actor("brain:interpreter"), sagaId = runId)
+                        val eventIds = outcomes.filterIsInstance<AppendOutcome.Applied>().map { it.event.id.value }
+                        build.createdId?.let { id ->
+                            if (tool.name == "create_item") committedItems.add(id)
+                            stepOutputs[step.id] = TaggedValue(mapOf("id" to id, "value" to id), mergedCaps)
                         }
-                        is PolicyDecision.Ask -> {
-                            val actionId = Id.uuidv7(clockNowMs())
-                            val argsJson = EventCodec.json.encodeToString(resolvedArgs.mapValues { it.value.value })
-                            val diff = "${tool.name}(${resolvedArgs.entries.joinToString(",") { "${it.key}=${it.value.value}" }})"
-                            eventStore.append(
-                                commands = listOf(
-                                    Command.QueueAction(
-                                        actionId = actionId,
-                                        runId = runId.value,
-                                        planStep = step.id,
-                                        tool = tool.name,
-                                        argsJson = argsJson,
-                                        diff = diff,
-                                        risk = risk,
-                                        expiresAt = clockNowMs() + APPROVAL_EXPIRY_MS,
-                                        caps = mergedCaps.toList(),
-                                    ),
-                                ),
-                                actor = Actor("skill:$skill@$skillVer"),
-                            )
-                            queuedActions.add(actionId.value)
-                            trace.add(StepTrace(step.id, step.tool, "ask", risk, mergedCaps.map { it.tag }.sorted(), policyDecision.reason))
-                        }
-                        is PolicyDecision.Deny -> {
-                            deniedCount++
-                            eventStore.append(
-                                commands = listOf(
-                                    Command.RecordActionRejected(
-                                        actionId = Id.uuidv7(clockNowMs()),
-                                        reason = "${tool.name}: ${policyDecision.reason}",
-                                        caps = mergedCaps.toList(),
-                                    ),
-                                ),
-                                actor = Actor("skill:$skill@$skillVer"),
-                            )
-                            trace.add(StepTrace(step.id, step.tool, "deny", "CRITICAL", mergedCaps.map { it.tag }.sorted(), policyDecision.reason))
-                        }
+                        build.scheduledReminder?.let(reminders::add)
+                        trace.add(StepTrace(step.id, step.tool, "allow", risk, capTags, eventIds = eventIds))
+                    } else {
+                        trace.add(StepTrace(step.id, step.tool, "allow", risk, capTags, "no_executor"))
                     }
+                }
+                is PolicyDecision.Ask -> {
+                    val actionId = Id.uuidv7(clockNowMs())
+                    val argsJson = EventCodec.json.encodeToString(plainArgs)
+                    val diff = "${tool.name}(${resolvedArgs.entries.joinToString(",") { "${it.key}=${it.value.value}" }})"
+                    eventStore.append(
+                        commands = listOf(
+                            Command.QueueAction(
+                                actionId = actionId,
+                                runId = runId.value,
+                                planStep = step.id,
+                                tool = tool.name,
+                                argsJson = argsJson,
+                                diff = diff,
+                                risk = risk,
+                                expiresAt = clockNowMs() + APPROVAL_EXPIRY_MS,
+                                caps = mergedCaps.toList(),
+                            ),
+                        ),
+                        actor = Actor("skill:$skill@$skillVer"),
+                    )
+                    queuedActions.add(actionId.value)
+                    trace.add(StepTrace(step.id, step.tool, "ask", risk, capTags, policyDecision.reason))
+                }
+                is PolicyDecision.Deny -> {
+                    deniedCount++
+                    eventStore.append(
+                        commands = listOf(
+                            Command.RecordActionRejected(
+                                actionId = Id.uuidv7(clockNowMs()),
+                                reason = "${tool.name}: ${policyDecision.reason}",
+                                caps = mergedCaps.toList(),
+                            ),
+                        ),
+                        actor = Actor("skill:$skill@$skillVer"),
+                    )
+                    trace.add(StepTrace(step.id, step.tool, "deny", "CRITICAL", capTags, policyDecision.reason))
                 }
             }
         }
@@ -208,8 +297,18 @@ class PlanInterpreter(
             queuedActions.isNotEmpty() -> "queued"
             else -> "completed"
         }
-        recordRun(runId, skill, skillVer, planner.modelName, inputHash, planJson, trace, outcome, startMs)
-        return AgentRunResult(runId, outcome, trace, committedItems, queuedActions, deniedCount)
+        val latency = recordRun(runId, skill, skillVer, planner.modelName, inputHash, planJson, trace, outcome, startMs)
+        return AgentRunResult(
+            runId = runId,
+            outcome = outcome,
+            trace = trace,
+            committedItemIds = committedItems,
+            queuedActionIds = queuedActions,
+            deniedCount = deniedCount,
+            reply = plan.reply,
+            latencyMs = latency,
+            scheduledReminders = reminders,
+        )
     }
 
     suspend fun expireStaleActions(nowMs: Long = clockNowMs()): Int {
@@ -227,23 +326,36 @@ class PlanInterpreter(
         return expired
     }
 
+    private sealed interface Resolved {
+        data class Ok(val args: Map<String, TaggedValue<String>>) : Resolved
+        data class Unresolved(val ref: String) : Resolved
+    }
+
+    /**
+     * Only `$s<N>` / `$s<N>.<field>` are references ([PlanRefs]); any other text (e.g. "$50 rent")
+     * is a USER literal. A reference to a step without output, or to a field that step did not
+     * produce, is a plan error (never a silent fallback).
+     */
     private fun resolveArgs(
         rawArgs: Map<String, String>,
         stepOutputs: Map<String, TaggedValue<Map<String, String>>>,
-    ): Map<String, TaggedValue<String>> = rawArgs.mapValues { (_, v) ->
-        if (v.startsWith("$")) {
-            val path = v.substring(1)
-            val stepId = path.substringBefore(".")
-            val field = if (path.contains(".")) path.substringAfter(".") else "value"
-            val src = stepOutputs[stepId]
-            if (src != null) {
-                TaggedValue(src.value[field] ?: src.value["value"].orEmpty(), src.caps)
-            } else {
-                TaggedValue("", emptySet())
+    ): Resolved {
+        val out = LinkedHashMap<String, TaggedValue<String>>()
+        for ((k, v) in rawArgs) {
+            val ref = PlanRefs.parse(v)
+            if (ref == null) {
+                out[k] = TaggedValue(v, setOf(CapSource.USER))
+                continue
             }
-        } else {
-            TaggedValue(v, setOf(CapSource.USER))
+            val src = stepOutputs[ref.stepId] ?: return Resolved.Unresolved(v)
+            val value = if (ref.field == null) {
+                src.value[PlanRefs.VALUE_FIELD] ?: src.value["id"]
+            } else {
+                src.value[ref.field]
+            }
+            out[k] = TaggedValue(value ?: return Resolved.Unresolved(v), src.caps)
         }
+        return Resolved.Ok(out)
     }
 
     private suspend fun executeRead(
@@ -253,15 +365,23 @@ class PlanInterpreter(
     ): TaggedValue<Map<String, String>> = when (step.tool) {
         "search_vault" -> {
             val q = args["query"]?.value.orEmpty().lowercase()
-            val matches = queries.selectActiveItems().executeAsList()
-                .filter { q.isBlank() || it.title.lowercase().contains(q) || it.body.lowercase().contains(q) }
+            val words = q.split(' ', ',').filter { it.length >= 2 }
+            val rows = queries.selectActiveItems().executeAsList()
+            val matches = rows.filter { q.isBlank() || it.title.lowercase().contains(q) || it.body.lowercase().contains(q) }
+                .ifEmpty {
+                    // Fallback: best keyword overlap (LLM queries are often multi-word).
+                    rows.map { r -> r to words.count { w -> "${r.title} ${r.body}".lowercase().contains(w) } }
+                        .filter { it.second > 0 }
+                        .sortedByDescending { it.second }
+                        .map { it.first }
+                }
             val top = matches.firstOrNull()
             if (top != null) {
                 val rowCaps = EventCodec.decodeCaps(top.caps).toSet()
                 val text = if (top.body.isNotBlank()) "${top.title}\n${top.body}" else top.title
                 TaggedValue(mapOf("top" to text, "id" to top.id, "title" to top.title), rowCaps)
             } else {
-                TaggedValue(mapOf("top" to "", "id" to ""), setOf(CapSource.USER))
+                TaggedValue(mapOf("top" to "", "id" to "", "title" to ""), setOf(CapSource.USER))
             }
         }
         "get_item" -> {
@@ -277,25 +397,16 @@ class PlanInterpreter(
         "query_reader" -> {
             val input = args["input"] ?: TaggedValue("", setOf(CapSource.USER))
             val schema = args["schema"]?.value ?: "Generic"
-            reader.extract(input, schema)
+            // The Interpreter, not the Reader, decides provenance: whatever caps a (possibly lying)
+            // Reader returns are ignored. Output keys are normalized to the schema fields.
+            val fields = ReaderSchemas.fieldsFor(schema)
+            val raw = reader.extract(input, schema).value
+            TaggedValue(
+                fields.associateWith { f -> raw[f].orEmpty().take(ReaderSchemas.MAX_VALUE_CHARS) },
+                input.caps + CapSource.reader(schema),
+            )
         }
         else -> TaggedValue(emptyMap(), setOf(CapSource.USER))
-    }
-
-    private fun validateSchemaAndSemantics(
-        tool: ToolSpec,
-        args: Map<String, TaggedValue<String>>,
-    ): String? = when (tool.name) {
-        "create_item" -> if (args["title"]?.value.isNullOrBlank()) "missing title" else null
-        "create_reminder" -> {
-            val at = args["at"]?.value?.toLongOrNull()
-            if (at == null || at <= 0L) "invalid reminder timestamp" else null
-        }
-        "archive_item", "update_item", "reschedule" -> {
-            val target = args["id"]?.value ?: args["item"]?.value ?: args["itemId"]?.value
-            if (target.isNullOrBlank()) "missing target id" else null
-        }
-        else -> null
     }
 
     private fun classifyRisk(tool: ToolSpec, args: Map<String, TaggedValue<String>>): String = when (tool.effect) {
@@ -303,54 +414,6 @@ class PlanInterpreter(
         Effect.CREATE -> if (args.values.any { it.hasUntrusted() }) "MEDIUM" else "LOW"
         Effect.MUTATE, Effect.DELETE -> if (args.values.any { it.hasUntrusted() }) "HIGH" else "MEDIUM"
         Effect.EXTERNAL, Effect.EXTERNAL_LOCAL -> "CRITICAL"
-    }
-
-    private suspend fun commitEffect(
-        tool: ToolSpec,
-        args: Map<String, TaggedValue<String>>,
-        caps: List<CapSource>,
-    ): String? {
-        val nowMs = clockNowMs()
-        return when (tool.name) {
-            "create_item" -> {
-                val itemId = Id.uuidv7(nowMs)
-                eventStore.append(
-                    commands = listOf(
-                        Command.CreateItem(
-                            itemId = itemId,
-                            snapshot = ItemSnapshot(
-                                kind = args["kind"]?.value ?: "task",
-                                title = args["title"]?.value.orEmpty(),
-                                body = args["body"]?.value.orEmpty(),
-                            ),
-                            caps = caps,
-                        ),
-                    ),
-                    actor = Actor("brain:interpreter"),
-                )
-                itemId.value
-            }
-            "create_reminder" -> {
-                val remId = Id.uuidv7(nowMs)
-                val at = args["at"]?.value?.toLongOrNull() ?: return null
-                eventStore.append(
-                    commands = listOf(
-                        Command.ScheduleReminder(
-                            reminderId = remId,
-                            snapshot = ReminderSnapshot(
-                                itemId = args["item"]?.value,
-                                fireAt = at,
-                                deviceAffinity = deviceAffinity,
-                            ),
-                            caps = caps,
-                        ),
-                    ),
-                    actor = Actor("brain:interpreter"),
-                )
-                remId.value
-            }
-            else -> null
-        }
     }
 
     private suspend fun recordRun(
@@ -363,7 +426,7 @@ class PlanInterpreter(
         trace: List<StepTrace>,
         outcome: String,
         startMs: Long,
-    ) {
+    ): Long {
         val latency = (clockNowMs() - startMs).coerceAtLeast(0L)
         eventStore.append(
             commands = listOf(
@@ -381,6 +444,12 @@ class PlanInterpreter(
             ),
             actor = Actor("brain:interpreter"),
         )
+        return latency
+    }
+
+    private fun hhmm(ms: Long): String {
+        val dt = IstTime.toLocalDateTime(ms)
+        return "${dt.hour.toString().padStart(2, '0')}:${dt.minute.toString().padStart(2, '0')}"
     }
 
     private fun sha256Hex(text: String): String {

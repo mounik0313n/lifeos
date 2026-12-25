@@ -1,0 +1,136 @@
+package com.vaultflow.shared.brain.desk
+
+import com.vaultflow.shared.brain.BrainWiring
+import com.vaultflow.shared.brain.LlmPlanner
+import com.vaultflow.shared.brain.LlmReader
+import com.vaultflow.shared.brain.llm.BrainControl
+import com.vaultflow.shared.brain.llm.BrainStatus
+import com.vaultflow.shared.brain.llm.LlmError
+import com.vaultflow.shared.brain.llm.LlmResult
+import com.vaultflow.shared.brain.llm.ModelStatus
+import com.vaultflow.shared.brain.llm.ServerStatus
+import com.vaultflow.shared.store.BrainQueries
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+/**
+ * Desk composition of the local brain: [ModelInstaller] (pinned SHA-256) + [LlamaServerManager]
+ * (127.0.0.1 child process) + [LlamaCppExecutor]. Refuses to launch a model that is not VERIFIED.
+ * [brainQueries] is supplied lazily because the DB opens asynchronously in `VaultFlowRuntime`.
+ */
+class DeskBrainControl(
+    private val settings: BrainSettings,
+    private val manifest: ModelManifest,
+    private val brainQueries: suspend () -> BrainQueries,
+    clockNowMs: () -> Long = System::currentTimeMillis,
+    log: (String) -> Unit = {},
+) : BrainControl {
+    private val _status = MutableStateFlow(BrainStatus(modelId = settings.modelId))
+    override val status: StateFlow<BrainStatus> = _status.asStateFlow()
+    private val lock = Mutex()
+    private val installer = ModelInstaller(manifest, clockNowMs)
+
+    val executor = LlamaCppExecutor(
+        baseUrl = settings.baseUrl,
+        modelName = "${settings.modelId}@llama.cpp",
+        onResult = ::onLlmResult,
+        log = log,
+    )
+    val manager = LlamaServerManager(settings, health = { executor.health() })
+
+    /** Wiring handed to `VaultFlowRuntime` (Flow B). */
+    fun wiring(clock: () -> Long = System::currentTimeMillis): BrainWiring =
+        BrainWiring(planner = LlmPlanner(executor, clock), reader = LlmReader(executor), control = this)
+
+    /** App start: cheap model check + health probe; optional auto-start. */
+    suspend fun initialize() {
+        checkModel(full = false)
+        probe()
+        if (settings.autoStart && _status.value.server != ServerStatus.READY) start()
+    }
+
+    override suspend fun start(): BrainStatus = lock.withLock {
+        val model = if (_status.value.model == ModelStatus.VERIFIED) ModelStatus.VERIFIED else checkModel(full = false)
+        if (model != ModelStatus.VERIFIED) {
+            _status.update { it.copy(server = ServerStatus.FAILED, detail = "model_${model.name.lowercase()}") }
+            return _status.value
+        }
+        _status.update { it.copy(server = ServerStatus.STARTING, detail = null) }
+        when (val r = withContext(Dispatchers.IO) { manager.start() }) {
+            is ServerStart.Started -> _status.update { it.copy(server = ServerStatus.READY, attached = false, detail = "load_ms=${r.loadMs}") }
+            ServerStart.Attached -> _status.update { it.copy(server = ServerStatus.READY, attached = true, detail = null) }
+            is ServerStart.Failed -> _status.update { it.copy(server = ServerStatus.FAILED, detail = r.code) }
+        }
+        _status.value
+    }
+
+    override suspend fun stop(): BrainStatus = lock.withLock {
+        val stopped = withContext(Dispatchers.IO) { manager.stop() }
+        if (stopped) {
+            _status.update { it.copy(server = ServerStatus.OFFLINE, attached = false, detail = null) }
+        } else if (_status.value.attached) {
+            _status.update { it.copy(detail = "attached_server_not_owned") }
+        } else {
+            _status.update { it.copy(server = ServerStatus.OFFLINE) }
+        }
+        _status.value
+    }
+
+    override suspend fun refresh(): BrainStatus = lock.withLock {
+        checkModel(full = true)
+        probe()
+        _status.value
+    }
+
+    /** Stops an owned server synchronously (shutdown hook / window close). */
+    fun shutdown() {
+        manager.stop()
+    }
+
+    private suspend fun probe() {
+        val ok = executor.health()
+        _status.update {
+            when {
+                ok -> it.copy(server = ServerStatus.READY, attached = !manager.isOwnedAlive)
+                it.server == ServerStatus.STARTING -> it
+                else -> it.copy(server = ServerStatus.OFFLINE, attached = false)
+            }
+        }
+    }
+
+    private suspend fun checkModel(full: Boolean): ModelStatus {
+        _status.update { it.copy(model = ModelStatus.CHECKING) }
+        val file = File(settings.modelPath)
+        val queries = brainQueries()
+        val check = withContext(Dispatchers.IO) {
+            (if (full) null else installer.fastCheck(settings.modelId, file, queries))
+                ?: installer.install(settings.modelId, file, queries)
+        }
+        val model = when (check) {
+            is ModelCheck.Verified -> ModelStatus.VERIFIED
+            is ModelCheck.Missing -> ModelStatus.MISSING
+            is ModelCheck.SizeMismatch, is ModelCheck.HashMismatch, is ModelCheck.UnknownModel -> ModelStatus.MISMATCH
+            is ModelCheck.Unpinned -> ModelStatus.UNPINNED
+        }
+        _status.update { it.copy(model = model, detail = if (model == ModelStatus.VERIFIED) it.detail else check::class.simpleName) }
+        return model
+    }
+
+    private fun onLlmResult(r: LlmResult) {
+        when (r) {
+            is LlmResult.Success -> _status.update {
+                it.copy(lastLatencyMs = r.latencyMs, lastTokensPerSecond = r.tokensPerSecond, server = ServerStatus.READY)
+            }
+            is LlmResult.Failure -> _status.update {
+                if (r.error is LlmError.Unavailable) it.copy(server = ServerStatus.OFFLINE, detail = r.error.code) else it.copy(detail = r.error.code)
+            }
+        }
+    }
+}

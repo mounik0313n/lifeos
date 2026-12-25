@@ -1,6 +1,9 @@
 package com.vaultflow.desk
 
 import androidx.compose.ui.window.application
+import com.vaultflow.shared.brain.desk.BrainSettingsStore
+import com.vaultflow.shared.brain.desk.DeskBrainControl
+import com.vaultflow.shared.brain.desk.ModelManifest
 import com.vaultflow.shared.store.DesktopDbFactory
 import com.vaultflow.shared.store.VaultFlowDatabase
 import com.vaultflow.shared.store.VaultFlowRuntime
@@ -8,14 +11,17 @@ import kotlin.system.exitProcess
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /**
  * Desk composition root. Wires: shared [VaultFlowRuntime] (device affinity `desk`) →
  * [DeskReminders] (Flow D on Desk) → [DeskController] (WorkSensor + WorkSensorRunner +
  * DriftNudgeEngine + WorkTimelineService + FocusSession + DeskCommandHandler + global hotkey over
  * the JNA [JnaForegroundWindowProbe]) → [DeskApp] (main window, tray, command bar, focus overlay).
+ * Slice 8a+8c: [DeskBrainControl] (local llama.cpp on 127.0.0.1 only, `<profile>/brain.json`) is
+ * passed to the runtime as `brain`; the command bar's `/ask` goes through `runAgentRequest`.
  * `--selftest` runs [DeskSelfTest] instead (always with `--profile <temp dir>`).
- * Desk opens no network listener or outbound connection in this slice.
+ * Desk opens no LAN listener in this slice; the only socket is the brain's loopback client.
  */
 fun main(args: Array<String>) {
     if ("--selftest" in args) exitProcess(DeskSelfTest.run(args))
@@ -27,6 +33,13 @@ fun main(args: Array<String>) {
     val notices = DeskNotices()
     val reminders = DeskReminders(appScope, clock, notices)
     val factory = DesktopDbFactory(baseDir = profileDir)
+    val runtimeRef = arrayOfNulls<VaultFlowRuntime>(1)
+    val brainControl = DeskBrainControl(
+        settings = BrainSettingsStore.loadOrCreate(profileDir),
+        manifest = ModelManifest.bundled(),
+        brainQueries = { checkNotNull(runtimeRef[0]).awaitReady().database.brainQueries },
+        log = { println("VF_BRAIN: $it") },
+    ).also { c -> Runtime.getRuntime().addShutdownHook(Thread { c.shutdown() }) }
     val runtime = VaultFlowRuntime(
         nodeId = nodeId,
         ioDispatcher = Dispatchers.IO,
@@ -36,7 +49,12 @@ fun main(args: Array<String>) {
         deviceAffinity = DESK_AFFINITY,
         onReminderScheduled = reminders::onScheduled,
         onReminderCancelled = reminders::onCancelled,
-    ).also { it.start() }
+        brain = brainControl.wiring(),
+    ).also {
+        runtimeRef[0] = it
+        it.start()
+    }
+    appScope.launch { brainControl.initialize() }
     val controller = DeskController(
         runtime = runtime,
         reminders = reminders,
@@ -51,6 +69,7 @@ fun main(args: Array<String>) {
     application {
         DeskApp(runtime, controller, notices, onQuit = {
             controller.shutdown()
+            brainControl.shutdown()
             exitApplication()
         })
     }

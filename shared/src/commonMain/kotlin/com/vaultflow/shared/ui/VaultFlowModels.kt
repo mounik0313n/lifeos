@@ -9,6 +9,7 @@ enum class VaultFlowTab {
     NOW,
     PLAN,
     INBOX,
+    ASK,
     GOALS, // Slice 5a
 }
 
@@ -115,6 +116,8 @@ data class VaultFlowUiState(
     val warnings: List<WarningUiModel> = emptyList(),
     val undoPrompt: UndoPrompt? = null,
     val plan: PlanUiState = PlanUiState(),
+    // Slice 8c: Ask / Agent Console + approvals.
+    val ask: AskUiState = AskUiState(),
     val goals: GoalsUiState = GoalsUiState(), // Slice 5a
 )
 

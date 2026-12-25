@@ -286,6 +286,7 @@ The Plan DSL is **loop-free and branch-free** (no control flow on untrusted valu
  {"id":"s4","tool":"create_reminder","args":{"item":"$s3.id","at":"$s2.dueDate"}}
 ]}
 ```
+**Owner decision (2026-12-25): companion replies.** A plan may also carry an optional `"reply"` (≤ 600 chars) that the Ask screen shows as a short chat-style answer. It is display-only: never parsed for actions, never resolved as a `$s<N>` reference, and it never writes state. The Planner writes it from the same USER-provenance context it plans from. Reader output exists only after planning, while the Interpreter runs, so the reply can never contain Reader output or untrusted text. The safety suite tests this.
 
 ### Capability policy (the core of injection resistance)
 ```kotlin

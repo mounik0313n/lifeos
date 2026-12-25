@@ -18,10 +18,13 @@ class VaultFlowIntentHandler(
     private val nanoTime: () -> Long,
     private val onCaptureLatency: (source: String, itemId: String, ms: Double) -> Unit = { _, _, _ -> },
 ) {
+    private val askHandler = AskIntentHandler(runtime, scope)
+
     /** Returns the launched job (if any) so tests can await it. */
     fun handle(intent: VaultFlowIntent): Job? {
         val state = runtime.uiState.value
         return when (intent) {
+            is AskIntent -> askHandler.handle(intent)
             is VaultFlowIntent.SelectTab -> {
                 runtime.updateUi { it.copy(selectedTab = intent.tab) }
                 if (intent.tab == VaultFlowTab.PLAN) scope.launch { runtime.ensureTodayPlanned() } else null

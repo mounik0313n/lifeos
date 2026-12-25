@@ -1,5 +1,6 @@
 package com.vaultflow.desk
 
+import com.vaultflow.shared.brain.AgentRunResult
 import com.vaultflow.shared.engines.CurrentBlock
 import com.vaultflow.shared.engines.DeskCommandHandler
 import com.vaultflow.shared.engines.DeskCommandResult
@@ -16,6 +17,7 @@ import com.vaultflow.shared.engines.WorkSensorRunner
 import com.vaultflow.shared.engines.WorkTimelineService
 import com.vaultflow.shared.engines.WorkTimelineView
 import com.vaultflow.shared.store.VaultFlowRuntime
+import com.vaultflow.shared.ui.AskMessages
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -77,9 +79,21 @@ internal class DeskController(
         runtime = runtime,
         currentFocusTarget = { currentBlock()?.let { FocusTarget(it.blockId, it.title, it.endAtMs) } },
         startFocus = { beginFocus(it) },
-        askBridge = null, // brain (Slice 8a/8c) not wired into Desk yet: /ask says so honestly.
+        askBridge = { q -> askReply(runtime.runAgentRequest(q)) }, // Slice 8a+8c brain (assistant skill)
         onBlockDone = { blockId -> if (focus.activeBlockId == blockId) focus.stop() },
     )
+
+    /** Command-bar text for an `/ask` run: the companion reply, or what the brain did / why it could not. */
+    private fun askReply(r: AgentRunResult): String = when {
+        r.plannerUnavailable -> AskMessages.MODEL_NOT_RUNNING
+        !r.reply.isNullOrBlank() -> r.reply.orEmpty().take(400)
+        r.failure != null -> AskMessages.forFailure(r.failure).orEmpty()
+        else -> buildString {
+            append("Done: ${r.committedItemIds.size} created")
+            if (r.queuedActionIds.isNotEmpty()) append(", ${r.queuedActionIds.size} waiting for approval (Ask tab)")
+            if (r.deniedCount > 0) append(", ${r.deniedCount} denied")
+        }
+    }
 
     fun start() {
         _state.value = _state.value.copy(settings = settings)

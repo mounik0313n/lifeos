@@ -1,6 +1,16 @@
 package com.vaultflow.shared.store
 
 import com.vaultflow.shared.brain.AgentRunResult
+import com.vaultflow.shared.brain.ApprovalOutcome
+import com.vaultflow.shared.brain.ApprovalService
+import com.vaultflow.shared.brain.BrainWiring
+import com.vaultflow.shared.brain.SkillRegistry
+import com.vaultflow.shared.brain.UndoSagaResult
+import com.vaultflow.shared.brain.UnconfiguredPlanner
+import com.vaultflow.shared.brain.UnconfiguredReader
+import com.vaultflow.shared.brain.llm.BrainControl
+import com.vaultflow.shared.brain.llm.BrainStatus
+import com.vaultflow.shared.ui.AskMessages
 import com.vaultflow.shared.brain.PlanInterpreter
 import com.vaultflow.shared.brain.Planner
 import com.vaultflow.shared.brain.Reader
@@ -94,6 +104,8 @@ class VaultFlowRuntime(
     private val onReminderScheduled: ((reminderId: String, fireAtMs: Long) -> Unit)? = null,
     private val onItemEmitted: ((itemId: String, source: String) -> Unit)? = null,
     private val beforePersistHook: (suspend () -> Unit)? = null,
+    /** Slice 8c: real planner/reader (+ Desk brain control). Null = no local model on this platform. */
+    private val brain: BrainWiring? = null,
     /** Called after undoing a capture cancelled the reminder from the same batch: disarm its alarm. */
     private val onReminderCancelled: ((reminderId: String) -> Unit)? = null,
 ) {
@@ -118,6 +130,7 @@ class VaultFlowRuntime(
     val uiState: StateFlow<VaultFlowUiState> = _uiState.asStateFlow()
 
     fun start() {
+        startBrainStatusCollector()
         scope.launch {
             val shouldStart = stateMutex.withLock {
                 if (started) false else {
@@ -160,6 +173,8 @@ class VaultFlowRuntime(
                     profile = profile,
                     planner = DayPlanner(profile),
                 )
+                val approvals = ApprovalService(db, store, clockNowMs, deviceAffinity)
+                val askModel = AskReadModel(db, approvals)
                 val r = DbState.Ready(db, store)
                 stateMutex.withLock {
                     readyState = r
@@ -167,6 +182,8 @@ class VaultFlowRuntime(
                     planInterpreter = interp
                     syncSession = sync
                     dayPlanService = dayPlan
+                    approvalService = approvals
+                    askReadModel = askModel
                 }
                 _dbState.value = r
                 readyDeferred.complete(r)
@@ -177,6 +194,7 @@ class VaultFlowRuntime(
             }
             // Flush outside DB-open try/catch so a transient capture error never marks the DB Failed.
             runCatching { flushPending() }
+            runCatching { expireStaleApprovals() }
             refreshStateAwait()
         }
     }
@@ -394,10 +412,11 @@ class VaultFlowRuntime(
         request: String,
         planner: Planner,
         reader: Reader,
+        skill: String = SkillRegistry.GENERAL,
     ): AgentRunResult {
         awaitReady()
         val interp = stateMutex.withLock { checkNotNull(planInterpreter) }
-        val result = interp.run(request, planner, reader)
+        val result = interp.run(request, planner, reader, skill = skill)
         refreshStateAwait()
         return result
     }
@@ -476,6 +495,126 @@ class VaultFlowRuntime(
         refreshStateAwait()
         out
     }
+
+    // ---- Slice 8c brain ----
+
+    private var approvalService: ApprovalService? = null
+    private var askReadModel: AskReadModel? = null
+    private val brainMutex = Mutex()
+    private var brainCollectorStarted = false
+
+    private fun startBrainStatusCollector() {
+        val control = brain?.control ?: return
+        if (brainCollectorStarted) return
+        brainCollectorStarted = true
+        scope.launch {
+            control.status.collect { s -> _uiState.update { it.copy(ask = it.ask.copy(brain = s)) } }
+        }
+    }
+
+    /**
+     * STABLE ENTRY POINT for Flow B (Ask tab, Desk hotkey bar `/ask`): runs [request] through the
+     * composition root's real planner/reader (`LlmPlanner` on Desk) → Interpreter → Gates →
+     * EventStore, updates `uiState.ask.last`, arms any auto-committed reminders, and returns the
+     * run. Never throws for brain problems: when no local model is configured or reachable the
+     * result has `outcome = planner_unavailable` ([AgentRunResult.plannerUnavailable]) and
+     * `uiState.ask.message` says "Local model not running". Requests are serialized (one LLM slot).
+     */
+    suspend fun runAgentRequest(request: String): AgentRunResult = brainMutex.withLock {
+        val planner = brain?.planner ?: UnconfiguredPlanner()
+        val reader = brain?.reader ?: UnconfiguredReader()
+        _uiState.update { it.copy(ask = it.ask.copy(running = true, message = null)) }
+        try {
+            val result = runAgentRequest(request.trim(), planner, reader, SkillRegistry.ASSISTANT)
+            for ((id, at) in result.scheduledReminders) onReminderScheduled?.invoke(id, at)
+            val model = stateMutex.withLock { askReadModel }
+            val ui = withContext(ioDispatcher) { model?.result(result, model.planJsonOf(result.runId.value)) }
+            _uiState.update { it.copy(ask = it.ask.copy(last = ui, message = AskMessages.forFailure(result.failure))) }
+            result
+        } finally {
+            _uiState.update { it.copy(ask = it.ask.copy(running = false)) }
+        }
+    }
+
+    private suspend fun approvals(): ApprovalService {
+        awaitReady()
+        return stateMutex.withLock { checkNotNull(approvalService) }
+    }
+
+    suspend fun approveAction(actionId: String): ApprovalOutcome = approval { it.approve(actionId) }
+
+    /** Approves all pending actions of one run as a single saga. */
+    suspend fun approveRun(runId: String): ApprovalOutcome = approval { it.approveRun(runId) }
+
+    suspend fun editAndApproveAction(actionId: String, edits: Map<String, String>): ApprovalOutcome =
+        approval { it.editAndApprove(actionId, edits) }
+
+    suspend fun rejectAction(actionId: String): ApprovalOutcome = approval { it.reject(actionId) }
+
+    /** Undoes an auto-committed run (`sagaId = runId`) or an approval saga. */
+    suspend fun undoSaga(sagaId: String): UndoSagaResult = withContext(ioDispatcher) {
+        val out = approvals().undoSaga(sagaId)
+        val msg = if (out.conflicts + out.refused == 0) {
+            "Undone ${out.undone} change(s)."
+        } else {
+            "Undone ${out.undone}; ${out.conflicts} conflict(s), ${out.refused} not undoable."
+        }
+        _uiState.update { s ->
+            s.copy(
+                ask = s.ask.copy(
+                    message = msg,
+                    last = s.ask.last?.let { if (it.runId == sagaId) it.copy(canUndo = false) else it },
+                    lastApprovalSagaId = s.ask.lastApprovalSagaId?.takeIf { it != sagaId },
+                ),
+            )
+        }
+        refreshStateAwait()
+        out
+    }
+
+    suspend fun brainStart() = brainControl { it.start() }
+
+    suspend fun brainStop() = brainControl { it.stop() }
+
+    suspend fun brainRefresh() = brainControl { it.refresh() }
+
+    private suspend fun brainControl(action: suspend (BrainControl) -> BrainStatus) {
+        val control = brain?.control ?: run {
+            _uiState.update { it.copy(ask = it.ask.copy(message = AskMessages.MODEL_NOT_RUNNING)) }
+            return
+        }
+        val s = withContext(ioDispatcher) { action(control) }
+        _uiState.update { it.copy(ask = it.ask.copy(brain = s)) }
+    }
+
+    private suspend fun approval(action: suspend (ApprovalService) -> ApprovalOutcome): ApprovalOutcome =
+        withContext(ioDispatcher) {
+            expireStaleApprovals()
+            val out = action(approvals())
+            val (msg, saga) = when (out) {
+                is ApprovalOutcome.Committed -> {
+                    for ((id, at) in out.reminders) onReminderScheduled?.invoke(id, at)
+                    (if (out.eventIds.isEmpty()) "Rejected." else "Applied ${out.eventIds.size} change(s).") to
+                        out.sagaId.takeIf { out.eventIds.isNotEmpty() }
+                }
+                is ApprovalOutcome.Failed -> "Approval failed (${out.code}); rolled back ${out.compensated} change(s)." to null
+                is ApprovalOutcome.Refused -> "Not applied: ${out.code}." to null
+            }
+            _uiState.update {
+                it.copy(
+                    ask = it.ask.copy(
+                        message = msg,
+                        lastApprovalSagaId = saga ?: it.ask.lastApprovalSagaId,
+                        editingActionId = null,
+                        editDraft = emptyMap(),
+                    ),
+                )
+            }
+            refreshStateAwait()
+            out
+        }
+
+    // ---- end Slice 8c brain ----
 
     // ---- Slice 5a goals/habits ----
     // Goals / projects / habits, task essentials, and block Start / Done / Skip (+ overrun / skip-twice
@@ -743,6 +882,9 @@ class VaultFlowRuntime(
             .map { w -> WarningUiModel(w.id, w.kind, w.scope, w.severity, w.message_code, w.created_at) }
 
         val planView = stateMutex.withLock { dayPlanService }?.view(nowMs)
+        val askModel = stateMutex.withLock { askReadModel }
+        val askApprovals = askModel?.approvalCards(nowMs)
+        val askHistory = askModel?.history()
         val goalsView = goalsServiceOrNull()?.view(nowMs) // Slice 5a
 
         _uiState.update { state ->
@@ -763,6 +905,10 @@ class VaultFlowRuntime(
                     notToday = planView.notToday.map { NotTodayUiModel(it.itemId, it.title, it.reason) },
                     latestEnergy = planView.latestEnergy,
                     hasPlan = planView.hasPlan,
+                ),
+                ask = state.ask.copy(
+                    approvals = askApprovals ?: state.ask.approvals,
+                    history = askHistory ?: state.ask.history,
                 ),
                 goals = goalsView?.toUi()?.copy(message = state.goals.message) ?: state.goals,
             )

@@ -116,8 +116,8 @@ class PlanInterpreterE2ETest {
             Plan(
                 listOf(
                     PlanStep("s1", "search_vault", mapOf("query" to "Vendor")),
-                    PlanStep("s2", "query_reader", mapOf("input" to "\$s1.top", "schema" to "VendorNote")),
-                    PlanStep("s3", "create_item", mapOf("title" to "\$s2.title")),
+                    PlanStep("s2", "query_reader", mapOf("input" to "\$s1.top", "schema" to "TaskInfo")),
+                    PlanStep("s3", "create_item", mapOf("kind" to "task", "title" to "\$s2.title")),
                 ),
             )
         })
@@ -126,7 +126,7 @@ class PlanInterpreterE2ETest {
         assertEquals(1, res1.committedItemIds.size)
         val created = db.vaultFlowQueries.selectItemById(res1.committedItemIds.single()).executeAsOne()
         assertTrue(created.caps.contains("NOTE:vendor-1"), "Propagated untrusted cap must be preserved")
-        assertTrue(created.caps.contains("READER:VendorNote"), "Reader cap must be preserved")
+        assertTrue(created.caps.contains("READER:TaskInfo"), "Reader cap must be preserved")
 
         // Step 2: next planner call MUST NOT see the laundered item's text!
         val p2 = FakePlanner({ _, _ -> Plan(emptyList()) })

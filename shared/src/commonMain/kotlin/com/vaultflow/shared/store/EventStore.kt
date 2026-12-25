@@ -75,7 +75,7 @@ class EventStore(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
     private val queries = database.vaultFlowQueries
-    val projector = Projector(queries, database.goalsQueries, database.workQueries)
+    val projector = Projector(queries, database.goalsQueries, database.brainQueries, database.workQueries)
     private val writerMutex = Mutex()
 
     suspend fun append(
