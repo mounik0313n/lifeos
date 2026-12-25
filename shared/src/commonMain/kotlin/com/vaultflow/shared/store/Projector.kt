@@ -99,6 +99,7 @@ class Projector(
     connectorsQueries: ConnectorsQueries, // Slice 10
     lifeQueries: LifeQueries, // Life areas + Coach (2026-12-25)
     peopleQueries: PeopleQueries, // Takeout bridge
+    healthQueries: HealthQueries, // Health profile + companion
 ) {
     private val plan = PlanProjector(queries)
     private val goals = GoalsProjector(goalsQueries) // Slice 5a
@@ -111,6 +112,7 @@ class Projector(
     private val ledger = LedgerProjector(connectorsQueries) // Slice 10
     private val life = LifeProjector(lifeQueries) // Life areas + Coach
     private val people = PeopleProjector(peopleQueries) // Takeout bridge
+    private val health = com.vaultflow.shared.health.HealthProjector(healthQueries) // Health profile + companion
 
     fun apply(event: Event) {
         when (val payload = event.payload) {
@@ -220,6 +222,7 @@ class Projector(
             is FoodLoggedPayload, is FoodRemovedPayload, is SlotTemplateAddedPayload, is SlotTemplateRemovedPayload -> life.apply(event)
             // Irreversible events with no read model. Listed explicitly (no `else`) so a new
             // payload type without a projection is a compile error, not a silent no-op.
+            is com.vaultflow.shared.events.HealthEventPayload -> health.apply(event) // Health profile + companion
             is CaptureReceivedPayload, is ActionRejectedPayload, is SyncAckedPayload, is ExternalRunRecordedPayload -> Unit
             is com.vaultflow.shared.events.SkillPayload -> Unit // skill map: in-memory fold of skill.* events (SkillFold), no table
         }
@@ -235,6 +238,7 @@ class Projector(
         ledger.clear() // Slice 10
         life.clear() // Life areas + Coach
         people.clear() // Takeout bridge
+        health.clear() // Health profile + companion
         goals.clear()
         memory.clear() // Slice 9b
         queries.deleteAllCards()
@@ -265,6 +269,9 @@ class Projector(
 
     /** Life areas: current daily limit of a wellbeing category (undo conflict check). */
     fun getWellbeingLimit(category: String): Int? = life.currentLimit(category)
+
+    fun getHealthFieldValue(payload: com.vaultflow.shared.events.HealthEventPayload, entityId: String, field: String): JsonElement? =
+        health.currentFieldValue(payload, entityId, field)
 
     fun getMemoryArchived(target: String, entityId: String): Boolean = memory.currentArchived(target, entityId)
 

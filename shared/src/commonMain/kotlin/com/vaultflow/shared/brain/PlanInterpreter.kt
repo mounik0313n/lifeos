@@ -147,7 +147,8 @@ class PlanInterpreter(
 
     /** USER-only planner context from the real read models. */
     fun plannerContext(nowMs: Long = clockNowMs()): List<ContextRow> {
-        val itemRows = queries.selectActiveItems().executeAsList()
+        // §12 governance: health / money / intimate items never reach the Planner (health rows come only via the consent-gated HealthPlannerContext).
+        val itemRows = queries.selectActiveItems().executeAsList().filter { it.sensitivity == "normal" }
         val itemCaps = itemRows.associate { it.id to EventCodec.decodeCaps(it.caps).toSet() }
         val items = itemRows.map { row ->
             val text = if (row.body.isNotBlank()) "${row.title} ${row.body}" else row.title
@@ -197,7 +198,8 @@ class PlanInterpreter(
             ContextRow(id = b.id, text = title, caps = caps, kind = PlannerPromptBuilder.KIND_PLAN_BLOCK, detail = slot)
         }
         val memory = com.vaultflow.shared.memory.MemoryContextRows.rows(database, nowMs) // Slice 9b (USER-only filter below)
-        return PlannerContextBuilder.build(items + goals + projects + habits + blocks + memory)
+        val health = com.vaultflow.shared.health.HealthPlannerContext.rows(database) // empty unless the owner consented (§12)
+        return PlannerContextBuilder.build(items + goals + projects + habits + blocks + memory + health)
     }
 
     suspend fun run(

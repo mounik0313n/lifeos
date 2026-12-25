@@ -1,0 +1,71 @@
+-- Health profile + companion (docs/plans/health-companion.md). Event-sourced, synced, rebuildable read models.
+-- Written ONLY by HealthProjector (health.* events). Sensitivity: profile/vitals/conditions = 'health',
+-- journal check-ins = 'intimate'. Not an input to memory consolidation; reaches the Planner context only
+-- through HealthPlannerContext when the owner turned the consent toggle on (ARCHITECTURE §12 governance).
+-- Migration for existing devices: 19.sqm.pending (rename to 19.sqm once 13–18 land) (renumbered at merge).
+
+-- One row per profile field (single owner). value = JSON element text; per-field LWW by event HLC.
+CREATE TABLE health_profile (
+    field_key TEXT PRIMARY KEY NOT NULL,
+    value_json TEXT NOT NULL,
+    hlc TEXT NOT NULL,
+    caps TEXT NOT NULL DEFAULT '[]'
+);
+
+-- Vitals, conditions, allergies, doctor visits and daily check-ins.
+-- kind: vital | condition | allergy | visit | checkin
+-- subkind: vital = bp|sugar_fasting|sugar_post|sugar_random|weight|spo2|temp|pulse|mood|energy;
+--          condition = preset key or 'custom'; checkin = morning|evening.
+-- v1..v3: vital numbers (bp: sys, dia, pulse; check-in: sleep, energy, mood).
+-- Placeholder rows (an update that arrived before its add) have no "kind" key in field_hlc.
+CREATE TABLE health_records (
+    id TEXT PRIMARY KEY NOT NULL,
+    kind TEXT NOT NULL DEFAULT '',
+    subkind TEXT NOT NULL DEFAULT '',
+    at INTEGER NOT NULL DEFAULT 0,
+    v1 REAL,
+    v2 REAL,
+    v3 REAL,
+    label TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    follow_up_at INTEGER,
+    sensitivity TEXT NOT NULL DEFAULT 'health',
+    caps TEXT NOT NULL DEFAULT '[]',
+    field_hlc TEXT NOT NULL DEFAULT '{}',
+    deleted INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX health_records_kind_at ON health_records(kind, at);
+
+selectProfileField:
+SELECT * FROM health_profile WHERE field_key = ?;
+
+selectAllProfile:
+SELECT * FROM health_profile ORDER BY field_key ASC;
+
+upsertProfileField:
+INSERT OR REPLACE INTO health_profile(field_key, value_json, hlc, caps) VALUES (?, ?, ?, ?);
+
+deleteAllProfile:
+DELETE FROM health_profile;
+
+selectHealthRecordById:
+SELECT * FROM health_records WHERE id = ?;
+
+upsertHealthRecord:
+INSERT OR REPLACE INTO health_records(
+    id, kind, subkind, at, v1, v2, v3, label, note, follow_up_at, sensitivity, caps, field_hlc, deleted, created_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+selectVisibleHealthRecords:
+SELECT * FROM health_records WHERE kind = ? AND deleted = 0 AND field_hlc LIKE '%"kind"%' ORDER BY at DESC, id ASC;
+
+selectVisibleHealthRecordsSince:
+SELECT * FROM health_records WHERE kind = ? AND deleted = 0 AND at >= ? AND field_hlc LIKE '%"kind"%' ORDER BY at ASC, id ASC;
+
+selectAllHealthRecords:
+SELECT * FROM health_records ORDER BY id ASC;
+
+deleteAllHealthRecords:
+DELETE FROM health_records;

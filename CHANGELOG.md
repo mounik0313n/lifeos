@@ -13,6 +13,12 @@
 - "Your day doesn't fit" card (capacity, double-booking, impossible deadlines, too many P3, med × meeting) with a fix queued for approval; morning / midday / shutdown / weekly routines (cards + drafts only, nudge budget, quiet hours, toggles); Close the day (Tomorrow / Pick day / Someday / Done / Drop, pin tomorrow's top 3 → planner userPin); work-life score; protect evening.
 - Ask: "what should I do now" / "nenu ippudu emi cheyyali" / "ab kya karu" answered deterministically (no LLM). Desk selftest `--phase guide`. No migration, no new dependency. Phone DEVICE-PENDING. Plan: `docs/plans/guide-agentic.md`.
 
+## Unreleased — Health profile + companion (2026-12-26 overnight)
+- New shared "My health" screen (Desk sidebar, phone More): profile (height, weight log, BMI with Asian or WHO cut-offs, waist, age/sex, activity, blood group), conditions (presets + free text), allergies, emergency card (phone only if typed), doctor visits with follow-up reminder.
+- Vitals log (BP/pulse, sugar fasting/after-meal/random, weight, SpO2, temperature, mood/energy) with 30-day sparklines and gentle out-of-range cards (user-set or condition-aware ranges). Quick log from the capture bar: "bp 130/85 vachindi", "sugar 110 fasting", "weight 72.5", "mood 4" (deterministic parser; ordinary captures untouched).
+- Suggested daily targets (steps, water, protein g/kg, sleep) with the formula shown and "Not medical advice"; kidney/heart conditions → ask your doctor. Condition-aware reminders (opt-in) through the existing reminder engine.
+- Companion: morning (sleep, energy) and evening (mood + one private line) check-ins; weekly "how you're doing". Health data reaches Ask only with the new consent toggle (default off); journal lines never do. All events Undoable. Migration `19.sqm.pending (rename to 19.sqm once 13–18 land)` (to be numbered at merge). Plan: `docs/plans/health-companion.md`.
+
 ## Unreleased — Phone connectors: Calendar, Health Connect, Usage stats (2026-12-25 overnight)
 - Calendar (CalendarContract, `READ_CALENDAR`): meetings for today + 14 days become planner fixed events (SENSOR caps, never planner context); the plan avoids them and re-plans when one is added (ContentObserver + hourly).
 - Health Connect (`connect-client:1.1.0`, daily aggregates only): steps, sleep, resting HR, exercise minutes; 30-day hot tier; a short night lowers the day's energy curve by 1.

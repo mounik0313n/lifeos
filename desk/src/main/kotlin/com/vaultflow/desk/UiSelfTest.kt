@@ -1,5 +1,8 @@
 package com.vaultflow.desk
 
+import com.vaultflow.shared.health.HEALTH_DESTINATION_ID
+import com.vaultflow.shared.health.HealthScreen
+import com.vaultflow.shared.health.healthDestination
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.unit.Density
@@ -87,6 +90,7 @@ internal object UiSelfTest {
         Shot("scripts", VaultFlowTab.NOW, extraId = DESK_SCRIPTS_ID),
         Shot("sync", VaultFlowTab.NOW, extraId = DESK_SYNC_ID),
         Shot("dashboard", VaultFlowTab.NOW, extraId = LifeUiPreview.DESK_DASH_ID),
+        Shot("my-health", VaultFlowTab.NOW, extraId = HEALTH_DESTINATION_ID), // Health profile + companion
         Shot("commandbar", VaultFlowTab.NOW, commandBar = true),
     )
 
@@ -139,7 +143,7 @@ internal object UiSelfTest {
                     renderPng(PHONE_W * PHONE_SCALE, PHONE_H * PHONE_SCALE, PHONE_SCALE.toFloat()) {
                         VaultFlowApp(
                             state = state, onIntent = {}, themeMode = mode, clockNowMs = { SyntheticUi.NOW_MS }, initialExtraId = shot.extraId,
-                            extraDestinations = if (shot.extraId == LifeUiPreview.PHONE_DASH_ID) listOf(LifeUiPreview.destination(LifeUiPreview.PHONE_DASH_ID, null)) else emptyList(),
+                            extraDestinations = (if (shot.extraId == LifeUiPreview.PHONE_DASH_ID) listOf(LifeUiPreview.destination(LifeUiPreview.PHONE_DASH_ID, null)) else emptyList()) + healthPreview(),
                         )
                     }
                 }
@@ -183,7 +187,12 @@ internal object UiSelfTest {
         },
         syncDestination { SyncScreen(syntheticSync(), SyntheticUi.NOW_MS, SyncActions()) },
         LifeUiPreview.destination(LifeUiPreview.DESK_DASH_ID, "Desk"),
+        healthPreview(),
     )
+
+    private val healthState by lazy { SyntheticHealth.state(SyntheticUi.NOW_MS) }
+
+    private fun healthPreview(): ExtraDestination = healthDestination { HealthScreen(healthState, onAction = {}) }
 
     private fun syntheticSync(): DeskSyncUiState {
         val now = SyntheticUi.NOW_MS
@@ -219,6 +228,7 @@ internal object UiSelfTest {
         Shot("night", VaultFlowTab.NIGHT),
         Shot("settings", VaultFlowTab.NOW, extraId = "settings"),
         Shot("dashboard", VaultFlowTab.NOW, extraId = LifeUiPreview.PHONE_DASH_ID),
+        Shot("my-health", VaultFlowTab.NOW, extraId = HEALTH_DESTINATION_ID),
         Shot("lang-te", VaultFlowTab.NOW),
         Shot("lang-hi", VaultFlowTab.NOW),
     )

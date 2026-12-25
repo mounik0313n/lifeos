@@ -1,0 +1,28 @@
+-- Health profile + companion (schema vN -> vN+1). PENDING: becomes 19.sqm (13–18 reserved) at merge
+-- (SQLDelight only reads *.sq / *.sqm, so this file is inert until renamed). Additive only; mirrors Health.sq.
+CREATE TABLE IF NOT EXISTS health_profile (
+    field_key TEXT PRIMARY KEY NOT NULL,
+    value_json TEXT NOT NULL,
+    hlc TEXT NOT NULL,
+    caps TEXT NOT NULL DEFAULT '[]'
+);
+
+CREATE TABLE IF NOT EXISTS health_records (
+    id TEXT PRIMARY KEY NOT NULL,
+    kind TEXT NOT NULL DEFAULT '',
+    subkind TEXT NOT NULL DEFAULT '',
+    at INTEGER NOT NULL DEFAULT 0,
+    v1 REAL,
+    v2 REAL,
+    v3 REAL,
+    label TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    follow_up_at INTEGER,
+    sensitivity TEXT NOT NULL DEFAULT 'health',
+    caps TEXT NOT NULL DEFAULT '[]',
+    field_hlc TEXT NOT NULL DEFAULT '{}',
+    deleted INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS health_records_kind_at ON health_records(kind, at);

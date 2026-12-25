@@ -24,6 +24,8 @@ class VaultFlowIntentHandler(
     private val onConnectorsIntent: (ConnectorsIntent) -> Unit = {},
     /** Life areas: unambiguous life logs from the capture box ("gym 45 min") go here first; null = Flow A only. */
     private val lifeRoute: () -> LifeCaptureRoute? = { null },
+    /** Health: "bp 130/85"-style captures become a vital log (null = not a quick log, capture as usual). */
+    private val healthQuickLog: (suspend (String) -> com.vaultflow.shared.health.HealthOutcome?)? = null,
 ) {
     private val askHandler = AskIntentHandler(runtime, scope)
 
@@ -137,6 +139,11 @@ class VaultFlowIntentHandler(
         val startNs = intent.submitStartNs ?: nanoTime()
         runtime.updateUi { it.copy(captureInput = "") }
         return scope.launch {
+            val vital = healthQuickLog?.invoke(raw)?.takeIf { it.ok && it.eventIds.isNotEmpty() }
+            if (vital != null) {
+                runtime.updateUi { it.copy(plan = it.plan.copy(undo = PlanUndoPrompt(vital.eventIds.first(), vital.message ?: "Logged", vital.eventIds.drop(1)))) }
+                return@launch
+            }
             val logged = lifeRoute()?.let { r -> runCatching { r.tryLog(raw) }.getOrNull() }
             if (logged != null) {
                 runtime.updateUi { it.copy(undoPrompt = UndoPrompt(Id("life-log"), logged.message, lifeLog = true, lifeEventIds = logged.eventIds)) }

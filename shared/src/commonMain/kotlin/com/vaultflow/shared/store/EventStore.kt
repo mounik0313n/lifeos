@@ -99,6 +99,7 @@ class EventStore(
         database.memoryQueries, database.brainToolsQueries, database.selfUpdateQueries, database.connectorsQueries,
         database.lifeQueries, // Life areas + Coach
         database.peopleQueries,
+        database.healthQueries,
     )
     private val writerMutex = Mutex()
     private var clockJumpWarned = false
@@ -585,6 +586,7 @@ class EventStore(
             // Slice 5a: goals / projects / habits / habit check-ins / block progress.
             is GoalsCommand -> writeEvent(nowMs, cmd.entity, cmd.entityId, actor, cmd.caps, null, sagaId, cmd.payload())
             is LifeCommand -> writeEvent(nowMs, cmd.entity, cmd.entityId, actor, cmd.caps, null, sagaId, cmd.payload()) // Life areas + Coach
+            is HealthCommand -> writeEvent(nowMs, cmd.entity, cmd.entityId, actor, cmd.caps, null, sagaId, cmd.payload()) // Health profile
             // Slice 9a: per-command actor (Reflex-filed item inside a user capture batch) + ClarifyCards.
             is AttributedCommand -> appendSingleInTx(cmd.command, cmd.actor, sagaId)
             is ClarifyCommand -> writeEvent(nowMs, cmd.entity, cmd.entityId, actor, cmd.caps, null, sagaId, cmd.payload())
@@ -621,6 +623,7 @@ class EventStore(
         val fieldChanges: Map<String, FieldChange>? = when (payload) {
             is ItemUpdatedPayload -> payload.changes
             is PlanBlockUpdatedPayload -> payload.changes
+            is com.vaultflow.shared.events.HealthEventPayload -> payload.undoGuard() // Health profile + companion
             is FieldUpdatePayload -> payload.changes // Slice 5a
             is HabitCheckinSetPayload -> mapOf("done" to FieldChange(JsonPrimitive(payload.before), JsonPrimitive(payload.after)))
             is MemoryArchiveSetPayload -> mapOf("archived" to FieldChange(JsonPrimitive(payload.before), JsonPrimitive(payload.after))) // Slice 9b
@@ -635,6 +638,7 @@ class EventStore(
             for ((field, change) in fieldChanges) {
                 val currentValue = when (payload) {
                     is PlanBlockUpdatedPayload -> projector.getPlanBlockFieldValue(targetEvent.entityId.value, field)
+                    is com.vaultflow.shared.events.HealthEventPayload -> projector.getHealthFieldValue(payload, targetEvent.entityId.value, field)
                     is FieldUpdatePayload -> projector.getGoalsFieldValue(payload, targetEvent.entityId.value, field)
                     is HabitCheckinSetPayload -> JsonPrimitive(projector.getHabitCheckinDone(targetEvent.entityId.value))
                     is MemoryArchiveSetPayload -> JsonPrimitive(projector.getMemoryArchived(payload.target, targetEvent.entityId.value))

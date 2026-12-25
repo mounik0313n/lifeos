@@ -17,6 +17,9 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.vaultflow.shared.capture.LaunchIntentSanitizer
 import com.vaultflow.shared.life.LifeHub
+import com.vaultflow.shared.health.HealthController
+import com.vaultflow.shared.health.HealthPanel
+import com.vaultflow.shared.health.healthDestination
 import com.vaultflow.shared.ui.VaultFlowApp
 import com.vaultflow.shared.ui.VaultFlowIntentHandler
 import com.vaultflow.shared.ui.dashboardDestination
@@ -31,6 +34,7 @@ class MainActivity : ComponentActivity() {
     private var pendingTapMode: String = "cold"
 
     @Volatile private var life: LifeHub? = null
+    private val health by lazy { HealthController(runtime, lifecycleScope, { System.currentTimeMillis() }, "phone") } // Health profile
 
     private val intentHandler by lazy {
         VaultFlowIntentHandler(
@@ -43,6 +47,7 @@ class MainActivity : ComponentActivity() {
             },
             onConnectorsIntent = { connectorPermissions.handle(it) }, // Connectors
             lifeRoute = { life }, // Life areas: "gym 45 min" logs instead of creating a task
+            healthQuickLog = health::quickLogFromCapture, // "bp 130/85" captures become vitals
         )
     }
 
@@ -73,21 +78,13 @@ class MainActivity : ComponentActivity() {
             }
             VaultFlowApp(
                 state = state,
-                extraDestinations = listOf(dashboardDestination("phone-dash", null, "phone-life") { life }, lifeDestination("phone-life", null) { life }, com.vaultflow.shared.ui.skillsDestination(skills)), // More: Dashboard, Life, Skills
+                extraDestinations = listOf(dashboardDestination("phone-dash", null, "phone-life") { life }, lifeDestination("phone-life", null) { life }, com.vaultflow.shared.ui.skillsDestination(skills), healthDestination { HealthPanel(health) }), // More: Dashboard, Life, Skills, My health
                 onIntent = { uiIntent -> intentHandler.handle(uiIntent) },
                 onInputFocused = {
                     val startNs = pendingTapStartNs
                     if (startNs != null) {
                         val ms = (SystemClock.elapsedRealtimeNanos() - startNs) / 1_000_000.0
-                        app.latencyBuffer.record(
-                            LatencySample(
-                                kind = "TAP_TO_INPUT",
-                                source = pendingTapSource,
-                                itemId = "",
-                                ms = ms,
-                                mode = pendingTapMode,
-                            ),
-                        )
+                        app.latencyBuffer.record(LatencySample(kind = "TAP_TO_INPUT", source = pendingTapSource, itemId = "", ms = ms, mode = pendingTapMode))
                         Log.i(
                             TAG_LAT,
                             "TAP_TO_INPUT source=$pendingTapSource mode=$pendingTapMode ms=${"%.1f".format(ms)}",

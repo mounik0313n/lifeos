@@ -39,6 +39,9 @@ import com.vaultflow.shared.ui.VaultFlowApp
 import com.vaultflow.shared.ui.VaultFlowIntent
 import com.vaultflow.shared.ui.VaultFlowIntentHandler
 import com.vaultflow.shared.ui.VaultFlowTab
+import com.vaultflow.shared.health.HealthController
+import com.vaultflow.shared.health.HealthPanel
+import com.vaultflow.shared.health.healthDestination
 import com.vaultflow.shared.ui.kit.ButtonKind
 import com.vaultflow.shared.ui.kit.NavItem
 import com.vaultflow.shared.ui.kit.Tone
@@ -78,10 +81,13 @@ internal fun ApplicationScope.DeskApp(
     val barOpen by controller.commandBarOpen.collectAsState()
     val focusState by controller.focus.state.collectAsState()
     val scope = rememberCoroutineScope()
+    // Health profile + companion (shared screen; quick logs from the capture bar become vitals).
+    val health = remember(runtime, appScope) { HealthController(runtime, appScope, { System.currentTimeMillis() }, DESK_AFFINITY) }
     val intentHandler = remember(runtime, scope) {
         VaultFlowIntentHandler(
             runtime = runtime,
             scope = scope,
+            healthQuickLog = health::quickLogFromCapture,
             nanoTime = { System.nanoTime() },
             onCaptureLatency = { source, itemId, ms ->
                 println("VF_CAPTURE_LAT: SUBMIT_TO_ROW source=$source item_id=$itemId ms=${"%.1f".format(ms)}")
@@ -114,11 +120,12 @@ internal fun ApplicationScope.DeskApp(
         DeskTray(controller, notices, voice, locked = locked, onOpen = { mainVisible = true }, onQuit = onQuit)
     }
 
-    val extras = remember(controller, voice, sync, security, skills) {
+    val extras = remember(controller, voice, sync, security, skills, health) {
         buildList {
             add(dashboardDestination("desk-dashboard", "Desk", "desk-life") { controller.life }) // Wave 2 dashboard (shared)
             add(lifeDestination("desk-life", "Desk") { controller.life }) // Life areas + Coach (shared LifeScreenHost)
             add(workDestination { WorkPanel(controller) })
+            add(healthDestination { HealthPanel(health) }) // Health profile + companion
             add(scriptsDestination { ScriptsPanel(controller) }) // Slice 8d
             add(syncDestination { SyncPanel(sync, appScope) }) // Slice 7b
             add(takeoutDestination(TakeoutDeskModel(runtime, appScope, java.io.File(controller.state.value.settingsPath).absoluteFile.parentFile, notices))) // Offline Google bridge

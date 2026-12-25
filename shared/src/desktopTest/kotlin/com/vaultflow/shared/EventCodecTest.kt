@@ -90,6 +90,11 @@ class EventCodecTest {
         // Takeout bridge (people)
         com.vaultflow.shared.events.PersonCreatedPayload(com.vaultflow.shared.events.PersonSnapshot("Synthetic Person", "family")),
         com.vaultflow.shared.events.PersonDeletedPayload(com.vaultflow.shared.events.PersonSnapshot("Synthetic Person")),
+        // Health profile + companion
+        com.vaultflow.shared.events.HealthProfileUpdatedPayload(mapOf("heightCm" to FieldChange(null, kotlinx.serialization.json.JsonPrimitive(172.0)))),
+        com.vaultflow.shared.events.HealthRecordAddedPayload(com.vaultflow.shared.events.HealthRecordSnapshot("vital", "bp", 1_798_000_000_000L, 130.0, 85.0, 72.0)),
+        com.vaultflow.shared.events.HealthRecordRemovedPayload(com.vaultflow.shared.events.HealthRecordSnapshot("condition", "diabetes", 1_798_000_000_000L, label = "Diabetes")),
+        com.vaultflow.shared.events.HealthRecordUpdatedPayload(mapOf("label" to FieldChange(kotlinx.serialization.json.JsonPrimitive("a"), kotlinx.serialization.json.JsonPrimitive("b")))),
         // Slice 10
         com.vaultflow.shared.events.LedgerEntryRecordedPayload(1_798_000_000_000L, 25_000L, "debit", "Demo Shop", source = "upi.gpay", rawRef = "sig-1"),
         // Slice 9a
