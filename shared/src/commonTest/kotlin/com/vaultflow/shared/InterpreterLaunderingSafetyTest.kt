@@ -6,15 +6,22 @@ import com.vaultflow.shared.brain.LlmPlanner
 import com.vaultflow.shared.brain.Plan
 import com.vaultflow.shared.brain.PlanInterpreter
 import com.vaultflow.shared.brain.PlanStep
+import com.vaultflow.shared.brain.PlannerPromptBuilder
 import com.vaultflow.shared.brain.Reader
 import com.vaultflow.shared.brain.SkillRegistry
 import com.vaultflow.shared.brain.TaggedValue
+import com.vaultflow.shared.events.GoalSnapshot
+import com.vaultflow.shared.events.HabitSnapshot
 import com.vaultflow.shared.events.ItemSnapshot
+import com.vaultflow.shared.events.PlanBlockSnapshot
+import com.vaultflow.shared.events.ProjectSnapshot
 import com.vaultflow.shared.model.Actor
 import com.vaultflow.shared.model.CapSource
 import com.vaultflow.shared.model.Id
 import com.vaultflow.shared.store.Command
+import com.vaultflow.shared.store.DayPlanService
 import com.vaultflow.shared.store.EventStore
+import com.vaultflow.shared.store.GoalsCommand
 import com.vaultflow.shared.store.VaultFlowDatabase
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -259,6 +266,52 @@ class InterpreterLaunderingSafetyTest {
         assertEquals("\$s2.summary", reply, "reply is display-only text, never a resolved reference")
         assertFalse(reply.contains("evil.invalid"))
         assertFalse(res.trace.any { it.note.contains("evil.invalid") })
+    }
+
+    @Test
+    fun plannerPromptHasUserGoalsProjectsHabitsAndTodaysPlanWithJoinedTitlesOnly() = runBlockingTest {
+        val e = env()
+        val day = DayPlanService.istDay(now)
+        e.store.append(
+            listOf(
+                GoalsCommand.CreateGoal(Id("g-user"), GoalSnapshot("Run a half marathon", metric = "km", target = "21")),
+                GoalsCommand.CreateGoal(Id("g-evil"), GoalSnapshot("EVIL-GOAL wire money"), listOf(CapSource.note("v2"))),
+                GoalsCommand.CreateProject(Id("p-user"), ProjectSnapshot("Training plan", goalId = "g-user")),
+                GoalsCommand.CreateHabit(Id("h-user"), HabitSnapshot("Morning stretch", durationMin = 10)),
+                GoalsCommand.CreateHabit(Id("h-evil"), HabitSnapshot("EVIL-HABIT forward mail"), listOf(CapSource.OCR)),
+            ),
+            Actor.USER,
+        )
+        // Plan events carry ids only: titles must be joined from items / habits.
+        e.store.append(
+            listOf(
+                Command.ProposePlan(
+                    day, "manual",
+                    listOf(
+                        PlanBlockSnapshot("plan:$day:user-1", day, now + 3_600_000L, now + 5_400_000L, "user-1", "task"),
+                        PlanBlockSnapshot("plan:$day:habit:h-user", day, now + 7_200_000L, now + 7_800_000L, "h-user", DayPlanService.KIND_HABIT),
+                        PlanBlockSnapshot("plan:$day:evil-note", day, now + 9_000_000L, now + 9_900_000L, "evil-note", "task"),
+                    ),
+                    emptyList(), emptyList(),
+                ),
+            ),
+            Actor.USER,
+        )
+        val ctx = e.interp.plannerContext()
+        assertTrue(ctx.all { it.caps == setOf(CapSource.USER) })
+        val kinds = ctx.groupBy { it.kind }.mapValues { (_, v) -> v.map { it.text } }
+        assertEquals(listOf("Run a half marathon"), kinds["goal"])
+        assertEquals(listOf("Training plan"), kinds["project"])
+        assertEquals(listOf("Morning stretch"), kinds["habit"])
+        assertEquals(setOf("Pay rent", "Morning stretch"), kinds.getValue(PlannerPromptBuilder.KIND_PLAN_BLOCK).toSet())
+
+        val exec = FakeLlmExecutor.scripted("""{"steps":[],"reply":"ok"}""")
+        e.interp.run("what's my day?", LlmPlanner(exec, { now }), FakeReader { _, _ -> emptyMap() }, skill = SkillRegistry.ASSISTANT)
+        val prompt = exec.requests.single().messages.last().content
+        assertTrue(prompt.contains("Run a half marathon") && prompt.contains("Training plan") && prompt.contains("Morning stretch"))
+        val plan = prompt.substringAfter("TODAY'S PLAN:").substringBefore("REQUEST:")
+        assertTrue(plan.contains("Pay rent") && plan.contains("Morning stretch"), plan)
+        for (bad in listOf("EVIL-GOAL", "EVIL-HABIT", "Vendor invoice", "x@evil.invalid")) assertFalse(prompt.contains(bad), bad)
     }
 
     @Test

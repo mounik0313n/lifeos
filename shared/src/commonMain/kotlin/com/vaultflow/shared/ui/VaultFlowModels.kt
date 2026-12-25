@@ -10,6 +10,7 @@ enum class VaultFlowTab {
     PLAN,
     INBOX,
     ASK,
+    GOALS, // Slice 5a
 }
 
 data class ItemUiModel(
@@ -22,6 +23,12 @@ data class ItemUiModel(
     val caps: List<CapSource>,
     val isPending: Boolean = false,
     val hasReminder: Boolean = false,
+    // Slice 5a task essentials.
+    val status: String = "open",
+    val priority: Int = 0,
+    val energy: Int? = null,
+    val estimateMin: Int? = null,
+    val projectId: String? = null,
 )
 
 data class CardUiModel(
@@ -55,6 +62,11 @@ data class PlanBlockUiModel(
     val startAt: Long,
     val endAt: Long,
     val locked: Boolean,
+    // Slice 5a: task | habit, planned | started | done | skipped, skip count, overdue task.
+    val kind: String = "task",
+    val status: String = "planned",
+    val skips: Int = 0,
+    val overdue: Boolean = false,
 )
 
 data class FixedEventUiModel(
@@ -74,6 +86,8 @@ data class NotTodayUiModel(
 data class PlanUndoPrompt(
     val eventId: Id,
     val label: String,
+    /** Slice 5a: other events of the same action (e.g. block Done + task done), undone together. */
+    val alsoUndo: List<Id> = emptyList(),
 )
 
 data class PlanUiState(
@@ -104,6 +118,7 @@ data class VaultFlowUiState(
     val plan: PlanUiState = PlanUiState(),
     // Slice 8c: Ask / Agent Console + approvals.
     val ask: AskUiState = AskUiState(),
+    val goals: GoalsUiState = GoalsUiState(), // Slice 5a
 )
 
 sealed interface VaultFlowIntent {

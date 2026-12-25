@@ -119,7 +119,7 @@ CREATE TABLE action_queue (
     created_at INTEGER NOT NULL,
     decided_at INTEGER,
     expires_at INTEGER NOT NULL,
-    -- Added in 3.sqm (Slice 8c): per-group HLC ({"queued":..,"status":..}) for order-independent LWW.
+    -- Added in 4.sqm (Slice 8c): per-group HLC ({"queued":..,"status":..}) for order-independent LWW.
     field_hlc TEXT NOT NULL DEFAULT '{}'
 );
 

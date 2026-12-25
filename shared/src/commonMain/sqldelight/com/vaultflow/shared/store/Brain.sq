@@ -40,7 +40,7 @@ UPDATE local_models SET active = 0;
 activateLocalModel:
 UPDATE local_models SET active = 1 WHERE id = ?;
 
--- action_queue LWW upsert (Slice 8c, field_hlc from 3.sqm). Used only by ActionQueueProjector.
+-- action_queue LWW upsert (Slice 8c, field_hlc from 4.sqm). Used only by ActionQueueProjector.
 upsertActionQueueLww:
 INSERT OR REPLACE INTO action_queue(id, run_id, plan_step, tool, args, caps, diff, risk, status, created_at, decided_at, expires_at, field_hlc)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);

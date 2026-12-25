@@ -1,26 +1,33 @@
 package com.vaultflow.shared
 
+import kotlin.test.assertFalse
+import kotlin.test.assertFails
+import com.vaultflow.shared.store.DEV_DB_PASSPHRASE
+import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.db.SqlDriver
+import com.vaultflow.shared.events.GoalSnapshot
+import com.vaultflow.shared.events.HabitSnapshot
 import com.vaultflow.shared.events.ItemSnapshot
+import com.vaultflow.shared.events.ProjectSnapshot
 import com.vaultflow.shared.events.PlanBlockSnapshot
 import com.vaultflow.shared.model.Actor
+import com.vaultflow.shared.model.CapSource
 import com.vaultflow.shared.model.Id
-import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import com.vaultflow.shared.store.Command
-import com.vaultflow.shared.store.DEV_DB_PASSPHRASE
 import com.vaultflow.shared.store.DesktopDbFactory
 import com.vaultflow.shared.store.EventStore
+import com.vaultflow.shared.store.GoalsCommand
 import com.vaultflow.shared.store.VaultFlowDatabase
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFails
-import kotlin.test.assertFalse
 
 /**
- * Migrations 2.sqm + 3.sqm (schema v2 → v4) on a populated file DB: every existing row survives,
- * `plan_blocks` gains `title`/`field_hlc`/`deleted` with defaults, and the new planning tables work.
+ * Migrations 2.sqm (v2 → v3), 3.sqm (v3 → v4, Slice 5a) and 4.sqm (v4 → v5, Slice 8c) on a populated file DB:
+ * every existing row survives, `plan_blocks` gains `title`/`field_hlc`/`deleted` with defaults, `action_queue`
+ * gains `field_hlc`, and the new planning tables (incl. goals / projects / habits / habit_checkins /
+ * plan_block_progress) accept event-sourced writes.
  * The v2 shape is rebuilt explicitly (old `plan_blocks` columns, no planning tables, user_version 2).
  */
 class DesktopDbMigrationTest {
@@ -43,7 +50,7 @@ class DesktopDbMigrationTest {
             val store1 = EventStore(VaultFlowDatabase(d1), node = "desk01", clockNowMs = { 1_798_000_000_000L })
             store1.append(listOf(Command.CreateItem(Id("keep-1"), ItemSnapshot(kind = "task", title = "Survives migration"))), Actor.USER)
             val eventsBefore = store1.readAllRawEvents().size
-            for (t in listOf("fixed_events", "checkins", "plan_days", "plan_blocks")) d1.execute(null, "DROP TABLE $t", 0)
+            for (t in listOf("fixed_events", "checkins", "plan_days", "plan_blocks") + SLICE_5A_TABLES) d1.execute(null, "DROP TABLE $t", 0)
             d1.execute(
                 null,
                 "CREATE TABLE plan_blocks (id TEXT PRIMARY KEY NOT NULL, day TEXT NOT NULL, start_at INTEGER NOT NULL, " +
@@ -51,7 +58,7 @@ class DesktopDbMigrationTest {
                 0,
             )
             d1.execute(null, "INSERT INTO plan_blocks VALUES ('old-b', '2026-12-24', 1, 2, 'keep-1', 'task', 1, 'legacy')", 0)
-            // v2 action_queue shape (no field_hlc; added by 3.sqm).
+            // v2 action_queue shape (no field_hlc; added by 4.sqm).
             d1.execute(null, "DROP TABLE action_queue", 0)
             d1.execute(
                 null,
@@ -68,7 +75,7 @@ class DesktopDbMigrationTest {
             val d2 = factory.createDriver(name)
             try {
                 assertEquals(VaultFlowDatabase.Schema.version, userVersion(d2))
-                assertEquals(4L, VaultFlowDatabase.Schema.version)
+                assertEquals(5L, VaultFlowDatabase.Schema.version)
                 val db = VaultFlowDatabase(d2)
                 val q = db.vaultFlowQueries
                 assertEquals("Survives migration", q.selectItemById("keep-1").executeAsOne().title)
@@ -92,6 +99,7 @@ class DesktopDbMigrationTest {
                 assertEquals(1, q.selectActivePlanBlocksForDay("2026-12-25").executeAsList().size)
                 assertEquals(1, q.selectAllCheckins().executeAsList().size)
                 assertEquals(1, q.selectAllPlanDays().executeAsList().size)
+                assertSlice5aTablesWork(db, store2)
             } finally {
                 d2.close()
             }
@@ -99,6 +107,45 @@ class DesktopDbMigrationTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun v3DatabaseMigratesToV4KeepingAllRows() = runBlockingTest {
+        val dir = createTempDirectory("vf-desk-migrate4-").toFile()
+        try {
+            val factory = DesktopDbFactory(dir)
+            val name = "migrate4.db"
+            val d1 = factory.createDriver(name)
+            val store1 = EventStore(VaultFlowDatabase(d1), node = "desk01", clockNowMs = { 1_798_000_000_000L })
+            store1.append(
+                listOf(
+                    Command.CreateItem(Id("keep-4"), ItemSnapshot(kind = "task", title = "Survives v4")),
+                    Command.ProposePlan("2026-12-25", "manual", listOf(PlanBlockSnapshot("plan:2026-12-25:keep-4", "2026-12-25", 10, 20, "keep-4", "task", "Survives v4")), emptyList(), emptyList()),
+                ),
+                Actor.USER,
+            )
+            val eventsBefore = store1.readAllRawEvents().size
+            for (t in SLICE_5A_TABLES) d1.execute(null, "DROP TABLE $t", 0)
+            downgradeActionQueueToV4(d1)
+            d1.execute(null, "PRAGMA user_version = 3", 0)
+            d1.close()
+
+            val d2 = factory.createDriver(name)
+            try {
+                assertEquals(VaultFlowDatabase.Schema.version, userVersion(d2))
+                val db = VaultFlowDatabase(d2)
+                assertEquals("Survives v4", db.vaultFlowQueries.selectItemById("keep-4").executeAsOne().title)
+                assertEquals(1, db.vaultFlowQueries.selectActivePlanBlocksForDay("2026-12-25").executeAsList().size)
+                val store2 = EventStore(db, node = "desk01", clockNowMs = { 1_798_000_100_000L })
+                assertEquals(eventsBefore, store2.readAllRawEvents().size)
+                assertSlice5aTablesWork(db, store2)
+            } finally {
+                d2.close()
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test
     fun failedMigrationRollsBackCompletely() = runBlockingTest {
         // Audit #21: migrations used to run outside a transaction; a failure half-way left the DB unopenable.
@@ -144,5 +191,86 @@ class DesktopDbMigrationTest {
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun v4DatabaseMigratesToV5KeepingActionQueueRows() = runBlockingTest {
+        // Slice 8c 4.sqm: action_queue gains field_hlc (status LWW by HLC); queued rows survive.
+        val dir = createTempDirectory("vf-desk-migrate5-").toFile()
+        try {
+            val factory = DesktopDbFactory(dir)
+            val name = "migrate5.db"
+            val d1 = factory.createDriver(name)
+            val store1 = EventStore(VaultFlowDatabase(d1), node = "desk01", clockNowMs = { 1_798_000_000_000L })
+            store1.append(
+                listOf(
+                    Command.CreateItem(Id("keep-5"), ItemSnapshot(kind = "task", title = "Survives v5")),
+                    Command.QueueAction(Id("act-5"), "run-5", "s1", "archive_item", "{\"id\":\"keep-5\"}", "archive_item(id=keep-5)", "HIGH", 1_798_172_800_000L, listOf(CapSource.USER)),
+                ),
+                Actor.USER,
+            )
+            val eventsBefore = store1.readAllRawEvents().size
+            downgradeActionQueueToV4(d1)
+            d1.execute(null, "PRAGMA user_version = 4", 0)
+            d1.close()
+
+            val d2 = factory.createDriver(name)
+            try {
+                assertEquals(5L, userVersion(d2))
+                val db = VaultFlowDatabase(d2)
+                val row = db.vaultFlowQueries.selectActionQueueById("act-5").executeAsOne()
+                assertEquals(listOf("needs_approval", "{}", "archive_item"), listOf(row.status, row.field_hlc, row.tool))
+                val store2 = EventStore(db, node = "desk01", clockNowMs = { 1_798_000_100_000L })
+                assertEquals(eventsBefore, store2.readAllRawEvents().size)
+                store2.append(listOf(Command.DecideAction(Id("act-5"), "rejected")), Actor.USER)
+                assertEquals("rejected", db.vaultFlowQueries.selectActionQueueById("act-5").executeAsOne().status)
+                assertEquals("Survives v5", db.vaultFlowQueries.selectItemById("keep-5").executeAsOne().title)
+            } finally {
+                d2.close()
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    /** Rebuilds `action_queue` in its pre-4.sqm shape (no `field_hlc`), keeping every row. */
+    private fun downgradeActionQueueToV4(d: SqlDriver) {
+        d.execute(
+            null,
+            "CREATE TABLE action_queue_v4 (id TEXT PRIMARY KEY NOT NULL, run_id TEXT NOT NULL, plan_step TEXT NOT NULL, tool TEXT NOT NULL, " +
+                "args TEXT NOT NULL, caps TEXT NOT NULL, diff TEXT NOT NULL, risk TEXT NOT NULL, status TEXT NOT NULL, " +
+                "created_at INTEGER NOT NULL, decided_at INTEGER, expires_at INTEGER NOT NULL)",
+            0,
+        )
+        d.execute(
+            null,
+            "INSERT INTO action_queue_v4 SELECT id, run_id, plan_step, tool, args, caps, diff, risk, status, created_at, decided_at, expires_at FROM action_queue",
+            0,
+        )
+        d.execute(null, "DROP TABLE action_queue", 0)
+        d.execute(null, "ALTER TABLE action_queue_v4 RENAME TO action_queue", 0)
+    }
+
+    private suspend fun assertSlice5aTablesWork(db: VaultFlowDatabase, store: EventStore) {
+        store.append(
+            listOf(
+                GoalsCommand.CreateGoal(Id("g-m"), GoalSnapshot("Migrated goal")),
+                GoalsCommand.CreateProject(Id("p-m"), ProjectSnapshot("Migrated project", goalId = "g-m")),
+                GoalsCommand.CreateHabit(Id("h-m"), HabitSnapshot("Migrated habit")),
+                GoalsCommand.SetHabitCheckin("h-m", "2026-12-25", before = false, after = true),
+                GoalsCommand.UpdateBlockProgress("plan:2026-12-25:x", mapOf("skips" to com.vaultflow.shared.events.FieldChange(null, kotlinx.serialization.json.JsonPrimitive(1L)))),
+            ),
+            Actor.USER,
+        )
+        val g = db.goalsQueries
+        assertEquals(1, g.selectVisibleGoals().executeAsList().size)
+        assertEquals(listOf("p-m"), g.selectGoalLinkedProjectIds().executeAsList())
+        assertEquals(1, g.selectVisibleHabits().executeAsList().size)
+        assertEquals(listOf("2026-12-25"), g.selectDoneHabitDays("h-m").executeAsList())
+        assertEquals(1L, g.selectBlockProgress("plan:2026-12-25:x").executeAsOne().skips)
+    }
+
+    private companion object {
+        val SLICE_5A_TABLES = listOf("goals", "projects", "habits", "habit_checkins", "plan_block_progress")
     }
 }

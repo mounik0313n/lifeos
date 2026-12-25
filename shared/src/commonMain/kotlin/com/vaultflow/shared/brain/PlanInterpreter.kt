@@ -1,6 +1,7 @@
 package com.vaultflow.shared.brain
 
 import com.vaultflow.shared.events.EventCodec
+import com.vaultflow.shared.events.STATUS_ACTIVE
 import com.vaultflow.shared.model.Actor
 import com.vaultflow.shared.model.CapSource
 import com.vaultflow.shared.model.Id
@@ -106,6 +107,7 @@ class PlanInterpreter(
     private val deviceAffinity: String = "phone",
 ) {
     private val queries = database.vaultFlowQueries
+    private val goalsQueries = database.goalsQueries
     private val builder = ToolCommandBuilder(queries, deviceAffinity)
 
     /** USER-only planner context from the real read models. */
@@ -120,12 +122,41 @@ class PlanInterpreter(
             }.joinToString(", ")
             ContextRow(id = row.id, text = text, caps = itemCaps.getValue(row.id), kind = row.kind, detail = detail)
         }
-        val blocks = queries.selectActivePlanBlocksForDay(DayPlanService.istDay(nowMs)).executeAsList().mapNotNull { b ->
-            val caps = b.item_id?.let { itemCaps[it] } ?: return@mapNotNull null
-            val slot = "${hhmm(b.start_at)}-${hhmm(b.end_at)}" + if (b.locked == 1L) " (locked)" else ""
-            ContextRow(id = b.id, text = b.title, caps = caps, kind = PlannerPromptBuilder.KIND_PLAN_BLOCK, detail = slot)
+        // Slice 5a read models: goals / projects / habits (each row carries its own caps).
+        val goals = goalsQueries.selectVisibleGoals().executeAsList().filter { it.status == STATUS_ACTIVE }.map { g ->
+            val detail = listOf(g.area, g.metric, g.target, g.period).filter { it.isNotBlank() }.joinToString(", ")
+            ContextRow(id = g.id, text = g.title, caps = EventCodec.decodeCaps(g.caps).toSet(), kind = "goal", detail = detail)
         }
-        return PlannerContextBuilder.build(items + blocks)
+        val projects = goalsQueries.selectVisibleProjects().executeAsList().filter { it.status == STATUS_ACTIVE }.map { p ->
+            val detail = buildList {
+                p.goal_id?.let { add("goal=$it") }
+                if (p.area.isNotBlank()) add(p.area)
+                p.deadline?.let { add("deadline " + PlannerPromptBuilder.isoMinute(IstTime.toLocalDateTime(it))) }
+            }.joinToString(", ")
+            ContextRow(id = p.id, text = p.title, caps = EventCodec.decodeCaps(p.caps).toSet(), kind = "project", detail = detail)
+        }
+        val day = DayPlanService.istDay(nowMs)
+        val habitRows = goalsQueries.selectVisibleHabits().executeAsList().filter { it.status == STATUS_ACTIVE }
+        val doneToday = goalsQueries.selectHabitIdsDoneOnDay(day).executeAsList().toSet()
+        val habitCaps = habitRows.associate { it.id to EventCodec.decodeCaps(it.caps).toSet() }
+        val habits = habitRows.map { h ->
+            val detail = listOf(h.schedule, h.target, "${h.duration_min} min", if (h.id in doneToday) "done today" else "")
+                .filter { it.isNotBlank() }.joinToString(", ")
+            ContextRow(id = h.id, text = h.title, caps = habitCaps.getValue(h.id), kind = "habit", detail = detail)
+        }
+        // Today's plan: blocks store ids only (no titles), so the title AND the caps come from the
+        // source item / habit row. A block whose source is unknown is dropped (provenance unknown).
+        val itemTitles = itemRows.associate { it.id to it.title }
+        val habitTitles = habitRows.associate { it.id to it.title }
+        val blocks = queries.selectActivePlanBlocksForDay(day).executeAsList().mapNotNull { b ->
+            val src = b.item_id ?: return@mapNotNull null
+            val isHabit = b.kind == DayPlanService.KIND_HABIT
+            val caps = (if (isHabit) habitCaps[src] else itemCaps[src]) ?: return@mapNotNull null
+            val title = (if (isHabit) habitTitles[src] else itemTitles[src]) ?: return@mapNotNull null
+            val slot = "${hhmm(b.start_at)}-${hhmm(b.end_at)}" + if (b.locked == 1L) " (locked)" else ""
+            ContextRow(id = b.id, text = title, caps = caps, kind = PlannerPromptBuilder.KIND_PLAN_BLOCK, detail = slot)
+        }
+        return PlannerContextBuilder.build(items + goals + projects + habits + blocks)
     }
 
     suspend fun run(

@@ -9,6 +9,10 @@ import kotlinx.serialization.Serializable
  * - `plan.block.updated` carries per-field before/after so `inverse()` is a pure swap.
  * - Fixed events follow the item create/delete tombstone rules.
  * - `checkin.recorded` is Irreversible (latest check-in wins; owner decision 2026-12-25).
+ * - Provenance (audit fix, Slice 5a): plan events carry **ids only**. `PlanBlockSnapshot.title` and
+ *   `NotTodaySnapshot.title` are always written as `""`; display joins `items` / `habits` by id. Titles may
+ *   come from NOTE / NOTIF / READER-provenance items, so copying them would put untrusted text into a
+ *   `plan.proposed` event. The fields stay in the schema (default `""`) so pre-fix events still decode.
  */
 @Serializable
 data class PlanBlockSnapshot(
@@ -18,14 +22,16 @@ data class PlanBlockSnapshot(
     val endAt: Long,
     val itemId: String?,
     val kind: String,
-    val title: String,
+    /** Legacy only (pre-audit events). New events write `""`; see the file KDoc. */
+    val title: String = "",
     val reason: String = "",
 )
 
 @Serializable
 data class NotTodaySnapshot(
     val itemId: String,
-    val title: String,
+    /** Legacy only (pre-audit events). New events write `""`; the view resolves the title by id. */
+    val title: String = "",
     val reason: String,
 )
 

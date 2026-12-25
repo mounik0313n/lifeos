@@ -6,6 +6,7 @@ import com.vaultflow.shared.engines.DayPlanner
 import com.vaultflow.shared.engines.DayProfile
 import com.vaultflow.shared.engines.FixedEvent
 import com.vaultflow.shared.engines.PlannedBlock
+import com.vaultflow.shared.engines.PlanningHabit
 import com.vaultflow.shared.model.IstTime
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
@@ -190,5 +191,76 @@ class DayPlannerTest {
         val p = planner.plan(day, dayStart, tasks)
         assertEquals(1, p.notToday.size)
         assertEquals("deadline_missed", p.notToday.single().reason)
+    }
+
+    // ---- Slice 5a golden days: overdue tasks are scheduled, habits get blocks ----
+
+    @Test fun golden16OverdueTaskIsScheduledAsapNotDeadlineMissed() {
+        val now = at(10, 0)
+        val tasks = listOf(CandidateTask("o1", "Overdue report", 60, energyNeed = 3, dueAtMs = at(9, 0)))
+        val p = planner.plan(day, now, tasks)
+        val b = p.blocks.single { it.itemId == "o1" }
+        assertEquals(at(10, 0), b.startAtMs, "Overdue task goes into the earliest free slot")
+        assertEquals(DayPlanner.REASON_OVERDUE, b.reason)
+        assertTrue(p.notToday.isEmpty(), "Overdue must not land in Not today: ${p.notToday}")
+    }
+
+    @Test fun golden17OverdueTaskPlacedBeforeHigherScoredTasks() {
+        val now = at(8, 0)
+        val tasks = listOf(
+            CandidateTask("hi", "Important", 60, priority = 3, energyNeed = 3, goalLinked = true, recentlyTouched = true, userPinned = true),
+            CandidateTask("od", "Overdue chore", 60, priority = 0, energyNeed = 3, dueAtMs = at(7, 0) - 86_400_000L),
+        )
+        val p = planner.plan(day, now, tasks)
+        val od = p.blocks.single { it.itemId == "od" }
+        val hi = p.blocks.single { it.itemId == "hi" }
+        assertEquals(at(8, 0), od.startAtMs)
+        assertTrue(od.startAtMs < hi.startAtMs, "Overdue first: od=$od hi=$hi")
+        assertInvariants(p, tasks.filter { it.id != "od" })
+    }
+
+    @Test fun golden18OverdueDeepTaskStillRespectsEnergy() {
+        // Only the 14:00-16:00 dip (energy 2) is free; overdue deep work (need 5) still can't go there.
+        val fixed = listOf(FixedEvent("m1", "AM", at(6, 30), at(13, 50)), FixedEvent("m2", "PM", at(16, 10), at(22, 30)))
+        val tasks = listOf(CandidateTask("od", "Overdue deep", 60, energyNeed = 5, dueAtMs = dayStart - 3_600_000L))
+        val p = planner.plan(day, dayStart, tasks, fixedEvents = fixed)
+        assertEquals("energy_mismatch", p.notToday.single().reason)
+    }
+
+    @Test fun golden19DailyHabitGetsHabitBlockAndWeekdayScheduleIsHonoured() {
+        val habits = listOf(
+            PlanningHabit("h-daily", "Stretch", durationMin = 15, schedule = "daily"),
+            PlanningHabit("h-weekend", "Long run", durationMin = 60, schedule = "sat,sun"),
+        )
+        val p = planner.plan(day, dayStart, emptyList(), habits = habits) // 2026-12-25 is a Friday
+        val hb = p.blocks.single { it.kind == "habit" }
+        assertEquals("h-daily", hb.itemId)
+        assertEquals("plan:2026-12-25:habit:h-daily", hb.id)
+        assertEquals(15L * 60_000L, hb.endAtMs - hb.startAtMs)
+        val sat = planner.plan(LocalDate(2026, 12, 26), IstTime.toEpochMs(LocalDateTime(2026, 12, 26, 6, 30)), emptyList(), habits = habits)
+        assertEquals(setOf("h-daily", "h-weekend"), sat.blocks.filter { it.kind == "habit" }.map { it.itemId }.toSet())
+    }
+
+    @Test fun golden20LockedHabitBlockStaysAndIsNotDuplicated() {
+        val locked = PlannedBlock("plan:2026-12-25:habit:h1", day.toString(), at(18, 0), at(18, 30), "h1", "habit", locked = true)
+        val tasks = listOf(CandidateTask("t1", "Task", 30, energyNeed = 2))
+        val p = planner.plan(day, dayStart, tasks, existingLockedBlocks = listOf(locked), habits = listOf(PlanningHabit("h1", "Walk", 30, "daily")))
+        val habitBlocks = p.blocks.filter { it.kind == "habit" }
+        assertEquals(1, habitBlocks.size)
+        assertEquals(at(18, 0), habitBlocks.single().startAtMs)
+        // A task with the same raw id as a habit is a different candidate (kind-scoped keys).
+        assertTrue(p.blocks.any { it.itemId == "t1" && it.kind == "task" })
+        assertInvariants(p, tasks)
+    }
+
+    @Test fun golden21HabitsAndTasksNeverOverlapOnBusyDay() {
+        val fixed = listOf(FixedEvent("m1", "Meeting", at(9, 0), at(12, 0)))
+        val tasks = (1..6).map { CandidateTask("t$it", "Task $it", 60, priority = it % 4, energyNeed = 3) }
+        val habits = (1..3).map { PlanningHabit("h$it", "Habit $it", 20 * it, "daily") }
+        val p = planner.plan(day, dayStart, tasks, fixedEvents = fixed, habits = habits)
+        assertEquals(3, p.blocks.count { it.kind == "habit" })
+        assertInvariants(p, tasks)
+        val again = planner.plan(day, dayStart, tasks, fixedEvents = fixed, habits = habits)
+        assertEquals(p.blocks, again.blocks, "Deterministic with habits")
     }
 }

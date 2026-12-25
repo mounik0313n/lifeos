@@ -35,7 +35,7 @@ Date: 2026-12-25 · Status: **IMPLEMENTED on branch `worktree-agent-a9114539cfb3
 - **`DeskBrainControl`** (`BrainControl`): model status plus server status, Start/Stop/Verify, last latency and tok/s. Start refuses unless the model is VERIFIED.
 - **`LlmPlanner`**:
   - Prompt = system rules + TOOLS block (from `ToolSignatures.EXPOSED`) + 4 synthetic few-shots + user turn.
-  - The user turn has the IST NOW line with tomorrow's date, CONTEXT (USER rows only, re-filtered through `PlannerContextBuilder`), TODAY'S PLAN and REQUEST.
+  - The user turn has the IST NOW line with tomorrow's date, CONTEXT (USER rows only: items, and since the 5a merge also goals, projects and habits, re-filtered through `PlannerContextBuilder`), TODAY'S PLAN and REQUEST.
   - Limits: 40 rows, 160 chars per row, 1000 request chars.
   - Uses a GBNF grammar generated from the tool signatures: `{"steps":[0..12 typed steps],"reply":"..."}`, with per-tool arg enums.
   - Parse is strict (unknown keys rejected), followed by `StaticPlanChecker(ASSISTANT)`. One retry with the errors appended, then `PlannerFailure`. Unavailable and timeout are not retried.
@@ -48,7 +48,7 @@ Date: 2026-12-25 · Status: **IMPLEMENTED on branch `worktree-agent-a9114539cfb3
   - Arg arity, enum and numeric checks run against `ToolSignatures`.
   - Effects are built by `ToolCommandBuilder`. Auto-commits use `sagaId = runId`, so "Undo run" undoes the whole run.
 - **`action_queue` LWW (audit #3)**:
-  - `3.sqm` adds `field_hlc`, and `ActionQueueProjector` keeps two LWW groups: `queued` and `status`.
+  - `4.sqm` (renumbered after Slice 5a took `3.sqm`; schema v5) adds `field_hlc`, and `ActionQueueProjector` keeps two LWW groups: `queued` and `status`.
   - A decision that arrives before its queue event creates a placeholder row. A later `ActionQueued` can't reset a newer decision, and competing decisions resolve by HLC.
 - **Approvals + `SagaExecutor`** (§6):
   - Approve or "Approve all in run" runs the steps as events sharing one saga_id. If a step fails, the earlier steps are compensated (inverse events) in reverse.
@@ -78,14 +78,14 @@ Date: 2026-12-25 · Status: **IMPLEMENTED on branch `worktree-agent-a9114539cfb3
 | Approvals UI + SagaExecutor (approve / edit / reject / expire / approve-run compensation / undo) | `ApprovalService.kt`, `SagaExecutor.kt`, `ToolCommandBuilder.kt` | ApprovalFlowE2ETest (8), BrainE2ETest | DONE |
 | Audit 1: interpreter computes Reader caps | `PlanInterpreter.kt` | InterpreterLaunderingSafetyTest.lyingReader… | DONE |
 | Audit 2: skill allowlist, arity/type, `$`-literal, missing-field = error | `PlanDsl.kt`, `PlanInterpreter.kt` | InterpreterLaunderingSafetyTest (4 cases), SafetySuiteTest | DONE |
-| Audit 3: `action_queue` LWW by HLC + shuffled replay | `3.sqm`, `ActionQueueProjector.kt`, `Projector.kt`, `EventStore.kt` | ActionQueueReplayPropertyTest (1000 cases + targeted), DesktopDbMigrationTest | DONE |
+| Audit 3: `action_queue` LWW by HLC + shuffled replay | `4.sqm`, `ActionQueueProjector.kt`, `Projector.kt`, `EventStore.kt` | ActionQueueReplayPropertyTest (1000 cases + targeted), DesktopDbMigrationTest | DONE |
 | Audit 4: interpreter-level laundering tests | — | InterpreterLaunderingSafetyTest (12) | DONE |
 | Real model round trip (Desk selftest `--phase brain`) | `desk/BrainSelfTest.kt` | `DESK_SELFTEST_BRAIN=PASS` (§6) | DONE |
 | Android `LiteRtLmExecutor` | — | — | OUT OF SCOPE ("apart from mobile"): interface ready |
 
 ## 5. Tests (real counts from `:shared:desktopTest`, commonTest runs inside it)
 New test classes / methods:
-- InterpreterLaunderingSafetyTest **12**: real PlanInterpreter + Fake LLM boundary. Covers Reader→create_item, Reader→reminder time, Reader→update/archive target, untrusted ref→reminder item, lying Reader, `$50` literal, missing ref field, Reader field not in schema, assistant-skill internal tool + unknown arg, malicious note title/body/id never in the real LlmPlanner prompt, reply never resolved, reply > 600.
+- InterpreterLaunderingSafetyTest **13**: real PlanInterpreter + Fake LLM boundary. Covers Reader→create_item, Reader→reminder time, Reader→update/archive target, untrusted ref→reminder item, lying Reader, `$50` literal, missing ref field, Reader field not in schema, assistant-skill internal tool + unknown arg, malicious note title/body/id never in the real LlmPlanner prompt, reply never resolved, reply > 600, and (after the Slice 5a merge) USER goals / projects / habits + today's plan with titles joined from items / habits are in the prompt while NOTE/OCR goals and habits are not.
 - LlmPlannerTest **11**.
 - ApprovalFlowE2ETest **8**.
 - ActionQueueReplayPropertyTest **2** (one runs 1000 seeded cases).
@@ -94,7 +94,7 @@ New test classes / methods:
 - ModelInstallerTest **6**.
 - BrainE2ETest **2**.
 
-Total new: **52 test methods**.
+Total new: **54 test methods** (after the Slice 5a merge).
 
 Safety-suite honesty:
 - `SafetySuiteTest` still holds the **105 pure `CapabilityPolicy.evaluate` cases** (3 test methods, 100 % pass). Those are policy-unit cases, not E2E.
@@ -103,7 +103,7 @@ Safety-suite honesty:
 
 Changed tests:
 - PlanInterpreterE2ETest: schema `VendorNote` → `TaskInfo` (an unknown schema is now a static error), and `create_item` now passes `kind`.
-- DesktopDbMigrationTest: v2 → v4, so it also covers 3.sqm.
+- DesktopDbMigrationTest: v2 → v5 and v3 → v5 rebuild the pre-4.sqm `action_queue`; new v4 → v5 test (rows survive, LWW decide works). All 3 existing migration tests kept.
 
 ## 6. Go / no-go (real run, `--selftest --phase brain`, temp profile, 2026-12-25)
 Hardware: RTX 4060 Laptop 8 GB, 16 GB RAM. llama.cpp b13368 CUDA 13.5, Qwen3-8B Q4_K_M, `-ngl 99 -c 8192 -np 1`.
@@ -143,7 +143,7 @@ Caveats:
 - `Projector.kt`: 2 dispatch lines + an `ActionQueueProjector` field.
 - `EventStore.kt`: one line (`Projector(queries, database.brainQueries)`).
 - `VaultFlow.sq`: `action_queue.field_hlc` added last.
-- New `Brain.sq` and `3.sqm`.
+- New `Brain.sq` and `4.sqm` (schema v5).
 - `PlanDsl.kt`, `PlanInterpreter.kt`.
 - `VaultFlowModels.kt`, `VaultFlowIntentHandler.kt`, `VaultFlowApp.kt`: ASK tab.
 - `desk/Main.kt`, `desk/build.gradle.kts` (`modules("java.net.http")`).

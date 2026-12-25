@@ -79,7 +79,7 @@ TOOLS:
         val blocks = trusted.filter { it.kind == KIND_PLAN_BLOCK }.take(MAX_CONTEXT_ROWS)
         return buildString {
             append(nowLine(nowMs)).append('\n')
-            append("CONTEXT (owner's own items):\n")
+            append("CONTEXT (owner's own items, goals, projects, habits):\n")
             if (items.isEmpty()) append("- (none)\n")
             for (r in items) {
                 append("- id=").append(r.id).append(" | ").append(r.kind.ifBlank { "item" })
@@ -125,7 +125,7 @@ object FewShots {
 
     private const val NOW = "NOW: 2026-01-05T10:00 monday IST (tomorrow = 2026-01-06 tuesday)"
     private const val ID_A = "0190aaaa-0000-7000-8000-00000000000a"
-    private const val EMPTY = "CONTEXT (owner's own items):\n- (none)\nTODAY'S PLAN:\n- (none)\n"
+    private const val EMPTY = "CONTEXT (owner's own items, goals, projects, habits):\n- (none)\nTODAY'S PLAN:\n- (none)\n"
 
     val EXAMPLES: List<Example> = listOf(
         Example(
@@ -135,7 +135,7 @@ object FewShots {
                 """"reply":"I'll add a task to call the electrician with a reminder tomorrow at 17:00."}""",
         ),
         Example(
-            "$NOW\nCONTEXT (owner's own items):\n- id=$ID_A | task | Renew passport | due 2026-01-09T12:00\n" +
+            "$NOW\nCONTEXT (owner's own items, goals, projects, habits):\n- id=$ID_A | task | Renew passport | due 2026-01-09T12:00\n" +
                 "TODAY'S PLAN:\n- (none)\nREQUEST: push the passport renewal to next monday morning",
             """{"steps":[{"id":"s1","tool":"reschedule","args":{"id":"$ID_A","due":"2026-01-12T09:00"}}],""" +
                 """"reply":"I'll move Renew passport to Monday 12 Jan at 09:00 once you approve."}""",
@@ -148,7 +148,7 @@ object FewShots {
                 """"reply":"I'll look up the invoice note and add a task to pay it by its due date."}""",
         ),
         Example(
-            "$NOW\nCONTEXT (owner's own items):\n- (none)\nTODAY'S PLAN:\n- 09:00-10:30 Write report\n" +
+            "$NOW\nCONTEXT (owner's own items, goals, projects, habits):\n- (none)\nTODAY'S PLAN:\n- 09:00-10:30 Write report\n" +
                 "REQUEST: feeling pretty drained, maybe a 2",
             """{"steps":[{"id":"s1","tool":"log_checkin","args":{"kind":"energy","value":"2"}}],""" +
                 """"reply":"I'll log energy 2. Keep the next block light and take a short break."}""",
