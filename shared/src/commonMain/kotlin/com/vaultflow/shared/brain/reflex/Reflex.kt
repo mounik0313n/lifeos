@@ -174,35 +174,43 @@ class ReflexTrainer(
 ) {
     private val lock = Mutex()
 
-    /** Retrains every head in the hashed feature space. Returns the per-head calibration report. */
-    suspend fun trainAll(): ReflexTrainReport = lock.withLock {
+    /** Slice 9c: one trained (not yet installed) head. Weights are `classes × (DIMS + 1)` f32. */
+    class TrainedHead(
+        val head: String,
+        val classes: List<String>,
+        val weights: FloatArray,
+        val temp: Double,
+        val tauAuto: Double,
+        val tauAsk: Double,
+        val metrics: HeadMetrics,
+        val version: Long,
+    ) {
+        val weightBytes: ByteArray get() = VectorMath.encodeF32Le(weights)
+    }
+
+    /** Retrains every head in the hashed feature space AND installs it (cold start). Returns the per-head report. */
+    suspend fun trainAll(): ReflexTrainReport {
+        val (heads, report) = train()
+        install(heads)
+        return report
+    }
+
+    /**
+     * Slice 9c: trains every head WITHOUT installing it, so a retrain becomes a candidate that must pass
+     * the eval gates (ARCHITECTURE §15) before it can serve. Same determinism as [trainAll].
+     */
+    suspend fun train(minVersion: Long = 0L): Pair<List<TrainedHead>, ReflexTrainReport> = lock.withLock {
         val seeds = ReflexSeedData.parse()
         val labels = ReflexLabelMiner(database).mine()
         val q = database.retrievalQueries
         val prev = q.selectReflexHeadsForSpace(ReflexFeatures.HASH_SPACE).executeAsList().associateBy { it.name }
         val reports = mutableListOf<HeadReport>()
+        val trained = mutableListOf<TrainedHead>()
         for ((head, classes) in ReflexHeads.CLASSES) {
-            val examples = mutableListOf<ReflexExample>()
-            for ((i, s) in seeds.withIndex()) {
-                val label = when (head) {
-                    ReflexHeads.KIND -> s.kind
-                    ReflexHeads.AREA -> s.area
-                    else -> s.urgent
-                }
-                // Seeds carry no real capture time: neutral context (noon, app source) so they teach text only.
-                examples += ReflexExample("seed:$i", features(s.text, "app", SEED_CONTEXT_MS), classes.indexOf(label))
-            }
-            var userLabels = 0
-            var negatives = 0
-            for (l in labels) {
-                if (l.head != head) continue
-                val idx = classes.indexOf(l.label)
-                if (idx < 0) continue
-                val x = features(l.text, l.source, l.atMs)
-                if (l.negative) negatives++ else userLabels++
-                // Owner labels weigh 3× a synthetic seed.
-                repeat(USER_WEIGHT) { examples += ReflexExample("user:${l.itemId}", x, idx, l.negative, fromUser = true) }
-            }
+            val built = examplesFor(head, classes, seeds, labels)
+            val examples = built.examples
+            val userLabels = built.userLabels
+            val negatives = built.negatives
             val (validation, train) = examples.partition { isValidation(it.key) }
             val raw = SoftmaxModel.train(classes, ReflexFeatures.DIMS, train, iterations = iterations)
             val temp = ReflexCalibration.fitTemperature(raw, validation.distinctBy { it.key })
@@ -224,15 +232,58 @@ class ReflexTrainer(
                 precisionAtAsk = ReflexCalibration.precisionAt(preds, th.tauAsk),
                 coverageAtAsk = ReflexCalibration.coverageAt(preds, th.tauAsk),
             )
-            val version = (prev[head]?.version ?: 0L) + 1
-            q.upsertReflexHead(
-                head, ReflexFeatures.HASH_SPACE, version, EventCodec.json.encodeToString(classes),
-                VectorMath.encodeF32Le(FloatArray(model.w.size) { model.w[it].toFloat() }),
-                temp, th.tauAuto, th.tauAsk, EventCodec.json.encodeToString(metrics), clockNowMs(),
-            )
+            val version = maxOf((prev[head]?.version ?: 0L) + 1, minVersion)
+            trained += TrainedHead(head, classes, FloatArray(model.w.size) { model.w[it].toFloat() }, temp, th.tauAuto, th.tauAsk, metrics, version)
             reports += HeadReport(head, ReflexFeatures.HASH_SPACE, version, metrics)
         }
-        ReflexTrainReport(reports, seeds.size, labels.count { !it.negative }, labels.count { it.negative })
+        trained to ReflexTrainReport(reports, seeds.size, labels.count { !it.negative }, labels.count { it.negative })
+    }
+
+    /** Writes heads into device-local `local_reflex_heads` (cold start, or a promoted / rolled-back version). */
+    fun install(heads: List<TrainedHead>) {
+        val q = database.retrievalQueries
+        database.transaction {
+            for (h in heads) {
+                q.upsertReflexHead(
+                    h.head, ReflexFeatures.HASH_SPACE, h.version, EventCodec.json.encodeToString(h.classes), h.weightBytes,
+                    h.temp, h.tauAuto, h.tauAsk, EventCodec.json.encodeToString(h.metrics), clockNowMs(),
+                )
+            }
+        }
+    }
+
+    /** Slice 9c gate input: the deduplicated held-out 20% for [head] under the current event log. */
+    fun validationExamples(head: String): List<ReflexExample> {
+        val classes = ReflexHeads.CLASSES[head] ?: return emptyList()
+        val built = examplesFor(head, classes, ReflexSeedData.parse(), ReflexLabelMiner(database).mine())
+        return built.examples.filter { isValidation(it.key) }.distinctBy { it.key }
+    }
+
+    private class Built(val examples: List<ReflexExample>, val userLabels: Int, val negatives: Int)
+
+    private fun examplesFor(head: String, classes: List<String>, seeds: List<ReflexSeedData.Seed>, labels: List<ReflexLabel>): Built {
+        val examples = mutableListOf<ReflexExample>()
+        for ((i, s) in seeds.withIndex()) {
+            val label = when (head) {
+                ReflexHeads.KIND -> s.kind
+                ReflexHeads.AREA -> s.area
+                else -> s.urgent
+            }
+            // Seeds carry no real capture time: neutral context (noon, app source) so they teach text only.
+            examples += ReflexExample("seed:$i", features(s.text, "app", SEED_CONTEXT_MS), classes.indexOf(label))
+        }
+        var userLabels = 0
+        var negatives = 0
+        for (l in labels) {
+            if (l.head != head) continue
+            val idx = classes.indexOf(l.label)
+            if (idx < 0) continue
+            val x = features(l.text, l.source, l.atMs)
+            if (l.negative) negatives++ else userLabels++
+            // Owner labels weigh 3× a synthetic seed.
+            repeat(USER_WEIGHT) { examples += ReflexExample("user:${l.itemId}", x, idx, l.negative, fromUser = true) }
+        }
+        return Built(examples, userLabels, negatives)
     }
 
     companion object {
@@ -274,18 +325,62 @@ class ReflexClassifier(
 
     suspend fun isReady(): Boolean = lock.withLock { loaded().isNotEmpty() }
 
+    /**
+     * Slice 9c (ARCHITECTURE §15): a candidate head served beside the active one. SHADOW: computed and
+     * compared on every capture, never used. CANARY: used instead of the active head for 20% of captures,
+     * chosen deterministically by the feature hash.
+     */
+    class Overlay(
+        val versionId: String,
+        val head: String,
+        val model: SoftmaxModel,
+        val tauAuto: Double,
+        val tauAsk: Double,
+        val version: Long,
+        val canary: Boolean,
+    )
+
+    private var overlays: Map<String, Overlay> = emptyMap()
+
+    /** Receives `(versionId, xHash, agree)` for each shadow comparison (device-local log only, never text). */
+    var shadowSink: (String, String, Boolean) -> Unit = { _, _, _ -> }
+
+    /** Canary share (percent of captures), FNV-1a of the feature hash. */
+    var canaryPercent: Int = 20
+
+    var canarySelector: (String, Int) -> Boolean = { _, _ -> false }
+
+    suspend fun setOverlays(list: List<Overlay>) = lock.withLock { overlays = list.associateBy { it.head } }
+
     /** Null when no heads are trained yet (cold device before the first `trainAll()`). */
     suspend fun classify(text: String, source: String, atMs: Long): ReflexPrediction? = lock.withLock {
         val heads = loaded()
         if (heads.isEmpty()) return@withLock null
         val x = ReflexTrainer.features(text, source, atMs)
+        val xh = xHash(x)
+        val inCanary = canarySelector(xh, canaryPercent)
         val out = LinkedHashMap<String, HeadPrediction>()
-        for ((name, l) in heads) {
-            val p = l.model.probs(x)
-            val ranked = l.model.classes.indices.sortedWith(compareByDescending<Int> { p[it] }.thenBy { it }).map { l.model.classes[it] to p[it] }
-            out[name] = HeadPrediction(name, ranked[0].first, ranked[0].second, ranked, l.tauAuto, l.tauAsk, l.version)
+        for ((name, active) in heads) {
+            val activePred = predict(name, active.model, x, active.tauAuto, active.tauAsk, active.version)
+            val ov = overlays[name]
+            out[name] = when {
+                ov == null -> activePred
+                ov.canary && inCanary -> predict(name, ov.model, x, ov.tauAuto, ov.tauAsk, ov.version)
+                ov.canary -> activePred
+                else -> {
+                    val s = predict(name, ov.model, x, ov.tauAuto, ov.tauAsk, ov.version)
+                    shadowSink(ov.versionId, xh, s.label == activePred.label && s.decision == activePred.decision)
+                    activePred
+                }
+            }
         }
-        ReflexPrediction(xHash(x), out, ReflexFeatures.HASH_SPACE)
+        ReflexPrediction(xh, out, ReflexFeatures.HASH_SPACE)
+    }
+
+    private fun predict(name: String, model: SoftmaxModel, x: FloatArray, tauAuto: Double, tauAsk: Double, version: Long): HeadPrediction {
+        val p = model.probs(x)
+        val ranked = model.classes.indices.sortedWith(compareByDescending<Int> { p[it] }.thenBy { it }).map { model.classes[it] to p[it] }
+        return HeadPrediction(name, ranked[0].first, ranked[0].second, ranked, tauAuto, tauAsk, version)
     }
 
     /** Logs one decision per head. `decisions` may override a head's decision (e.g. RULE_OVERRIDE). */

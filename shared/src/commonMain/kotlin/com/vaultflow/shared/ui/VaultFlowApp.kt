@@ -108,7 +108,7 @@ fun VaultFlowApp(
                 } else if (state.selectedTab == VaultFlowTab.PLAN) {
                     PlanTab(state.plan, onIntent)
                 } else if (state.selectedTab == VaultFlowTab.ASK) {
-                    AskTab(state.ask, onIntent)
+                    AskTab(state.ask, onIntent, state.brainUpdates) // Slice 9c: + Brain / Updates
                 } else if (state.selectedTab == VaultFlowTab.GOALS) {
                     GoalsTab(state.goals, onIntent) // Slice 5a
                 } else if (state.selectedTab == VaultFlowTab.VAULT) {

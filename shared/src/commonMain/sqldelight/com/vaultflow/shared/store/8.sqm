@@ -1,0 +1,69 @@
+-- Slice 9c: self-update tables (SelfUpdate.sq). Additive only (CREATE ... IF NOT EXISTS, no ALTER).
+CREATE TABLE IF NOT EXISTS brain_versions (
+    id TEXT PRIMARY KEY NOT NULL,
+    component TEXT NOT NULL DEFAULT '',
+    comp_key TEXT NOT NULL DEFAULT '',
+    scope TEXT NOT NULL DEFAULT '',
+    node TEXT NOT NULL DEFAULT '',
+    parent TEXT,
+    artifact_hash TEXT NOT NULL DEFAULT '',
+    artifact TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL DEFAULT '',
+    approval TEXT NOT NULL DEFAULT 'pending',
+    stage TEXT NOT NULL DEFAULT 'candidate',
+    stage_at INTEGER NOT NULL DEFAULT 0,
+    stage_reason TEXT NOT NULL DEFAULT '',
+    eval_report TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL DEFAULT 0,
+    field_hlc TEXT NOT NULL DEFAULT '{}'
+);
+
+CREATE TABLE IF NOT EXISTS brain_stage_history (
+    event_id TEXT PRIMARY KEY NOT NULL,
+    version_id TEXT NOT NULL,
+    from_stage TEXT NOT NULL,
+    to_stage TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS local_brain_blobs (
+    hash TEXT PRIMARY KEY NOT NULL,
+    bytes BLOB NOT NULL,
+    created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS local_eval_cases (
+    id TEXT PRIMARY KEY NOT NULL,
+    suite TEXT NOT NULL,
+    input TEXT NOT NULL,
+    expected TEXT NOT NULL,
+    source TEXT NOT NULL,
+    at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS local_eval_baselines (
+    cache_key TEXT PRIMARY KEY NOT NULL,
+    passed TEXT NOT NULL,
+    median_latency_ms INTEGER NOT NULL,
+    n INTEGER NOT NULL,
+    at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS local_shadow_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    version_id TEXT NOT NULL,
+    input_hash TEXT NOT NULL,
+    agree INTEGER NOT NULL,
+    valid INTEGER NOT NULL,
+    latency_ms INTEGER NOT NULL,
+    at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS local_agent_requests (
+    input_hash TEXT PRIMARY KEY NOT NULL,
+    request TEXT NOT NULL,
+    caps TEXT NOT NULL,
+    at INTEGER NOT NULL
+);
+

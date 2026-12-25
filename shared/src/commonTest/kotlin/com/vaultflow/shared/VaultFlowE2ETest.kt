@@ -150,7 +150,7 @@ class VaultFlowE2ETest {
         assertEquals("work", h.db.vaultFlowQueries.selectItemById(itemId).executeAsOne().area)
         assertEquals("answered", h.db.retrievalQueries.selectClarifyById(card.id).executeAsOne().status)
         assertTrue(ReflexLabelMiner(h.db).mine().any { it.itemId == itemId && it.head == "area" && it.label == "work" && !it.negative })
-        // Retrain from the runtime (Night Mind "G" entry point) bumps head versions.
+        // Retrain from the runtime (Night Mind "G" entry point): Slice 9c turns it into gated candidates.
         val report = h.runtime.trainReflex()
         assertEquals(3, report.heads.size)
         assertTrue(h.runtime.uiState.value.vault.reflexStatus.startsWith("Reflex: kind v"))

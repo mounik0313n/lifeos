@@ -31,9 +31,10 @@ import com.vaultflow.shared.brain.llm.ServerStatus
 
 /** Ask / Agent Console (Slice 8c): brain status, request box, last run, approvals, history. */
 @Composable
-fun AskTab(state: AskUiState, onIntent: (VaultFlowIntent) -> Unit) {
+fun AskTab(state: AskUiState, onIntent: (VaultFlowIntent) -> Unit, updates: BrainUpdatesUiState? = null) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxSize()) {
         state.brain?.let { b -> item(key = "brain") { BrainSection(b, onIntent) } }
+        updates?.let { u -> item(key = "updates") { BrainUpdatesSection(u, onIntent) } } // Slice 9c
         item(key = "ask") { AskBox(state, onIntent) }
         state.message?.let { m ->
             item(key = "msg") {

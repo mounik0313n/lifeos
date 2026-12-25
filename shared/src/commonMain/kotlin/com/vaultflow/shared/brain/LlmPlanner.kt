@@ -52,7 +52,15 @@ object PlannerPromptBuilder {
     const val MAX_REQUEST_CHARS = 1000
     const val KIND_PLAN_BLOCK = "plan_block"
 
-    fun systemPrompt(): String = """
+    /**
+     * Slice 9c: the versioned part of the system prompt (instructions + skill rules). The TOOLS block is
+     * ALWAYS generated from code ([ToolSignatures]) after it, so a prompt candidate can never add,
+     * remove or change a tool, gate or policy.
+     */
+    fun systemPrompt(instructions: String = BUILTIN_INSTRUCTIONS): String =
+        instructions.trim() + "\n\nTOOLS:\n" + ToolSignatures.promptBlock()
+
+    val BUILTIN_INSTRUCTIONS: String = """
 You are the planner of VaultFlow, a private offline assistant for the owner's day. You turn the
 owner's REQUEST into a JSON plan of tool calls. You never act yourself: a deterministic
 interpreter runs the plan and the owner approves risky steps.
@@ -69,9 +77,7 @@ Rules:
 - If no action is needed (a question or chat), return "steps":[] and answer in reply.
 - reply: at most 2 short sentences for the owner, using only the REQUEST and CONTEXT. Say what
   you propose ("I'll add ..."); never claim it is done; changes to existing items wait for approval.
-
-TOOLS:
-""".trimStart() + ToolSignatures.promptBlock()
+""".trim()
 
     fun userPrompt(request: String, context: List<ContextRow>, nowMs: Long): String {
         val trusted = PlannerContextBuilder.build(context)
@@ -94,9 +100,19 @@ TOOLS:
         }
     }
 
-    fun messages(request: String, context: List<ContextRow>, nowMs: Long): List<LlmMessage> = buildList {
-        add(LlmMessage(LlmRole.SYSTEM, systemPrompt()))
-        for (ex in FewShots.EXAMPLES) {
+    /**
+     * Few-shots come from [set] (Slice 9c: versioned). Defence in depth: an example whose caps are not
+     * USER-only is dropped here even if a version carrying it was promoted.
+     */
+    fun messages(
+        request: String,
+        context: List<ContextRow>,
+        nowMs: Long,
+        set: PlannerPromptSet = PlannerPromptSet.BUILTIN,
+    ): List<LlmMessage> = buildList {
+        add(LlmMessage(LlmRole.SYSTEM, systemPrompt(set.instructions)))
+        for (ex in set.fewShots) {
+            if (!ex.isUserOnly) continue
             add(LlmMessage(LlmRole.USER, ex.user))
             add(LlmMessage(LlmRole.ASSISTANT, ex.assistant))
         }
@@ -156,6 +172,52 @@ object FewShots {
     )
 }
 
+/**
+ * Slice 9c: one few-shot example with its provenance. Only USER-only examples are ever shown to the
+ * planner ([PlannerPromptBuilder.messages] re-filters; the self-update pipeline refuses others).
+ */
+@Serializable
+data class FewShotExample(val user: String, val assistant: String, val caps: List<String> = listOf(CapSource.USER_TAG)) {
+    val isUserOnly: Boolean get() = caps.isNotEmpty() && caps.all { it == CapSource.USER_TAG }
+}
+
+/**
+ * Slice 9c: the versioned planner prompt (ARCHITECTURE §15 "prompts, few-shot examples"). [tag] is
+ * recorded as `agent_runs.skill_ver` so every run is attributed to the versions that served it.
+ */
+data class PlannerPromptSet(
+    val instructions: String,
+    val instructionsTag: String,
+    val fewShots: List<FewShotExample>,
+    val fewShotsTag: String,
+) {
+    val tag: String get() = "p=$instructionsTag;f=$fewShotsTag"
+
+    companion object {
+        const val BUILTIN_TAG = "builtin"
+
+        val BUILTIN_FEW_SHOTS: List<FewShotExample> = FewShots.EXAMPLES.map { FewShotExample(it.user, it.assistant) }
+
+        val BUILTIN = PlannerPromptSet(PlannerPromptBuilder.BUILTIN_INSTRUCTIONS, BUILTIN_TAG, BUILTIN_FEW_SHOTS, BUILTIN_TAG)
+
+        /** Parses a `p=<id>;f=<id>` tag back into its parts (null for legacy `1` / unknown tags). */
+        fun parseTag(tag: String): Pair<String, String>? {
+            val parts = tag.split(';').associate { it.substringBefore('=') to it.substringAfter('=', "") }
+            val p = parts["p"] ?: return null
+            val f = parts["f"] ?: return null
+            return p to f
+        }
+    }
+}
+
+/** A planner whose prompt can be swapped per request (canary / shadow / eval). Implemented by [LlmPlanner]. */
+interface VersionedPlanner : Planner {
+    val promptTag: String
+
+    /** Same model + executor with another prompt set; [temperature] / [clock] override for evals (null = keep). */
+    fun withPrompt(set: PlannerPromptSet, temperature: Double? = null, clock: (() -> Long)? = null): Planner
+}
+
 @Serializable
 private data class PlanWire(
     val steps: List<PlanStep>,
@@ -193,8 +255,16 @@ class LlmPlanner(
     private val clockNowMs: () -> Long,
     private val maxTokens: Int = 768,
     private val timeoutMs: Long = 180_000L,
-) : Planner {
+    /** Slice 9c: the versioned instructions + few-shots this planner prompts with. */
+    val promptSet: PlannerPromptSet = PlannerPromptSet.BUILTIN,
+    private val temperature: Double = LlmRequest.DEFAULT_TEMPERATURE,
+) : VersionedPlanner {
     override val modelName: String get() = executor.modelName
+
+    override val promptTag: String get() = promptSet.tag
+
+    override fun withPrompt(set: PlannerPromptSet, temperature: Double?, clock: (() -> Long)?): Planner =
+        LlmPlanner(executor, clock ?: clockNowMs, maxTokens, timeoutMs, set, temperature ?: this.temperature)
 
     /** Messages of the most recent attempt (tests/selftest only; never logged). */
     var lastMessages: List<LlmMessage> = emptyList()
@@ -206,7 +276,7 @@ class LlmPlanner(
 
     override suspend fun plan(request: String, context: List<ContextRow>): Plan {
         val grammar = PlanGrammar.plannerGbnf()
-        var messages = PlannerPromptBuilder.messages(request, context, clockNowMs())
+        var messages = PlannerPromptBuilder.messages(request, context, clockNowMs(), promptSet)
         lastAttempts = 0
         var lastErrors: List<String> = emptyList()
         for (attempt in 1..MAX_ATTEMPTS) {
@@ -217,6 +287,7 @@ class LlmPlanner(
                     messages = messages,
                     grammar = grammar,
                     maxTokens = maxTokens,
+                    temperature = temperature,
                     timeoutMs = timeoutMs,
                     requestId = "planner:$attempt",
                 ),

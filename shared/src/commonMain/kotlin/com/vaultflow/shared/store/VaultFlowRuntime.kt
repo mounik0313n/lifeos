@@ -69,6 +69,16 @@ import com.vaultflow.shared.ui.IstFormatter
 import com.vaultflow.shared.ui.ItemUiModel
 import com.vaultflow.shared.ui.VaultFlowUiState
 import com.vaultflow.shared.ui.WarningUiModel
+import com.vaultflow.shared.brain.selfupdate.BrainComponent
+import com.vaultflow.shared.brain.selfupdate.EvalReport
+import com.vaultflow.shared.brain.selfupdate.EvalRunner
+import com.vaultflow.shared.brain.selfupdate.ProposeResult
+import com.vaultflow.shared.brain.selfupdate.SelfUpdateConfig
+import com.vaultflow.shared.brain.selfupdate.SelfUpdateService
+import com.vaultflow.shared.brain.selfupdate.SelfUpdateWiring
+import com.vaultflow.shared.ui.BrainUpdatesReadModel
+import com.vaultflow.shared.ui.BrainUpdatesUiState
+import com.vaultflow.shared.ui.StageHistoryUi
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -156,6 +166,8 @@ class VaultFlowRuntime(
     private val retrieval: RetrievalWiring? = null,
     /** Slice 9b: Night Mind platform pieces (Desk backup, brain session, window watcher). Null = no Night Mind. */
     private val night: NightWiring? = null,
+    /** Slice 9c: eval-gate sandbox + latency clock for the self-updating brain. Null = gates fail closed for prompts. */
+    private val selfUpdate: SelfUpdateWiring? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val readyDeferred = CompletableDeferred<DbState.Ready>()
@@ -469,10 +481,11 @@ class VaultFlowRuntime(
         planner: Planner,
         reader: Reader,
         skill: String = SkillRegistry.GENERAL,
+        skillVer: String = "1",
     ): AgentRunResult {
         awaitReady()
         val interp = stateMutex.withLock { checkNotNull(planInterpreter) }
-        val result = interp.run(request, planner, reader, skill = skill)
+        val result = interp.run(request, planner, reader, skill = skill, skillVer = skillVer)
         refreshStateAwait()
         return result
     }
@@ -577,11 +590,12 @@ class VaultFlowRuntime(
      * `uiState.ask.message` says "Local model not running". Requests are serialized (one LLM slot).
      */
     suspend fun runAgentRequest(request: String): AgentRunResult = brainMutex.withLock {
-        val planner = brain?.planner ?: UnconfiguredPlanner()
+        val base = brain?.planner ?: UnconfiguredPlanner()
         val reader = brain?.reader ?: UnconfiguredReader()
+        val (planner, skillVer) = selfUpdatePlanner(base, request.trim()) // Slice 9c: active / canary prompt + attribution
         _uiState.update { it.copy(ask = it.ask.copy(running = true, message = null)) }
-        try {
-            val result = runAgentRequest(request.trim(), planner, reader, SkillRegistry.ASSISTANT)
+        val result = try {
+            val result = runAgentRequest(request.trim(), planner, reader, SkillRegistry.ASSISTANT, skillVer)
             for ((id, at) in result.scheduledReminders) onReminderScheduled?.invoke(id, at)
             val model = stateMutex.withLock { askReadModel }
             val ui = withContext(ioDispatcher) { model?.result(result, model.planJsonOf(result.runId.value)) }
@@ -590,6 +604,8 @@ class VaultFlowRuntime(
         } finally {
             _uiState.update { it.copy(ask = it.ask.copy(running = false)) }
         }
+        selfUpdateAfterRun(base, request.trim(), result) // Slice 9c: keep request (local) + shadow run (no effect)
+        result
     }
 
     private suspend fun approvals(): ApprovalService {
@@ -939,9 +955,8 @@ class VaultFlowRuntime(
 
     /** Night Mind step "G retrain Reflex heads". */
     suspend fun trainReflex(): ReflexTrainReport {
-        val p = parts()
-        val report = p.trainer.trainAll()
-        p.classifier.reload()
+        // Slice 9c: cold start installs; a retrain becomes gated candidates (SelfUpdateService.retrainReflex).
+        val report = selfUpdateService().retrainReflex()
         refreshStateAwait()
         return report
     }
@@ -1284,6 +1299,140 @@ class VaultFlowRuntime(
 
     // ---- end Slice 9b memory/night/backup ----
 
+    // ---- Slice 9c self-update ----
+    private var selfUpdateSvc: SelfUpdateService? = null
+
+    /** The self-updating brain (ARCHITECTURE §15), built lazily on the opened DB. */
+    suspend fun selfUpdateService(): SelfUpdateService {
+        val ready = awaitReady()
+        val p = parts()
+        var created = false
+        val svc = stateMutex.withLock {
+            selfUpdateSvc ?: run {
+                val interp = checkNotNull(planInterpreter)
+                val latency = selfUpdate?.latencyClock ?: clockNowMs
+                val runner = EvalRunner(ready.database, latency, selfUpdate?.sandboxFactory, p.trainer)
+                created = true
+                SelfUpdateService(
+                    database = ready.database, store = ready.eventStore, node = nodeId, clockNowMs = clockNowMs,
+                    latencyClock = latency, runner = runner, plannerProvider = { brain?.planner },
+                    contextProvider = { interp.plannerContext() }, trainer = p.trainer, classifier = p.classifier,
+                    config = selfUpdate?.config ?: SelfUpdateConfig(),
+                ).also { selfUpdateSvc = it }
+            }
+        }
+        if (created) {
+            svc.applyReflexOverlays()
+            selfUpdate?.autoAdvanceEveryMs?.let { period ->
+                scope.launch {
+                    while (true) {
+                        runCatching { advanceBrainStages(clockNowMs()) }
+                        delay(period)
+                    }
+                }
+            }
+        }
+        return svc
+    }
+
+    private suspend fun selfUpdatePlanner(base: Planner, request: String): Pair<Planner, String> =
+        runCatching { selfUpdateService().plannerFor(base, request) }.getOrElse { base to SelfUpdateService.LEGACY_SKILL_VER }
+
+    private suspend fun selfUpdateAfterRun(base: Planner, request: String, result: AgentRunResult) {
+        runCatching { selfUpdateService().afterRun(base, request, result.runId.value, runShadow = !result.plannerUnavailable) }
+    }
+
+    /** Night Mind "H" entry point (9b): all gates for one candidate (holds the single LLM slot). */
+    suspend fun runBrainGates(candidateId: String): EvalReport? {
+        val svc = selfUpdateService()
+        val r = brainMutex.withLock { svc.runGates(candidateId) }
+        refreshStateAwait()
+        return r
+    }
+
+    /** Night Mind "H" entry point (9b): shadow → canary → promote → monitor / auto-rollback. */
+    suspend fun advanceBrainStages(nowMs: Long): List<String> {
+        val out = selfUpdateService().advanceStages(nowMs)
+        if (out.isNotEmpty()) refreshStateAwait()
+        return out
+    }
+
+    /** Desk "Run eval gates now": gates for every pending candidate, then advance stages. */
+    suspend fun runEvalGatesNow(): List<Pair<String, EvalReport>> {
+        val svc = selfUpdateService()
+        updateBrainUpdates { it.copy(running = true, message = null) }
+        try {
+            val ran = brainMutex.withLock { svc.runPendingGates() }
+            val moved = svc.advanceStages(clockNowMs())
+            val pass = ran.count { it.second.pass }
+            updateBrainUpdates {
+                it.copy(message = "Eval gates: ${ran.size} candidate(s), $pass passed, ${ran.size - pass} blocked; ${moved.size} stage change(s).")
+            }
+            return ran
+        } finally {
+            updateBrainUpdates { it.copy(running = false) }
+            refreshStateAwait()
+        }
+    }
+
+    /** Night Mind "F" (Judge): structural traces only → few-shot candidate (needs approval) + Reflex nudges. */
+    suspend fun judgeRecentRuns(sinceMs: Long = clockNowMs() - SelfUpdateConfig.DAY_MS): SelfUpdateService.JudgeOutcome {
+        val out = selfUpdateService().judgeAndPropose(sinceMs)
+        val few = when (val f = out.fewShot) {
+            is ProposeResult.Proposed -> "few-shot candidate proposed"
+            is ProposeResult.Refused -> "few-shot refused (${f.code})"
+            null -> "no few-shot candidate"
+        }
+        updateBrainUpdates { it.copy(message = "Judge: ${out.verdict.judged} run(s); $few; ${out.nudgedReflexVersions.size} Reflex nudge(s).") }
+        refreshStateAwait()
+        return out
+    }
+
+    suspend fun approveBrainVersion(versionId: String): Boolean = selfUpdateService().approve(versionId).also { refreshStateAwait() }
+
+    suspend fun rejectBrainVersion(versionId: String): Boolean = selfUpdateService().reject(versionId).also { refreshStateAwait() }
+
+    suspend fun rollbackBrainToPrevious(componentCode: String, key: String): Boolean {
+        val c = BrainComponent.of(componentCode) ?: return false
+        val ok = selfUpdateService().rollbackToPrevious(c, key)
+        updateBrainUpdates { it.copy(message = if (ok) "Rolled back $componentCode/$key to the previous version." else "Nothing to roll back.") }
+        refreshStateAwait()
+        return ok
+    }
+
+    suspend fun startPromptEdit() {
+        val current = selfUpdateService().activePromptSet().instructions
+        updateBrainUpdates { it.copy(editingPrompt = true, promptDraft = current) }
+    }
+
+    /** Owner-edited prompt → candidate (approval card after gates; it never serves before both). */
+    suspend fun proposePromptDraft(): ProposeResult {
+        val draft = _uiState.value.brainUpdates.promptDraft
+        val out = selfUpdateService().proposePrompt(draft, "owner_edit")
+        updateBrainUpdates {
+            when (out) {
+                is ProposeResult.Proposed -> it.copy(editingPrompt = false, promptDraft = "", message = "Prompt candidate proposed. Run eval gates now.")
+                is ProposeResult.Refused -> it.copy(message = "Prompt not proposed (${out.code}).")
+            }
+        }
+        refreshStateAwait()
+        return out
+    }
+
+    private fun updateBrainUpdates(transform: (BrainUpdatesUiState) -> BrainUpdatesUiState) {
+        _uiState.update { it.copy(brainUpdates = transform(it.brainUpdates)) }
+    }
+
+    private suspend fun refreshBrainUpdatesState() {
+        val ready = stateMutex.withLock { readyState?.takeIf { retrievalParts != null && planInterpreter != null } } ?: return
+        val svc = selfUpdateService()
+        val history = ready.database.selfUpdateQueries.selectStageHistoryNewestFirst(20).executeAsList()
+            .map { StageHistoryUi(it.version_id.takeLast(12), it.from_stage, it.to_stage, it.reason, it.at) }
+        val next = BrainUpdatesReadModel.build(svc, nodeId, history, _uiState.value.brainUpdates)
+        _uiState.update { it.copy(brainUpdates = next.copy(running = it.brainUpdates.running, message = it.brainUpdates.message, editingPrompt = it.brainUpdates.editingPrompt, promptDraft = it.brainUpdates.promptDraft)) }
+    }
+    // ---- end Slice 9c self-update ----
+
     suspend fun expireStaleApprovals(): Int {
         awaitReady()
         val interp = stateMutex.withLock { checkNotNull(planInterpreter) }
@@ -1400,5 +1549,6 @@ class VaultFlowRuntime(
             )
         }
         refreshVaultState() // Slice 9a
+        refreshBrainUpdatesState() // Slice 9c
     }
 }

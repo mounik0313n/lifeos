@@ -4,6 +4,9 @@ import com.vaultflow.shared.events.ActionDecidedPayload
 import com.vaultflow.shared.events.ActionQueuedPayload
 import com.vaultflow.shared.events.ActionRejectedPayload
 import com.vaultflow.shared.events.AgentRunRecordedPayload
+import com.vaultflow.shared.events.BrainApprovalDecidedPayload
+import com.vaultflow.shared.events.BrainStageChangedPayload
+import com.vaultflow.shared.events.BrainVersionProposedPayload
 import com.vaultflow.shared.events.CaptureReceivedPayload
 import com.vaultflow.shared.events.CheckinRecordedPayload
 import com.vaultflow.shared.events.ClarifyRequestedPayload
@@ -68,6 +71,7 @@ class Projector(
     workQueries: WorkQueries,
     retrievalQueries: RetrievalQueries, // Slice 9a
     memoryQueries: MemoryQueries,
+    selfUpdateQueries: SelfUpdateQueries, // Slice 9c
 ) {
     private val plan = PlanProjector(queries)
     private val goals = GoalsProjector(goalsQueries) // Slice 5a
@@ -75,6 +79,7 @@ class Projector(
     private val signals = SignalProjector(workQueries) // Slice 6
     private val clarify = ClarifyProjector(retrievalQueries) // Slice 9a
     private val memory = MemoryProjector(memoryQueries) // Slice 9b
+    private val brainVersions = BrainVersionProjector(selfUpdateQueries) // Slice 9c
 
     fun apply(event: Event) {
         when (val payload = event.payload) {
@@ -164,6 +169,10 @@ class Projector(
             // Slice 9b memory tiers (episodes / facts).
             is EpisodeRecordedPayload, is FactAssertedPayload, is FactReinforcedPayload,
             is FactSupersededPayload, is MemoryArchiveSetPayload -> memory.apply(event)
+            // Slice 9c self-update versions (LWW by HLC, see BrainVersionProjector).
+            is BrainVersionProposedPayload -> brainVersions.applyProposed(event.entityId.value, event.node, event.hlc, payload)
+            is BrainStageChangedPayload -> brainVersions.applyStageChanged(event.id.value, event.entityId.value, event.hlc, payload)
+            is BrainApprovalDecidedPayload -> brainVersions.applyApproval(event.entityId.value, event.hlc, payload)
             // Irreversible events with no read model. Listed explicitly (no `else`) so a new
             // payload type without a projection is a compile error, not a silent no-op.
             is CaptureReceivedPayload, is ActionRejectedPayload, is SyncAckedPayload -> Unit
@@ -183,6 +192,7 @@ class Projector(
         queries.deleteAllActionQueue()
         queries.deleteAllAgentRuns()
         clarify.clear() // Slice 9a
+        brainVersions.clear() // Slice 9c
     }
 
     fun getGoalsFieldValue(payload: FieldUpdatePayload, entityId: String, field: String): JsonElement? =

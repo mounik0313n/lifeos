@@ -85,7 +85,7 @@ class DesktopDbMigrationTest {
             val d2 = factory.createDriver(name)
             try {
                 assertEquals(VaultFlowDatabase.Schema.version, userVersion(d2))
-                assertEquals(8L, VaultFlowDatabase.Schema.version)
+                assertEquals(EXPECTED_SCHEMA_VERSION, VaultFlowDatabase.Schema.version)
                 val db = VaultFlowDatabase(d2)
                 val q = db.vaultFlowQueries
                 assertEquals("Survives migration", q.selectItemById("keep-1").executeAsOne().title)
@@ -314,7 +314,7 @@ class DesktopDbMigrationTest {
 
             val d2 = factory.createDriver(name)
             try {
-                assertEquals(8L, userVersion(d2))
+                assertEquals(VaultFlowDatabase.Schema.version, userVersion(d2))
                 val db = VaultFlowDatabase(d2)
                 assertEquals("Survives v7", db.vaultFlowQueries.selectItemById("keep-7").executeAsOne().title)
                 val store2 = EventStore(db, node = "desk01", clockNowMs = { 1_798_000_100_000L })
@@ -357,7 +357,7 @@ class DesktopDbMigrationTest {
 
             val d2 = factory.createDriver(name)
             try {
-                assertEquals(8L, userVersion(d2))
+                assertEquals(VaultFlowDatabase.Schema.version, userVersion(d2))
                 val db = VaultFlowDatabase(d2)
                 assertEquals("Survives v8", db.vaultFlowQueries.selectItemById("keep-8").executeAsOne().title)
                 val store2 = EventStore(db, node = "desk01", clockNowMs = { 1_798_000_100_000L })
@@ -379,6 +379,60 @@ class DesktopDbMigrationTest {
                 store2.rebuildProjections()
                 assertEquals(1, db.memoryQueries.selectVisibleEpisodes().executeAsList().size)
                 assertEquals("lite", db.nightQueries.selectMorningPack("2026-12-26").executeAsOne().kind)
+            } finally {
+                d2.close()
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun v8DatabaseMigratesToLatestKeepingAllRowsAndAddsSelfUpdateTables() = runBlockingTest {
+        val dir = createTempDirectory("vf-desk-migrate8-").toFile()
+        try {
+            val factory = DesktopDbFactory(dir)
+            val name = "migrate8.db"
+            val d1 = factory.createDriver(name)
+            val store1 = EventStore(VaultFlowDatabase(d1), node = "desk01", clockNowMs = { 1_798_000_000_000L })
+            store1.append(listOf(Command.CreateItem(Id("keep-8"), ItemSnapshot(kind = "task", title = "Survives v8"))), Actor.USER)
+            VaultFlowDatabase(d1).retrievalQueries.upsertReflexHead("kind", "hash1024", 3L, "[\"task\"]", byteArrayOf(0, 0, 0, 0), 1.0, 0.97, 0.7, "{}", 1L)
+            val eventsBefore = store1.readAllRawEvents()
+            for (t in SLICE_9C_TABLES) d1.execute(null, "DROP TABLE $t", 0)
+            d1.execute(null, "PRAGMA user_version = 8", 0) // 9b (7.sqm) applied, 9c (8.sqm) not yet
+            d1.close()
+
+            val d2 = factory.createDriver(name)
+            try {
+                assertEquals(VaultFlowDatabase.Schema.version, userVersion(d2))
+                val db = VaultFlowDatabase(d2)
+                assertEquals("Survives v8", db.vaultFlowQueries.selectItemById("keep-8").executeAsOne().title)
+                assertEquals(3L, db.retrievalQueries.selectAllReflexHeads().executeAsList().single().version, "9a device-local heads kept")
+                val store2 = EventStore(db, node = "desk01", clockNowMs = { 1_798_000_100_000L })
+                assertEquals(eventsBefore, store2.readAllRawEvents())
+                val sq = db.selfUpdateQueries
+                sq.upsertBrainBlob("h1", byteArrayOf(1, 2), 1L)
+                sq.insertShadowLog("v-8", "hash", 1L, 1L, 10L, 1L)
+                sq.upsertAgentRequest("hash", "synthetic", "[\"USER\"]", 1L)
+                sq.upsertEvalCase("rej:a", "regression:planner", "a", "not_reproduced", "rej", 1L)
+                sq.upsertEvalBaseline("golden:k", "[]", 5L, 1L, 1L)
+                store2.append(
+                    listOf(
+                        com.vaultflow.shared.store.SelfUpdateCommand.Propose(
+                            Id("v-8"),
+                            com.vaultflow.shared.events.BrainVersionProposedPayload("planner_prompt", "planner", "*", null, "h", "{}", "owner_edit", "pending", "candidate"),
+                        ),
+                        com.vaultflow.shared.store.SelfUpdateCommand.ChangeStage(Id("v-8"), "candidate", "rejected", "gates_fail:golden"),
+                    ),
+                    Actor.USER,
+                )
+                assertEquals("rejected", sq.selectBrainVersionById("v-8").executeAsOne().stage)
+                store2.rebuildProjections()
+                assertEquals("rejected", sq.selectBrainVersionById("v-8").executeAsOne().stage, "brain_versions rebuilt from events")
+                assertEquals(1, sq.selectAllStageHistory().executeAsList().size)
+                assertEquals(1L, sq.selectShadowStats("v-8").executeAsOne().n, "local_shadow_log survives rebuild")
+                assertEquals("synthetic", sq.selectAgentRequest("hash").executeAsOne().request)
+                assertEquals(1L, sq.countEvalCasesOfSuite("regression:planner").executeAsOne())
             } finally {
                 d2.close()
             }
@@ -450,5 +504,12 @@ class DesktopDbMigrationTest {
         val SLICE_6_TABLES = listOf("signals", "local_nudges", "local_nudge_mutes")
         val SLICE_9A_TABLES = listOf("local_vec_map", "local_reflex_heads", "local_reflex_log", "clarify_cards")
         val SLICE_9B_TABLES = listOf("episodes", "facts", "local_night_runs", "local_morning_pack", "local_backups")
+        val SLICE_9C_TABLES = listOf(
+            "brain_versions", "brain_stage_history", "local_brain_blobs", "local_eval_cases", "local_eval_baselines",
+            "local_shadow_log", "local_agent_requests",
+        )
+
+        /** Schema version after the latest migration (Slice 9c: 8.sqm migrates 8 -> 9). Bump with every new .sqm. */
+        const val EXPECTED_SCHEMA_VERSION = 9L
     }
 }

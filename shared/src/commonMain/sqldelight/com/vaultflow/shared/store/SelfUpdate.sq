@@ -1,0 +1,203 @@
+-- Slice 9c: self-updating brain (ARCHITECTURE §15). Migration for existing devices: 8.sqm (additive only).
+--
+-- brain_versions       SYNCED, event-sourced read model (brain.version_proposed / brain.stage_changed /
+--                      brain.approval_decided). Four LWW groups in field_hlc: "proposed" (static fields),
+--                      "stage" (stage, stage_at, stage_reason), "eval" (eval_report), "approval". The owner sees the
+--                      same promotion history on every device. Rows carry a scope: "*" (prompt / few-shot, shared)
+--                      or the node id (Reflex heads, model files: device-specific artifacts).
+-- brain_stage_history  SYNCED, event-sourced: one row per stage change, keyed by event id (set semantics, so any
+--                      apply order converges). Drives the rollback history view.
+-- local_brain_blobs    DEVICE-LOCAL: large artifacts (Reflex head weights) by sha256. Rows of other nodes never
+--                      need them (Reflex / model versions are node-scoped).
+-- local_eval_cases     DEVICE-LOCAL, derived (spec "eval_cases"): regression cases generated from corrections in the
+--                      event log + local_agent_requests. Rebuilt on every gate run.
+-- local_eval_baselines DEVICE-LOCAL cache of the active version's golden / perf run (passed ids + median latency).
+-- local_shadow_log     DEVICE-LOCAL: shadow comparisons (candidate ran beside active, no effect).
+-- local_agent_requests DEVICE-LOCAL: the owner's own Ask requests (USER provenance) by input_hash, so a few-shot
+--                      candidate or a regression case can be built. Never logged, never shown to the Judge.
+
+CREATE TABLE brain_versions (
+    id TEXT PRIMARY KEY NOT NULL,
+    component TEXT NOT NULL DEFAULT '',
+    comp_key TEXT NOT NULL DEFAULT '',
+    scope TEXT NOT NULL DEFAULT '',
+    node TEXT NOT NULL DEFAULT '',
+    parent TEXT,
+    artifact_hash TEXT NOT NULL DEFAULT '',
+    artifact TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL DEFAULT '',
+    approval TEXT NOT NULL DEFAULT 'pending',
+    stage TEXT NOT NULL DEFAULT 'candidate',
+    stage_at INTEGER NOT NULL DEFAULT 0,
+    stage_reason TEXT NOT NULL DEFAULT '',
+    eval_report TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL DEFAULT 0,
+    field_hlc TEXT NOT NULL DEFAULT '{}'
+);
+
+CREATE TABLE brain_stage_history (
+    event_id TEXT PRIMARY KEY NOT NULL,
+    version_id TEXT NOT NULL,
+    from_stage TEXT NOT NULL,
+    to_stage TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    at INTEGER NOT NULL
+);
+
+CREATE TABLE local_brain_blobs (
+    hash TEXT PRIMARY KEY NOT NULL,
+    bytes BLOB NOT NULL,
+    created_at INTEGER NOT NULL
+);
+
+CREATE TABLE local_eval_cases (
+    id TEXT PRIMARY KEY NOT NULL,
+    suite TEXT NOT NULL,
+    input TEXT NOT NULL,
+    expected TEXT NOT NULL,
+    source TEXT NOT NULL,
+    at INTEGER NOT NULL
+);
+
+CREATE TABLE local_eval_baselines (
+    cache_key TEXT PRIMARY KEY NOT NULL,
+    passed TEXT NOT NULL,
+    median_latency_ms INTEGER NOT NULL,
+    n INTEGER NOT NULL,
+    at INTEGER NOT NULL
+);
+
+CREATE TABLE local_shadow_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    version_id TEXT NOT NULL,
+    input_hash TEXT NOT NULL,
+    agree INTEGER NOT NULL,
+    valid INTEGER NOT NULL,
+    latency_ms INTEGER NOT NULL,
+    at INTEGER NOT NULL
+);
+
+CREATE TABLE local_agent_requests (
+    input_hash TEXT PRIMARY KEY NOT NULL,
+    request TEXT NOT NULL,
+    caps TEXT NOT NULL,
+    at INTEGER NOT NULL
+);
+
+-- QUERIES: brain_versions (projection only writes through BrainVersionProjector)
+selectBrainVersionById:
+SELECT * FROM brain_versions WHERE id = ?;
+
+upsertBrainVersion:
+INSERT OR REPLACE INTO brain_versions(id, component, comp_key, scope, node, parent, artifact_hash, artifact, reason, approval, stage, stage_at, stage_reason, eval_report, created_at, field_hlc)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+selectAllBrainVersions:
+SELECT * FROM brain_versions ORDER BY id ASC;
+
+selectBrainVersionsNewestFirst:
+SELECT * FROM brain_versions WHERE component != '' ORDER BY created_at DESC, id DESC;
+
+selectBrainVersionsInStage:
+SELECT * FROM brain_versions WHERE stage = ? AND component != '' ORDER BY stage_at ASC, id ASC;
+
+deleteAllBrainVersions:
+DELETE FROM brain_versions;
+
+insertStageHistory:
+INSERT OR IGNORE INTO brain_stage_history(event_id, version_id, from_stage, to_stage, reason, at) VALUES (?, ?, ?, ?, ?, ?);
+
+selectAllStageHistory:
+SELECT * FROM brain_stage_history ORDER BY event_id ASC;
+
+selectStageHistoryNewestFirst:
+SELECT * FROM brain_stage_history ORDER BY at DESC, event_id DESC LIMIT ?;
+
+deleteAllStageHistory:
+DELETE FROM brain_stage_history;
+
+-- QUERIES: local_brain_blobs
+upsertBrainBlob:
+INSERT OR REPLACE INTO local_brain_blobs(hash, bytes, created_at) VALUES (?, ?, ?);
+
+selectBrainBlob:
+SELECT bytes FROM local_brain_blobs WHERE hash = ?;
+
+deleteBrainBlob:
+DELETE FROM local_brain_blobs WHERE hash = ?;
+
+-- QUERIES: local_eval_cases
+upsertEvalCase:
+INSERT OR REPLACE INTO local_eval_cases(id, suite, input, expected, source, at) VALUES (?, ?, ?, ?, ?, ?);
+
+deleteEvalCasesOfSuite:
+DELETE FROM local_eval_cases WHERE suite = ?;
+
+countEvalCasesOfSuite:
+SELECT COUNT(*) FROM local_eval_cases WHERE suite = ?;
+
+-- QUERIES: local_eval_baselines
+upsertEvalBaseline:
+INSERT OR REPLACE INTO local_eval_baselines(cache_key, passed, median_latency_ms, n, at) VALUES (?, ?, ?, ?, ?);
+
+selectEvalBaseline:
+SELECT * FROM local_eval_baselines WHERE cache_key = ?;
+
+-- QUERIES: local_shadow_log
+insertShadowLog:
+INSERT INTO local_shadow_log(version_id, input_hash, agree, valid, latency_ms, at) VALUES (?, ?, ?, ?, ?, ?);
+
+selectShadowStats:
+SELECT COUNT(*) AS n, COALESCE(SUM(agree), 0) AS agreed, COALESCE(SUM(valid), 0) AS valid FROM local_shadow_log WHERE version_id = ?;
+
+-- QUERIES: local_agent_requests
+upsertAgentRequest:
+INSERT OR REPLACE INTO local_agent_requests(input_hash, request, caps, at) VALUES (?, ?, ?, ?);
+
+selectAgentRequest:
+SELECT * FROM local_agent_requests WHERE input_hash = ?;
+
+deleteAgentRequestsBefore:
+DELETE FROM local_agent_requests WHERE at < ?;
+
+-- QUERIES: monitor metrics (structural: ids, outcomes, counts)
+selectAgentRunsBetween:
+SELECT id, skill_ver, model, input_hash, outcome, trace, plan, latency_ms, at FROM agent_runs WHERE at >= ? AND at < ? ORDER BY at ASC, id ASC;
+
+selectAllAgentRunsOrdered:
+SELECT id, skill_ver, model, input_hash, outcome, trace, plan, latency_ms, at FROM agent_runs ORDER BY at ASC, id ASC;
+
+countOwnerRejectedActionsForRun:
+SELECT COUNT(*) FROM action_queue WHERE run_id = ? AND status = 'rejected';
+
+countDecidedActionsForRun:
+SELECT COUNT(*) FROM action_queue WHERE run_id = ? AND status IN ('approved', 'edited', 'rejected');
+
+selectOwnerRejectedActions:
+SELECT id, run_id, tool, args, decided_at FROM action_queue WHERE status = 'rejected' ORDER BY decided_at ASC, id ASC;
+
+countUndoneEventsOfSaga:
+SELECT COUNT(*) FROM events e WHERE e.saga_id = ? AND e.undo_of IS NULL
+  AND EXISTS (SELECT 1 FROM events u WHERE u.undo_of = e.id);
+
+-- local_incidents (device-local, Guardian table from VaultFlow.sq)
+insertIncident:
+INSERT OR REPLACE INTO local_incidents(id, fingerprint, component, severity, step, tried, status, opened, closed)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+selectIncidentsForComponent:
+SELECT * FROM local_incidents WHERE component = ? ORDER BY opened DESC, id ASC;
+
+-- Reflex attribution: items Reflex auto-filed (actor reflex:<heads>@<version>) and whether the owner undid them.
+selectReflexItemCreations:
+SELECT e.id, e.actor, e.hlc, (SELECT COUNT(*) FROM events u WHERE u.undo_of = e.id) AS undos
+FROM events e WHERE e.type = 'item.created' AND e.undo_of IS NULL AND e.actor LIKE 'reflex:%' ORDER BY e.hlc ASC, e.id ASC;
+
+selectAgentRunById:
+SELECT id, skill_ver, model, input_hash, outcome, trace, plan, latency_ms, at FROM agent_runs WHERE id = ?;
+
+selectActionStatusesForRun:
+SELECT status FROM action_queue WHERE run_id = ?;
+
+selectReflexHeadRow:
+SELECT * FROM local_reflex_heads WHERE name = ? AND feature_space = ?;

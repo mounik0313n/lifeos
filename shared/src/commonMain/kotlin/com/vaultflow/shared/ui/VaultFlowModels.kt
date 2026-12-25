@@ -126,6 +126,7 @@ data class VaultFlowUiState(
     val night: NightUiState = NightUiState(), // Slice 9b
     /** Slice 9b: today's Morning Pack, null when none or dismissed for the day. */
     val morningPack: MorningPackUiModel? = null,
+    val brainUpdates: BrainUpdatesUiState = BrainUpdatesUiState(), // Slice 9c
 )
 
 sealed interface VaultFlowIntent {

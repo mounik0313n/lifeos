@@ -64,6 +64,18 @@ class EventCodecTest {
         com.vaultflow.shared.events.ClarifyRequestedPayload("item-1", "area", "Which area is this?", listOf("work", "home", "money")),
         com.vaultflow.shared.events.ClarifyResolvedPayload("item-1", "area", "work"),
         com.vaultflow.shared.events.ClarifyResolvedPayload("item-1", "kind", null),
+        // Slice 9c
+        com.vaultflow.shared.events.BrainVersionProposedPayload(
+            component = "planner_prompt", key = "planner", scope = "*", parent = null, artifactHash = "ab12",
+            artifact = """{"kind":"planner_prompt","instructions":"Be brief."}""", reason = "owner_edit", approval = "pending", stage = "candidate",
+        ),
+        com.vaultflow.shared.events.BrainVersionProposedPayload(
+            component = "reflex_head", key = "kind", scope = "desk01", parent = "v-0", artifactHash = "cd34",
+            artifact = "{}", reason = "baseline", approval = "not_required", stage = "active",
+        ),
+        com.vaultflow.shared.events.BrainStageChangedPayload("v-1", "candidate", "shadow", "gates_pass", """{"pass":true,"code":"gates_pass"}"""),
+        com.vaultflow.shared.events.BrainStageChangedPayload("v-1", "canary", "rolled_back", "canary_degraded:rejection_rate", null),
+        com.vaultflow.shared.events.BrainApprovalDecidedPayload("v-1", "approved"),
         ItemCreatedPayload(ItemSnapshot(kind = "task", title = "Alpha", body = "Body", priority = 2)),
         ItemDeletedPayload(ItemSnapshot(kind = "task", title = "Alpha", body = "Body", priority = 2)),
         ItemUpdatedPayload(mapOf("title" to FieldChange(JsonPrimitive("Old"), JsonPrimitive("New")))),

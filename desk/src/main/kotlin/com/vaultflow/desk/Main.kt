@@ -4,6 +4,7 @@ import androidx.compose.ui.window.application
 import com.vaultflow.shared.brain.desk.BrainSettingsStore
 import com.vaultflow.shared.brain.desk.DeskBrainControl
 import com.vaultflow.shared.brain.desk.DeskEmbedderControl
+import com.vaultflow.shared.brain.desk.DeskSelfUpdate
 import com.vaultflow.shared.brain.desk.EmbedderSettingsStore
 import com.vaultflow.shared.brain.embed.RetrievalWiring
 import com.vaultflow.shared.brain.desk.ModelManifest
@@ -66,6 +67,7 @@ fun main(args: Array<String>) {
         brain = brainControl.wiring(),
         retrieval = RetrievalWiring(embedderControl.embedder, embedderControl),
         night = deskNightWiring(profileDir, brainControl, { checkNotNull(dbRef[0]) }), // Slice 9b (NightDesk.kt)
+        selfUpdate = DeskSelfUpdate.wiring(), // Slice 9c: eval-gate sandbox + hourly stage advance
     ).also {
         runtimeRef[0] = it
         it.start()
