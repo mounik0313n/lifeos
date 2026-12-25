@@ -20,6 +20,9 @@ dependencies {
     implementation(libs.compose.ui)
     implementation(libs.compose.foundation)
     implementation(libs.compose.material3)
+    // Slice 6: Win32 foreground window / idle / RegisterHotKey via JNA (desk only, no native code of ours).
+    implementation(libs.jna)
+    implementation(libs.jna.platform)
 }
 
 compose.desktop {

@@ -24,6 +24,7 @@ import com.vaultflow.shared.events.RawEventRecord
 import com.vaultflow.shared.events.ReminderCancelledPayload
 import com.vaultflow.shared.events.ReminderFiredPayload
 import com.vaultflow.shared.events.ReminderScheduledPayload
+import com.vaultflow.shared.events.SignalRecordedPayload
 import com.vaultflow.shared.events.SyncAckedPayload
 import com.vaultflow.shared.events.UndoablePayload
 import com.vaultflow.shared.events.UpcasterRegistry
@@ -72,7 +73,7 @@ class EventStore(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
     private val queries = database.vaultFlowQueries
-    val projector = Projector(queries)
+    val projector = Projector(queries, database.workQueries)
     private val writerMutex = Mutex()
 
     suspend fun append(
@@ -449,6 +450,16 @@ class EventStore(
                 sagaId = sagaId,
                 payload = CheckinRecordedPayload(kind = cmd.kind, value = cmd.value, at = cmd.at),
             )
+            is RecordSignalCommand -> writeEvent(
+                nowMs = nowMs,
+                entity = ENTITY_SIGNAL,
+                entityId = cmd.signalId,
+                actor = actor,
+                caps = cmd.caps,
+                undoOf = null,
+                sagaId = sagaId,
+                payload = SignalRecordedPayload(cmd.source, cmd.kind, cmd.at, cmd.data, cmd.ttlUntil, cmd.sensitivity),
+            )
             is Command.Undo -> appendUndoInTx(cmd.targetEventId, actor, sagaId, nowMs)
         }
     }
@@ -695,5 +706,6 @@ class EventStore(
         const val ENTITY_PLAN_BLOCK = "plan_block"
         const val ENTITY_FIXED_EVENT = "fixed_event"
         const val ENTITY_CHECKIN = "checkin"
+        const val ENTITY_SIGNAL = "signal"
     }
 }

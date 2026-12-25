@@ -1,0 +1,80 @@
+-- Slice 6: Desk work sensor (ARCHITECTURE §2.2 signals, §10, §17).
+
+-- Hot-tier signals. Event-sourced via `signal.recorded`, synced, rebuildable.
+CREATE TABLE signals (
+    id TEXT PRIMARY KEY NOT NULL,
+    source TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    data TEXT NOT NULL,
+    ttl_until INTEGER NOT NULL,
+    node TEXT NOT NULL,
+    sensitivity TEXT NOT NULL DEFAULT 'normal',
+    -- HLC of the projected event: on a (theoretical) id collision the EARLIEST event wins, so any
+    -- replay order converges.
+    hlc TEXT NOT NULL
+);
+
+CREATE INDEX signals_kind_at ON signals(kind, at);
+
+-- DEVICE-LOCAL (NOT event-sourced, NOT synced, NOT wiped by rebuildProjections()).
+-- One row per proactive nudge shown on this device; the per-IST-day budget counts these rows.
+CREATE TABLE local_nudges (
+    id TEXT PRIMARY KEY NOT NULL,
+    day TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    nudge_key TEXT NOT NULL,
+    block_id TEXT,
+    at INTEGER NOT NULL
+);
+
+CREATE INDEX local_nudges_day ON local_nudges(day);
+
+-- "Stop suggesting this", per distraction key (e.g. `youtube`). Device-local config.
+CREATE TABLE local_nudge_mutes (
+    nudge_key TEXT PRIMARY KEY NOT NULL,
+    muted_at INTEGER NOT NULL
+);
+
+-- QUERIES: signals (written only by SignalProjector)
+upsertSignalEarliestWins:
+INSERT INTO signals(id, source, kind, at, data, ttl_until, node, sensitivity, hlc)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET
+    source = excluded.source, kind = excluded.kind, at = excluded.at, data = excluded.data,
+    ttl_until = excluded.ttl_until, node = excluded.node, sensitivity = excluded.sensitivity,
+    hlc = excluded.hlc
+WHERE excluded.hlc < signals.hlc;
+
+selectSignalsBetween:
+SELECT * FROM signals
+WHERE kind = :kind AND at >= :fromMs AND at < :toMs AND ttl_until > :nowMs
+ORDER BY at ASC, id ASC;
+
+selectAllSignals:
+SELECT * FROM signals ORDER BY id ASC;
+
+deleteAllSignals:
+DELETE FROM signals;
+
+-- QUERIES: local_nudges / local_nudge_mutes
+insertNudge:
+INSERT INTO local_nudges(id, day, kind, nudge_key, block_id, at) VALUES (?, ?, ?, ?, ?, ?);
+
+countNudgesForDay:
+SELECT COUNT(*) FROM local_nudges WHERE day = ?;
+
+selectNudgesForDay:
+SELECT * FROM local_nudges WHERE day = ? ORDER BY at ASC, id ASC;
+
+selectLastNudge:
+SELECT * FROM local_nudges ORDER BY at DESC, id DESC LIMIT 1;
+
+muteNudgeKey:
+INSERT OR REPLACE INTO local_nudge_mutes(nudge_key, muted_at) VALUES (?, ?);
+
+unmuteNudgeKey:
+DELETE FROM local_nudge_mutes WHERE nudge_key = ?;
+
+selectNudgeMutes:
+SELECT * FROM local_nudge_mutes ORDER BY nudge_key ASC;

@@ -10,6 +10,7 @@ import com.vaultflow.shared.capture.DateParser
 import com.vaultflow.shared.engines.DayPlanner
 import com.vaultflow.shared.engines.DayProfile
 import com.vaultflow.shared.events.EventCodec
+import com.vaultflow.shared.events.ReminderScheduledPayload
 import com.vaultflow.shared.model.Actor
 import com.vaultflow.shared.model.CapSource
 import com.vaultflow.shared.model.Id
@@ -83,6 +84,8 @@ class VaultFlowRuntime(
     private val onReminderScheduled: ((reminderId: String, fireAtMs: Long) -> Unit)? = null,
     private val onItemEmitted: ((itemId: String, source: String) -> Unit)? = null,
     private val beforePersistHook: (suspend () -> Unit)? = null,
+    /** Called after undoing a capture cancelled the reminder from the same batch: disarm its alarm. */
+    private val onReminderCancelled: ((reminderId: String) -> Unit)? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val readyDeferred = CompletableDeferred<DbState.Ready>()
@@ -350,12 +353,31 @@ class VaultFlowRuntime(
 
         val eventId = knownEventId ?: inFlightDeferred?.await() ?: return@withContext false
         val ready = stateMutex.withLock { readyState } ?: return@withContext false
-        ready.eventStore.append(
+        val outcome = ready.eventStore.append(
             commands = listOf(Command.Undo(eventId)),
             actor = Actor.USER,
-        )
+        ).single()
+        if (outcome is AppendOutcome.Applied) undoCaptureReminders(ready, eventId)
         refreshStateAwait()
         true
+    }
+
+    /**
+     * The capture batch (capture + item + reminder) shares one saga id. Undoing the item also undoes
+     * every reminder scheduled in that batch (→ `reminder.cancelled`, undo_of set) and asks the
+     * platform to disarm its alarm, so an undone capture never fires a ghost reminder.
+     */
+    private suspend fun undoCaptureReminders(ready: DbState.Ready, itemEventId: Id) {
+        val q = ready.database.vaultFlowQueries
+        val saga = q.selectEventById(itemEventId.value).executeAsOneOrNull()?.saga_id ?: return
+        val reminderEvents = q.selectEventsBySaga(saga).executeAsList()
+            .filter { it.type == ReminderScheduledPayload.TYPE_NAME && it.undo_of == null }
+        if (reminderEvents.isEmpty()) return
+        ready.eventStore.append(
+            commands = reminderEvents.map { Command.Undo(Id(it.id)) },
+            actor = Actor.USER,
+        )
+        reminderEvents.forEach { onReminderCancelled?.invoke(it.entity_id) }
     }
 
     suspend fun runAgentRequest(

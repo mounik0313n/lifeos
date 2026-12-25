@@ -6,6 +6,8 @@ import com.vaultflow.shared.model.Id
 import com.vaultflow.shared.store.Command
 import com.vaultflow.shared.store.EventStore
 import com.vaultflow.shared.store.VaultFlowDatabase
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 interface PlatformAlarmScheduler {
     fun canScheduleExactAlarms(): Boolean
@@ -28,6 +30,13 @@ data class ReminderInvariantResult(
  * - Advances recurring series from the **scheduled `fire_at` anchor**, never from `firedAt`.
  * - Snooze creates a separate one-shot reminder so the recurring series never drifts.
  * - Falls back to inexact alarms + writes `local_warnings` row if `canScheduleExactAlarms()` is false.
+ * - **Single-flight:** arm / rearmAll / onFired / markDone / snooze / reschedule / disarm run under one
+ *   [Mutex], so a fire racing a cold-start `rearmAll` can't produce two `ReminderFired` events.
+ * - **Idempotent fire:** `onFired` records nothing for an occurrence that is already fired
+ *   (`last_fired >= fire_at`), cancelled, or whose item is deleted (it disarms those instead), nor
+ *   for a delivery > 1 min before the current `fire_at` (recurring series already advanced).
+ * - **Missed grace:** reminders due within the last [MISSED_GRACE_MS] are armed (they fire at once
+ *   as a normal fire) instead of being relabelled "missed" while their alarm is being delivered.
  */
 class ReminderEngine(
     private val database: VaultFlowDatabase,
@@ -38,11 +47,37 @@ class ReminderEngine(
     private val onMissedReminder: ((reminderId: String, scheduledFireAtMs: Long) -> Unit)? = null,
 ) {
     private val queries = database.vaultFlowQueries
+    private val lock = Mutex()
 
-    fun armSingle(
+    /** Arms one reminder (callback path after a capture / schedule). Skips ghosts (deleted item, cancelled). */
+    suspend fun armSingle(
         reminderId: String,
         fireAtMs: Long,
         alarmClock: Boolean = true,
+    ): Unit = lock.withLock {
+        val rem = queries.selectReminderById(reminderId).executeAsOneOrNull()
+        if (rem != null && (rem.cancelled != 0L || isItemDeleted(reminderId))) {
+            disarmLocked(reminderId)
+        } else {
+            armLocked(reminderId, fireAtMs, alarmClock)
+        }
+    }
+
+    /** Cancels the OS/desk alarm and forgets it locally (e.g. after its capture was undone). */
+    suspend fun disarm(reminderId: String): Unit = lock.withLock { disarmLocked(reminderId) }
+
+    private fun disarmLocked(reminderId: String) {
+        scheduler.cancelAlarm(reminderId, stableRequestCode(reminderId))
+        queries.deleteLocalAlarmById(reminderId)
+    }
+
+    private fun isItemDeleted(reminderId: String): Boolean =
+        queries.isReminderItemDeleted(reminderId).executeAsOne() > 0L
+
+    private fun armLocked(
+        reminderId: String,
+        fireAtMs: Long,
+        alarmClock: Boolean,
     ) {
         val nowMs = clockNowMs()
         val requestCode = stableRequestCode(reminderId)
@@ -76,9 +111,10 @@ class ReminderEngine(
         )
     }
 
-    suspend fun rearmAll(nowMs: Long = clockNowMs()) {
-        // 1. Process missed reminders whose fire_at passed while not fired & not cancelled.
-        val missed = queries.selectMissedReminders(deviceAffinity, nowMs).executeAsList()
+    suspend fun rearmAll(nowMs: Long = clockNowMs()): Unit = lock.withLock {
+        // 1. Process missed reminders whose fire_at passed (before the grace window) while not
+        //    fired, not cancelled, and whose item still exists.
+        val missed = queries.selectMissedReminders(deviceAffinity, nowMs - MISSED_GRACE_MS).executeAsList()
         for (rem in missed) {
             val scheduledAnchor = rem.fire_at
             eventStore.append(
@@ -111,8 +147,9 @@ class ReminderEngine(
             }
         }
 
-        // 2. Reconcile OS alarms with future armable reminders for this device's affinity.
-        val armable = queries.selectArmableReminders(deviceAffinity, nowMs).executeAsList()
+        // 2. Reconcile OS alarms with armable reminders for this device's affinity (future, or due
+        //    within the grace window → fires at once). Ghosts (deleted item) are disarmed here.
+        val armable = queries.selectArmableReminders(deviceAffinity, nowMs - MISSED_GRACE_MS).executeAsList()
         val armableIds = armable.map { it.id }.toSet()
 
         val existing = queries.selectAllLocalAlarms().executeAsList()
@@ -124,12 +161,12 @@ class ReminderEngine(
         }
 
         for (rem in armable) {
-            armSingle(reminderId = rem.id, fireAtMs = rem.fire_at, alarmClock = true)
+            armLocked(reminderId = rem.id, fireAtMs = rem.fire_at, alarmClock = true)
         }
     }
 
     fun checkInvariant(nowMs: Long = clockNowMs()): ReminderInvariantResult {
-        val expected = queries.selectArmableReminders(deviceAffinity, nowMs).executeAsList().size
+        val expected = queries.selectArmableReminders(deviceAffinity, nowMs - MISSED_GRACE_MS).executeAsList().size
         val armed = queries.selectAllLocalAlarms().executeAsList().count { it.os_registered == 1L }
         return ReminderInvariantResult(
             expectedCount = expected,
@@ -138,8 +175,27 @@ class ReminderEngine(
         )
     }
 
-    suspend fun onFired(reminderId: String, firedAtMs: Long = clockNowMs()) {
+    /**
+     * Records the fire of the current occurrence. Returns `false` (and records nothing) when the
+     * occurrence was already fired, the reminder is cancelled, or its item is deleted — callers
+     * should then not show a notification.
+     */
+    suspend fun onFired(reminderId: String, firedAtMs: Long = clockNowMs()): Boolean = lock.withLock {
         val rem = queries.selectReminderById(reminderId).executeAsOneOrNull()
+        if (rem != null) {
+            val lastFired = rem.last_fired
+            val alreadyFired = lastFired != null && rem.fire_at > 0L && lastFired >= rem.fire_at
+            if (rem.cancelled != 0L || isItemDeleted(reminderId) || alreadyFired) {
+                if (rem.cancelled != 0L || isItemDeleted(reminderId)) disarmLocked(reminderId)
+                return@withLock false
+            }
+            // Delivery for an earlier occurrence (a recurring series already advanced by a
+            // concurrent fire) or a stale alarm after a reschedule: keep the correct alarm.
+            if (rem.fire_at > 0L && firedAtMs + EARLY_FIRE_TOLERANCE_MS < rem.fire_at) {
+                if (rem.device_affinity == deviceAffinity) armLocked(reminderId, rem.fire_at, alarmClock = true)
+                return@withLock false
+            }
+        }
         val scheduledAnchor = rem?.fire_at ?: firedAtMs
         eventStore.append(
             commands = listOf(Command.RecordReminderFired(Id(reminderId), firedAtMs)),
@@ -168,14 +224,15 @@ class ReminderEngine(
                     actor = Actor.SYSTEM,
                 )
                 if (rem.device_affinity == deviceAffinity) {
-                    armSingle(reminderId, nextMs)
+                    armLocked(reminderId, nextMs, alarmClock = true)
                 }
             }
         }
+        true
     }
 
-    suspend fun markDone(reminderId: String) {
-        val rem = queries.selectReminderById(reminderId).executeAsOneOrNull() ?: return
+    suspend fun markDone(reminderId: String): Unit = lock.withLock {
+        val rem = queries.selectReminderById(reminderId).executeAsOneOrNull() ?: return@withLock
         eventStore.append(
             commands = listOf(
                 Command.CancelReminder(
@@ -201,7 +258,7 @@ class ReminderEngine(
      * recurring series remains anchored to its scheduled `fire_at`.
      * Returns the new one-shot reminder ID.
      */
-    suspend fun snooze10m(reminderId: String, nowMs: Long = clockNowMs()): String {
+    suspend fun snooze10m(reminderId: String, nowMs: Long = clockNowMs()): String = lock.withLock {
         val rem = queries.selectReminderById(reminderId).executeAsOneOrNull()
         val snoozeId = Id.uuidv7(nowMs)
         val fireAt = nowMs + 10L * 60L * 1000L
@@ -222,13 +279,13 @@ class ReminderEngine(
             actor = Actor.USER,
         )
         if (affinity == deviceAffinity) {
-            armSingle(snoozeId.value, fireAt)
+            armLocked(snoozeId.value, fireAt, alarmClock = true)
         }
-        return snoozeId.value
+        snoozeId.value
     }
 
-    suspend fun reschedule(reminderId: String, newFireAtMs: Long) {
-        val rem = queries.selectReminderById(reminderId).executeAsOneOrNull() ?: return
+    suspend fun reschedule(reminderId: String, newFireAtMs: Long): Unit = lock.withLock {
+        val rem = queries.selectReminderById(reminderId).executeAsOneOrNull() ?: return@withLock
         eventStore.append(
             commands = listOf(
                 Command.ScheduleReminder(
@@ -246,12 +303,18 @@ class ReminderEngine(
             actor = Actor.USER,
         )
         if (rem.device_affinity == deviceAffinity) {
-            armSingle(reminderId, newFireAtMs)
+            armLocked(reminderId, newFireAtMs, alarmClock = true)
         }
     }
 
     companion object {
         const val WARN_EXACT_ALARM_FALLBACK = "exact_alarm_fallback"
+
+        /** Reminders due less than this long ago are fired normally on rearm, never labelled "missed". */
+        const val MISSED_GRACE_MS: Long = 2L * 60L * 1000L
+
+        /** A fire more than this far before the reminder's current `fire_at` is stale and ignored. */
+        const val EARLY_FIRE_TOLERANCE_MS: Long = 60L * 1000L
 
         /** Deterministic non-negative FNV-1a 32-bit hash of the reminder ID. */
         fun stableRequestCode(reminderId: String): Int {

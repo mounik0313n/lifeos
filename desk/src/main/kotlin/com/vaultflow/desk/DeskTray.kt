@@ -1,0 +1,85 @@
+package com.vaultflow.desk
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.window.ApplicationScope
+import androidx.compose.ui.window.Notification
+import androidx.compose.ui.window.Tray
+import androidx.compose.ui.window.rememberTrayState
+import com.vaultflow.shared.engines.CurrentBlock
+import kotlinx.coroutines.delay
+
+/** Plain drawn tray icon (no bundled image assets). */
+private object VaultFlowTrayIcon : Painter() {
+    override val intrinsicSize: Size = Size(32f, 32f)
+    override fun DrawScope.onDraw() {
+        drawCircle(Color(0xFF3B5BDB))
+        drawCircle(Color.White, radius = size.minDimension / 5f)
+    }
+}
+
+/** "Write report · 23 min left", or a fallback when no block covers now. */
+internal fun blockSummary(block: CurrentBlock?, nowMs: Long): String {
+    if (block == null) return "No plan block now"
+    val leftMin = ((block.endAtMs - nowMs).coerceAtLeast(0) + 59_999) / 60_000
+    return "${block.title.ifBlank { "Planned block" }.take(48)} · $leftMin min left"
+}
+
+/**
+ * Compose Desktop `Tray` (stable API): tooltip = current plan block + time left; menu = Open,
+ * Quick capture, Start focus, Stop suggesting <last nudge>, Quit. Queued [DeskNotices] become tray
+ * notifications.
+ */
+@Composable
+internal fun ApplicationScope.DeskTray(
+    controller: DeskController,
+    notices: DeskNotices,
+    onOpen: () -> Unit,
+    onQuit: () -> Unit,
+) {
+    val trayState = rememberTrayState()
+    val state by controller.state.collectAsState()
+    val now by produceState(System.currentTimeMillis()) {
+        while (true) {
+            delay(15_000)
+            value = System.currentTimeMillis()
+        }
+    }
+    LaunchedEffect(Unit) {
+        for (n in notices.channel) {
+            val type = when (n.kind) {
+                DeskNotice.Kind.WARNING -> Notification.Type.Warning
+                DeskNotice.Kind.INFO -> Notification.Type.Info
+                DeskNotice.Kind.REMINDER, DeskNotice.Kind.NUDGE -> Notification.Type.None
+            }
+            trayState.sendNotification(Notification(n.title, n.message, type))
+        }
+    }
+    val summary = blockSummary(state.currentBlock, now)
+    val nudgeKey = state.lastNudge?.nudgeKey
+    Tray(
+        icon = VaultFlowTrayIcon,
+        state = trayState,
+        tooltip = "VaultFlow · $summary",
+        onAction = onOpen,
+        menu = {
+            Item(summary, enabled = false, onClick = {})
+            Separator()
+            Item("Open", onClick = onOpen)
+            Item("Quick capture", onClick = { controller.openCommandBar() })
+            Item("Start focus", onClick = { controller.startFocusOnCurrent() })
+            if (nudgeKey != null) {
+                Item("Stop suggesting $nudgeKey", onClick = { controller.muteKey(nudgeKey) })
+            }
+            Separator()
+            Item("Quit", onClick = onQuit)
+        },
+    )
+}

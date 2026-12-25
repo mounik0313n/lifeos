@@ -18,6 +18,7 @@ CREATE TABLE events (
 );
 CREATE INDEX ev_entity ON events(entity, entity_id);
 CREATE INDEX ev_hlc ON events(hlc);
+CREATE INDEX ev_saga ON events(saga_id);
 CREATE UNIQUE INDEX ev_node_seq ON events(node, seq);
 
 -- READ MODELS (event-sourced, synced, rebuildable)
@@ -224,6 +225,10 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 selectEventById:
 SELECT * FROM events WHERE id = ?;
 
+-- Events of one saga (e.g. one capture batch: capture + item + reminder), in log order.
+selectEventsBySaga:
+SELECT * FROM events WHERE saga_id = ? ORDER BY hlc ASC, id ASC;
+
 selectAllEventsOrderedByHlc:
 SELECT * FROM events ORDER BY hlc ASC, id ASC;
 
@@ -291,13 +296,18 @@ SELECT * FROM reminders WHERE cancelled = 0 ORDER BY id ASC;
 -- Future reminders eligible for OS alarm arming on this device.
 -- Excludes placeholder rows (created by ReminderFired before ReminderScheduled:
 -- fire_at = 0 and no "fireAt" key in field_hlc), cancelled rows, past/missed rows
--- (handled by selectMissedReminders during rearmAll), and wrong device_affinity.
+-- (handled by selectMissedReminders during rearmAll), wrong device_affinity, already-fired
+-- occurrences, and reminders whose item is deleted (no ghost reminders for undone captures).
+-- The lower bound is `now - grace`: a reminder due within the grace window is armed (fires at
+-- once as a normal fire) instead of being relabelled "missed".
 selectArmableReminders:
 SELECT * FROM reminders
 WHERE cancelled = 0
   AND device_affinity = ?
   AND fire_at > ?
   AND field_hlc LIKE '%"fireAt"%'
+  AND (last_fired IS NULL OR last_fired < fire_at)
+  AND NOT EXISTS (SELECT 1 FROM items i WHERE i.id = reminders.item_id AND i.deleted = 1)
 ORDER BY fire_at ASC, id ASC;
 
 -- Missed reminders whose scheduled fire_at passed while not fired and not cancelled.
@@ -311,7 +321,13 @@ WHERE cancelled = 0
   AND fire_at <= ?
   AND field_hlc LIKE '%"fireAt"%'
   AND (last_fired IS NULL OR last_fired < fire_at)
+  AND NOT EXISTS (SELECT 1 FROM items i WHERE i.id = reminders.item_id AND i.deleted = 1)
 ORDER BY fire_at ASC, id ASC;
+
+-- 1 when the reminder points at an item that is deleted (tombstoned), else 0.
+isReminderItemDeleted:
+SELECT COUNT(*) FROM reminders r JOIN items i ON i.id = r.item_id
+WHERE r.id = ? AND i.deleted = 1;
 
 upsertReminder:
 INSERT OR REPLACE INTO reminders(id, item_id, fire_at, rrule, channel, device_affinity, last_fired, cancelled, field_hlc)

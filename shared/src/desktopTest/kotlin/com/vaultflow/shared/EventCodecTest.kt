@@ -24,12 +24,14 @@ import com.vaultflow.shared.events.ReminderCancelledPayload
 import com.vaultflow.shared.events.ReminderFiredPayload
 import com.vaultflow.shared.events.ReminderScheduledPayload
 import com.vaultflow.shared.events.ReminderSnapshot
+import com.vaultflow.shared.events.SignalRecordedPayload
 import com.vaultflow.shared.events.SyncAckedPayload
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.serialization.SerialName
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -59,6 +61,13 @@ class EventCodecTest {
         FixedEventCreatedPayload(FixedEventSnapshot("Standup", 1_798_000_000_000L, 1_798_000_900_000L)),
         FixedEventDeletedPayload(FixedEventSnapshot("Standup", 1_798_000_000_000L, 1_798_000_900_000L)),
         CheckinRecordedPayload(kind = "energy", value = 4, at = 1_798_000_000_000L),
+        SignalRecordedPayload(
+            source = SignalRecordedPayload.SOURCE_DESK_WORK_SENSOR,
+            kind = SignalRecordedPayload.KIND_WORK_ACTIVITY,
+            at = 1_798_000_200_000L,
+            data = JsonObject(mapOf("app" to JsonPrimitive("code"), "titleHash" to JsonPrimitive("ab12"), "seconds" to JsonPrimitive(150))),
+            ttlUntil = 1_799_209_800_000L,
+        ),
     )
 
     @Test

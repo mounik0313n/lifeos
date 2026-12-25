@@ -20,6 +20,7 @@ import com.vaultflow.shared.events.PlanProposedPayload
 import com.vaultflow.shared.events.ReminderCancelledPayload
 import com.vaultflow.shared.events.ReminderFiredPayload
 import com.vaultflow.shared.events.ReminderScheduledPayload
+import com.vaultflow.shared.events.SignalRecordedPayload
 import com.vaultflow.shared.events.SyncAckedPayload
 import com.vaultflow.shared.model.CapSource
 import com.vaultflow.shared.model.Hlc
@@ -41,8 +42,9 @@ import kotlinx.serialization.json.longOrNull
  * - `items.caps` = sorted union of all contributing events' envelope caps (conservative: an item
  *   touched by any untrusted event stays untrusted).
  */
-class Projector(private val queries: VaultFlowQueries) {
+class Projector(private val queries: VaultFlowQueries, workQueries: WorkQueries) {
     private val plan = PlanProjector(queries)
+    private val signals = SignalProjector(workQueries)
 
     fun apply(event: Event) {
         when (val payload = event.payload) {
@@ -150,6 +152,7 @@ class Projector(private val queries: VaultFlowQueries) {
             )
             is FixedEventDeletedPayload -> plan.applyFixedEventDeleted(event.entityId.value, event.hlc, event.caps)
             is CheckinRecordedPayload -> plan.applyCheckin(event.entityId.value, payload)
+            is SignalRecordedPayload -> signals.apply(event.entityId.value, event.node, event.hlc, payload)
             // Irreversible events with no read model. Listed explicitly (no `else`) so a new
             // payload type without a projection is a compile error, not a silent no-op.
             is CaptureReceivedPayload, is ActionRejectedPayload, is SyncAckedPayload -> Unit
@@ -162,6 +165,7 @@ class Projector(private val queries: VaultFlowQueries) {
         queries.deleteAllItems()
         queries.deleteAllReminders()
         plan.clear()
+        signals.clear()
         queries.deleteAllCards()
         queries.deleteAllActionQueue()
         queries.deleteAllAgentRuns()

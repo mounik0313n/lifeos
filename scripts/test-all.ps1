@@ -4,7 +4,8 @@
     1. .\gradlew.bat check --no-daemon --rerun-tasks (host tests, guards, lint)
     2. scripts/phone-test.ps1 (phone harness, QS tile, 3 battery modes, widget, screenshots)
     3. Desk --selftest against a temp profile (phase 1 write + quit, phase 2 relaunch + verify,
-       phase 3 plan + lock, phase 4 relaunch + verify locked block)
+       phase 3 plan + lock, phase 4 relaunch + verify locked block, phase 5 JNA probe + hotkey,
+       phase 6 desk reminder + work sensor, phase 7 relaunch + verify)
     4. Two-device LAN sync test hook (SKIP until Slice 7)
 
 .USAGE
@@ -48,6 +49,16 @@ try {
     .\gradlew.bat :desk:run --no-daemon --args="--selftest --profile `"$tmpProfile`" --phase 4"
     $p4Ok = ($LASTEXITCODE -eq 0)
     Add-Row "Desk" "selftest plan: capture -> plan -> lock -> reopen" ($(if ($p3Ok -and $p4Ok) { "PASS" } else { "FAIL" })) "p3=$p3Ok p4=$p4Ok"
+    # Slice 6: phase 5 real JNA probe + hotkey register/release (prints lengths/hashes only),
+    # phase 6 desk reminder fire + work sensor -> signals -> timeline, phase 7 relaunch + verify.
+    .\gradlew.bat :desk:run --no-daemon --args="--selftest --profile `"$tmpProfile`" --phase 5"
+    $p5Ok = ($LASTEXITCODE -eq 0)
+    .\gradlew.bat :desk:run --no-daemon --args="--selftest --profile `"$tmpProfile`" --phase 6"
+    $p6Ok = ($LASTEXITCODE -eq 0)
+    .\gradlew.bat :desk:run --no-daemon --args="--selftest --profile `"$tmpProfile`" --phase 7"
+    $p7Ok = ($LASTEXITCODE -eq 0)
+    Add-Row "Desk" "selftest JNA probe + hotkey register" ($(if ($p5Ok) { "PASS" } else { "FAIL" })) "p5=$p5Ok (Windows only)"
+    Add-Row "Desk" "selftest desk reminders + work sensor -> timeline -> reopen" ($(if ($p6Ok -and $p7Ok) { "PASS" } else { "FAIL" })) "p6=$p6Ok p7=$p7Ok"
     $dbExists = Test-Path (Join-Path $tmpProfile "vaultflow.db")
     $repoDbs = Get-ChildItem -Recurse -Filter "*.db" -File | Where-Object { $_.FullName -notmatch '\\build\\' }
     $noRepoWrites = ($repoDbs.Count -eq 0)

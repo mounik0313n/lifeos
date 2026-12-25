@@ -1,0 +1,230 @@
+package com.vaultflow.desk
+
+import com.vaultflow.shared.engines.CurrentBlock
+import com.vaultflow.shared.engines.DeskCommandHandler
+import com.vaultflow.shared.engines.DeskCommandResult
+import com.vaultflow.shared.engines.DeskSettingsCodec
+import com.vaultflow.shared.engines.DeskSettingsLoad
+import com.vaultflow.shared.engines.DriftDecision
+import com.vaultflow.shared.engines.DriftNudgeEngine
+import com.vaultflow.shared.engines.FocusSession
+import com.vaultflow.shared.engines.FocusTarget
+import com.vaultflow.shared.engines.ForegroundWindowProbe
+import com.vaultflow.shared.engines.HotkeyParser
+import com.vaultflow.shared.engines.WorkSensor
+import com.vaultflow.shared.engines.WorkSensorRunner
+import com.vaultflow.shared.engines.WorkTimelineService
+import com.vaultflow.shared.engines.WorkTimelineView
+import com.vaultflow.shared.store.VaultFlowRuntime
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** What the Work tab and the tray show. */
+internal data class DeskWorkState(
+    val ready: Boolean = false,
+    val timeline: WorkTimelineView? = null,
+    val currentBlock: CurrentBlock? = null,
+    val lastNudge: DriftDecision? = null,
+    val lastDecisionReason: String = "",
+    val nudgesToday: Int = 0,
+    val mutedKeys: Set<String> = emptySet(),
+    val sensorOk: Boolean = true,
+    val lastSampleAtMs: Long? = null,
+    val hotkeyRegistered: Boolean = false,
+    val settings: DeskSettingsLoad? = null,
+    val settingsPath: String = "",
+)
+
+/**
+ * Desk-only orchestration (Slice 6). Owns the work-sensor loop, drift nudges, the focus timer,
+ * the hotkey and reminder start-up; the UI only observes [state] / [focus] and calls methods.
+ * Every state change still goes through the shared runtime / EventStore; the only things written
+ * here directly are device-local (`local_nudges`, `local_nudge_mutes`, settings file).
+ */
+internal class DeskController(
+    private val runtime: VaultFlowRuntime,
+    private val reminders: DeskReminders,
+    private val settingsStore: DeskSettingsStore,
+    private val probe: ForegroundWindowProbe,
+    private val notices: DeskNotices,
+    private val scope: CoroutineScope,
+    private val clockNowMs: () -> Long,
+) {
+    val focus = FocusSession(clockNowMs)
+
+    private val _state = MutableStateFlow(DeskWorkState(settingsPath = settingsStore.file.absolutePath))
+    val state: StateFlow<DeskWorkState> = _state.asStateFlow()
+
+    private val _commandBarOpen = MutableStateFlow(false)
+    val commandBarOpen: StateFlow<Boolean> = _commandBarOpen.asStateFlow()
+
+    @Volatile private var settings: DeskSettingsLoad = settingsStore.load()
+    private val repoReader = GitHeadReader { settings.settings.repoRoots }
+    @Volatile private var sensor: WorkSensor? = null
+    @Volatile private var runner: WorkSensorRunner? = null
+    @Volatile private var drift: DriftNudgeEngine? = null
+    @Volatile private var timeline: WorkTimelineService? = null
+    private var hotkey: GlobalHotkey? = null
+
+    val commands = DeskCommandHandler(
+        runtime = runtime,
+        currentFocusTarget = { currentBlock()?.let { FocusTarget(it.blockId, it.title, it.endAtMs) } },
+        startFocus = { focus.start(it) },
+        askBridge = null, // brain (Slice 8a/8c) not wired into Desk yet: /ask says so honestly.
+    )
+
+    fun start() {
+        _state.value = _state.value.copy(settings = settings)
+        if (settings.errors.isNotEmpty()) {
+            notices.post(DeskNotice("Settings", settings.errors.first(), DeskNotice.Kind.WARNING))
+        }
+        registerHotkey()
+        scope.launch {
+            val ready = runtime.awaitReady()
+            reminders.start(ready) { runtime.refreshState() }
+            val db = ready.database
+            val s = WorkSensor(ready.eventStore, DeskSettingsCodec.sensorConfig(settings.settings))
+            val d = DriftNudgeEngine(db, clockNowMs)
+            sensor = s
+            drift = d
+            timeline = WorkTimelineService(db, clockNowMs)
+            runner = WorkSensorRunner(
+                probe = probe,
+                sensor = s,
+                drift = d,
+                clockNowMs = clockNowMs,
+                repos = { repoReader.heads() },
+                driftConfig = { DeskSettingsCodec.driftConfig(settings.settings) },
+                focusBlockId = { focus.activeBlockId },
+            )
+            runCatching { runtime.ensureTodayPlanned() }
+            _state.value = _state.value.copy(ready = true)
+            refreshWork()
+            sensorLoop()
+        }
+    }
+
+    private suspend fun sensorLoop() {
+        val r = checkNotNull(runner)
+        while (scope.isActive) {
+            val result = runCatching { r.tick() }
+            result.onSuccess { tick ->
+                tick.nudge?.let { n ->
+                    notices.post(
+                        DeskNotice(
+                            "Back to: ${n.block?.title?.take(40) ?: "your plan"}",
+                            "${n.distractionSeconds / 60} min on ${n.nudgeKey}. Tray menu → \"Stop suggesting ${n.nudgeKey}\" to mute it.",
+                            DeskNotice.Kind.NUDGE,
+                        ),
+                    )
+                }
+                _state.value = _state.value.copy(
+                    sensorOk = true,
+                    lastSampleAtMs = if (tick.sampled) clockNowMs() else _state.value.lastSampleAtMs,
+                    lastNudge = tick.nudge ?: _state.value.lastNudge,
+                    lastDecisionReason = tick.decision.reason,
+                )
+            }.onFailure {
+                _state.value = _state.value.copy(sensorOk = false)
+            }
+            refreshWork()
+            delay(settings.settings.sampleIntervalSec * 1000L)
+        }
+    }
+
+    fun refreshWork() {
+        val t = timeline ?: return
+        val d = drift ?: return
+        val s = sensor ?: return
+        scope.launch {
+            runCatching {
+                val now = clockNowMs()
+                val view = t.today(DeskSettingsCodec.driftConfig(settings.settings), s.config.bucketMs, s.openActivities(), now)
+                _state.value = _state.value.copy(
+                    timeline = view,
+                    currentBlock = d.currentBlock(now),
+                    nudgesToday = d.nudgesToday(now),
+                    mutedKeys = d.mutedKeys(),
+                )
+            }
+        }
+    }
+
+    fun currentBlock(): CurrentBlock? = drift?.let { runCatching { it.currentBlock(clockNowMs()) }.getOrNull() }
+
+    fun muteKey(key: String) {
+        val d = drift ?: return
+        scope.launch {
+            runCatching { d.mute(key, clockNowMs()) }
+            _state.value = _state.value.copy(lastNudge = null)
+            refreshWork()
+        }
+    }
+
+    fun unmuteKey(key: String) {
+        val d = drift ?: return
+        scope.launch {
+            runCatching { d.unmute(key) }
+            refreshWork()
+        }
+    }
+
+    fun startFocusOnCurrent(): Boolean {
+        val b = currentBlock()
+        if (b == null) {
+            notices.post(DeskNotice("Focus", "No plan block right now.", DeskNotice.Kind.INFO))
+            return false
+        }
+        return focus.start(FocusTarget(b.blockId, b.title, b.endAtMs))
+    }
+
+    fun openCommandBar() {
+        _commandBarOpen.value = true
+    }
+
+    fun closeCommandBar() {
+        _commandBarOpen.value = false
+    }
+
+    suspend fun runCommand(input: String): DeskCommandResult {
+        val out = commands.execute(input)
+        refreshWork()
+        return out
+    }
+
+    fun reloadSettings() {
+        val previousHotkey = settings.settings.hotkey
+        settings = settingsStore.load()
+        _state.value = _state.value.copy(settings = settings)
+        settings.errors.firstOrNull()?.let { notices.post(DeskNotice("Settings", it, DeskNotice.Kind.WARNING)) }
+        scope.launch { sensor?.updateConfig(DeskSettingsCodec.sensorConfig(settings.settings)) }
+        if (settings.settings.hotkey != previousHotkey) registerHotkey()
+        refreshWork()
+    }
+
+    private fun registerHotkey() {
+        hotkey?.stop()
+        hotkey = null
+        val spec = HotkeyParser.parse(settings.settings.hotkey) ?: return
+        val hk = GlobalHotkey(spec) { openCommandBar() }
+        val ok = hk.start()
+        hotkey = if (ok) hk else null
+        _state.value = _state.value.copy(hotkeyRegistered = ok)
+        if (!ok) {
+            notices.post(DeskNotice("Hotkey unavailable", "$spec is taken or unsupported. Change \"hotkey\" in ${settingsStore.file.name}.", DeskNotice.Kind.WARNING))
+        }
+    }
+
+    /** Records the open work bucket and releases the hotkey. Bounded so Quit never hangs. */
+    fun shutdown() {
+        hotkey?.stop()
+        runBlocking { withTimeoutOrNull(3_000) { runCatching { runner?.flush() } } }
+    }
+}

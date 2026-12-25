@@ -4,5 +4,4 @@
 # VaultFlowRuntime, unless listed here with a 1-line justification.
 #
 # Format: <ClassName> # <one-line justification>
-WorkSensor # Temporary: will be wired into Desk composition root when completing Slice 6.
 FakePlanner # Test and offline fallback boundary fake used until real LlmExecutor wiring in Slice 8a/8c.

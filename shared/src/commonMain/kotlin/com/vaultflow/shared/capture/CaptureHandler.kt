@@ -25,7 +25,8 @@ data class CaptureResult(
  * Deterministic rule-based capture handler (never waits on any AI).
  * Emits `RecordCapture` (irreversible) + `CreateItem` (undoable) — and when `hasExplicitTime`
  * is true with a future `dueAt` (or date-only if configured), also `ScheduleReminder` in the
- * SAME atomic `EventStore.append()` batch (ARCHITECTURE §4 step 6).
+ * SAME atomic `EventStore.append()` batch (ARCHITECTURE §4 step 6). The batch's saga id is the
+ * capture id, so `VaultFlowRuntime.undoCapture` also undoes the batch's reminder.
  */
 class CaptureHandler(
     private val eventStore: EventStore,
@@ -88,7 +89,8 @@ class CaptureHandler(
             )
         }
 
-        val outcomes = eventStore.append(commands = commands, actor = actor)
+        // One saga per capture batch, so undoing the capture can find (and undo) its reminder.
+        val outcomes = eventStore.append(commands = commands, actor = actor, sagaId = captureId)
         val created = outcomes[1] as AppendOutcome.Applied
         return CaptureResult(
             captureId = captureId,
