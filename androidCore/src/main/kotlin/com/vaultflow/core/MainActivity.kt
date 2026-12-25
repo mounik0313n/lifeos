@@ -1,15 +1,144 @@
 package com.vaultflow.core
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import com.vaultflow.shared.ui.NowScreen
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import com.vaultflow.shared.capture.LaunchIntentSanitizer
+import com.vaultflow.shared.model.CapSource
+import com.vaultflow.shared.store.CaptureHandle
+import com.vaultflow.shared.ui.UndoPrompt
+import com.vaultflow.shared.ui.VaultFlowApp
+import com.vaultflow.shared.ui.VaultFlowIntent
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private val runtime get() = (application as VaultFlowApplication).runtime
+    private var pendingTapStartNs: Long? = null
+    private var pendingTapSource: String = "launcher"
+    private var pendingTapMode: String = "cold"
+
+    private val notificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* handled gracefully */ }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        requestNotificationsIfNeeded()
+        handleLaunchIntent(intent, mode = "cold")
+
         setContent {
-            NowScreen(appLabel = "CORE")
+            val state by runtime.uiState.collectAsState()
+            VaultFlowApp(
+                state = state,
+                onIntent = { uiIntent -> handleUiIntent(uiIntent, state.captureInput) },
+                onInputFocused = {
+                    val startNs = pendingTapStartNs
+                    if (startNs != null) {
+                        val ms = (SystemClock.elapsedRealtimeNanos() - startNs) / 1_000_000.0
+                        Log.i(
+                            TAG_LAT,
+                            "TAP_TO_INPUT source=$pendingTapSource mode=$pendingTapMode ms=${"%.1f".format(ms)}",
+                        )
+                        pendingTapStartNs = null
+                    }
+                },
+            )
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleLaunchIntent(intent, mode = "warm")
+    }
+
+    private fun handleLaunchIntent(intent: Intent?, mode: String) {
+        if (intent == null) return
+        val openFlag = intent.getBooleanExtra(LaunchIntentSanitizer.EXTRA_OPEN_CAPTURE, false)
+        val hasTextExtra = intent.hasExtra(Intent.EXTRA_TEXT)
+        // Strict security gate: incoming text extras are ALWAYS ignored.
+        if (LaunchIntentSanitizer.shouldOpenCapture(intent.action, openFlag, hasTextExtra)) {
+            val tapStart = intent.getLongExtra(LaunchIntentSanitizer.EXTRA_TAP_START_NS, 0L)
+            pendingTapStartNs = if (tapStart > 0L) tapStart else SystemClock.elapsedRealtimeNanos()
+            pendingTapSource = intent.getStringExtra(LaunchIntentSanitizer.EXTRA_SOURCE) ?: "shortcut"
+            pendingTapMode = mode
+            runtime.updateUi { it.copy(focusCaptureNonce = it.focusCaptureNonce + 1) }
+        }
+    }
+
+    private fun handleUiIntent(intent: VaultFlowIntent, currentInput: String) {
+        when (intent) {
+            is VaultFlowIntent.SelectTab -> runtime.updateUi { it.copy(selectedTab = intent.tab) }
+            is VaultFlowIntent.CaptureInputChanged -> runtime.updateUi { it.copy(captureInput = intent.text) }
+            is VaultFlowIntent.SubmitCapture -> {
+                val raw = currentInput.trim()
+                if (raw.isEmpty()) return
+                val startNs = intent.submitStartNs ?: SystemClock.elapsedRealtimeNanos()
+                runtime.updateUi { it.copy(captureInput = "") }
+                lifecycleScope.launch {
+                    val handle = runtime.submitCapture(
+                        raw = raw,
+                        source = intent.source,
+                        caps = listOf(CapSource.USER),
+                    )
+                    val ms = (SystemClock.elapsedRealtimeNanos() - startNs) / 1_000_000.0
+                    Log.i(
+                        TAG_LAT,
+                        "SUBMIT_TO_ROW source=${intent.source} item_id=${handle.itemId.value} ms=${"%.1f".format(ms)}",
+                    )
+                    runtime.updateUi {
+                        it.copy(
+                            undoPrompt = UndoPrompt(
+                                itemId = handle.itemId,
+                                label = raw.take(32),
+                                createdEventId = handle.createdEventId,
+                                isQueued = handle.isQueued,
+                            ),
+                        )
+                    }
+                }
+            }
+            is VaultFlowIntent.UndoLast -> {
+                lifecycleScope.launch {
+                    runtime.undoCapture(
+                        CaptureHandle(
+                            captureId = intent.prompt.itemId,
+                            itemId = intent.prompt.itemId,
+                            createdEventId = intent.prompt.createdEventId,
+                            isQueued = intent.prompt.isQueued,
+                        ),
+                    )
+                    runtime.updateUi { it.copy(undoPrompt = null) }
+                }
+            }
+            VaultFlowIntent.DismissUndo -> runtime.updateUi { it.copy(undoPrompt = null) }
+            is VaultFlowIntent.DismissCard -> runtime.dismissCard(intent.cardId)
+        }
+    }
+
+    private fun requestNotificationsIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    companion object {
+        const val TAG_LAT = "VF_CAPTURE_LAT"
     }
 }

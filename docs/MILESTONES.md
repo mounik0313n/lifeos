@@ -195,3 +195,93 @@ Template:
   12-25 10:17:58.941 VF_DB_PROBE: CLEANUP=PASS
   12-25 10:17:58.941 VF_DB_PROBE: OVERALL=PASS
   ```
+
+
+## Slice 3+4 — Capture → item → Now screen + Reminders  ·  2026-12-25 (HOST-DONE, PHONE-PENDING)
+- Built:
+  - `NodeId` (`[a-zA-Z0-9_]+`) persisted per install (`SharedPreferences` on Android, `%APPDATA%\VaultFlow\node_id.txt` on Desk).
+  - `IstTime` (`FixedOffsetTimeZone(UtcOffset(+05:30))`), avoiding deprecated `kotlinx-datetime` `TimeZone.of` / `TransitionHandler` APIs with zero `-Werror` warnings.
+  - Deterministic `DateParser` (English + Hinglish, configurable `"5 baje"` / same-weekday / `"next <weekday>"`, past bare time → tomorrow, `"raat 12"`/midnight → 00:00 next day, date-only → 23:59 IST `hasExplicitTime=false`, ambiguous → `null`).
+  - `CaptureHandler` (atomic `RecordCapture` + `CreateItem`, `USER` caps) + `LaunchIntentSanitizer` (ignores all incoming text extras; only `EXTRA_OPEN_CAPTURE=true` opens capture input).
+  - `VaultFlowRuntime` (single encrypted DB open off main thread with `Dispatchers.IO`, non-blocking in-memory capture queue with pre-assigned `itemId`, zero-duplicate flush, undo of queued capture).
+  - Shared MVI `VaultFlowApp` (Now & Inbox tabs, quick capture bar, Undo snackbar via `Command.Undo`, separate synced `cards` and device-local `local_warnings`).
+  - `Rrule` (`DAILY`, `WEEKLY`, `WEEKLY;BYDAY=...` in IST), `selectArmableReminders` (excludes placeholder/cancelled/past/wrong-affinity reminders), and `ReminderEngine` (FNV-1a request codes, `canScheduleExactAlarms()` fallback writing `local_warnings`, `rearmAll`, `checkInvariant`, `onFired`, `markDone`, `snooze10m`, `reschedule`).
+  - Android `VaultFlowApplication` (`DebugProbeApplication` extends it in `src/debug`), `MainActivity` (`POST_NOTIFICATIONS` request + `VF_CAPTURE_LAT` logging for `TAP_TO_INPUT` & `SUBMIT_TO_ROW`), `CaptureWidget` (Glance `1.2.0`), `CaptureTileService`, `AndroidAlarmScheduler`, `ReminderReceiver`, `ReminderActionReceiver`, `SystemEventsReceiver` (`BOOT_COMPLETED`, `TIME_SET`, `TIMEZONE_CHANGED`, `MY_PACKAGE_REPLACED`).
+  - Desk persistent DB under `%APPDATA%\VaultFlow\vaultflow.db` (not repo), survives restart.
+  - Docs: `docs/plans/slice-3-4.md`, `docs/TESTING_REMINDERS.md`, `docs/PHONE_TESTS.md`.
+- Files/modules touched: `gradle/libs.versions.toml`, `gradle/verification-metadata.xml`, `shared/src/commonMain/sqldelight/...`, `shared/src/commonMain/kotlin/...` (`model/NodeId.kt`, `model/IstTime.kt`, `capture/DateParser.kt`, `capture/CaptureHandler.kt`, `engines/Rrule.kt`, `engines/ReminderEngine.kt`, `store/VaultFlowRuntime.kt`, `ui/VaultFlowModels.kt`, `ui/VaultFlowApp.kt`), `shared/src/commonTest/...` (`resources/date_phrases.txt`, `DateParserTest.kt`, `CaptureHandlerTest.kt`, `VaultFlowRuntimeTest.kt`, `ReminderEngineTest.kt`), `shared/src/desktopTest/...` (`DatePhrasesCoverageTest.kt`, `DeskPersistenceTest.kt`), `androidCore/...`, `desk/src/main/kotlin/com/vaultflow/desk/Main.kt`, `docs/*`, `CHANGELOG.md`.
+- Merged-manifest changes (Glance `1.2.0` + `work-runtime-ktx:2.7.1` + Slice 4):
+  - `USE_EXACT_ALARM` (app): required for time-critical reminders (with `canScheduleExactAlarms()` fallback).
+  - `POST_NOTIFICATIONS` (app): runtime notification permission on Android 13+.
+  - `RECEIVE_BOOT_COMPLETED` (app): allows `SystemEventsReceiver` to re-arm reminders after reboot.
+  - `WAKE_LOCK` (WorkManager transitive): allows WorkManager to keep CPU awake briefly during background work.
+  - `ACCESS_NETWORK_STATE` (WorkManager transitive): used by WorkManager constraint tracking; grants NO network access (`INTERNET` absent).
+  - `FOREGROUND_SERVICE` (WorkManager transitive): supports WorkManager `SystemForegroundService` (exported=false).
+  - `CaptureWidgetReceiver` (app, exported=true, allowlisted): Glance home-screen widget `APPWIDGET_UPDATE`.
+  - `CaptureTileService` (app, exported=true, `BIND_QUICK_SETTINGS_TILE`): QS tile (implicitly allowed).
+  - `ReminderReceiver` / `ReminderActionReceiver` (app, exported=false): local alarm fire & notification actions.
+  - `SystemEventsReceiver` (app, exported=true, allowlisted): re-arms reminders on boot/time/tz/package-replaced.
+  - `ActionTrampolineActivity`, `InvisibleActionTrampolineActivity`, `ActionCallbackBroadcastReceiver`, `UnmanagedSessionReceiver`, `MyPackageReplacedReceiver` (Glance, exported=false): internal Glance widget action dispatch.
+  - `GlanceRemoteViewsService`, `RemoteViewsCompatService` (Glance/Core, `BIND_REMOTEVIEWS`): collection widget rendering.
+  - `SystemAlarmService`, `SystemForegroundService`, `ForceStopRunnable$BroadcastReceiver`, `ConstraintProxy$*`, `RescheduleReceiver`, `ConstraintProxyUpdateReceiver` (WorkManager, exported=false): internal WorkManager scheduling.
+  - `SystemJobService` (WorkManager, exported=true, `BIND_JOB_SERVICE`): JobScheduler backend.
+  - `DiagnosticsReceiver` (WorkManager, exported=true, `android.permission.DUMP`, allowlisted): WorkManager dump diagnostics.
+  - `MultiInstanceInvalidationService` (Room via WorkManager, exported=false): internal DB invalidation.
+- Check output (last 20 lines of `.\gradlew.bat check --no-daemon --rerun-tasks`):
+  ```text
+  > Task :androidCore:lintAnalyzeDebug
+  > Task :shared:lintAnalyzeAndroidHostTest
+  > Task :androidCore:lintReportDebug
+  > Task :androidLink:lintReportDebug
+  > Task :androidCore:lintDebug
+  > Task :androidLink:lintDebug
+  > Task :androidCore:lint
+  > Task :androidLink:lint
+  > Task :androidCore:check
+  > Task :androidLink:check
+  > Task :shared:testAndroidHostTest
+  > Task :shared:testAndroid
+  > Task :shared:desktopTest
+  > Task :shared:allTests
+  > Task :shared:check
+
+  BUILD SUCCESSFUL in 56s
+  138 actionable tasks: 138 executed
+  Configuration cache entry reused.
+  ```
+- Tests (from `build/test-results` XML):
+  - `desktopTest`: **128 tests, 0 failures, 0 errors, 0 skipped** (`DateParserTest` 79, `DatePhrasesCoverageTest` 1 covering 53/53 non-personal phrases, `CaptureHandlerTest` 3, `VaultFlowRuntimeTest` 4, `ReminderEngineTest` 6, `DeskPersistenceTest` 1, plus all 34 Slice 2 tests).
+  - `testAndroidHostTest`: **121 tests, 0 failures, 0 errors, 0 skipped** (same suite minus desktop-only tests).
+- Negative tests:
+  - `INTERNET` in `androidCore/src/main/AndroidManifest.xml` → `:androidCore:verifyNoInternetDebug` FAILED (`FORBIDDEN: android.permission.INTERNET found...`).
+  - `<queries>` in `androidCore/src/main/AndroidManifest.xml` → `:androidCore:verifyNoOutboundIntentsDebug` FAILED (`manifest: contains forbidden <queries> block`).
+  - `Intent.ACTION_SEND` in `MainActivity.kt` → `:androidCore:verifyNoOutboundIntentsDebug` FAILED (`forbidden pattern 'ACTION_SEND'`).
+  - Restore → `:androidCore:verifyNoInternetDebug :androidCore:verifyNoOutboundIntentsDebug` → `BUILD SUCCESSFUL in 10s`.
+- Acceptance check (DONE WHEN):
+| Criterion | Status | Evidence |
+|---|---|---|
+| `DateParser` ≥ 60 tests, deterministic, IST, `"5 baje"` + carry-over rules | PASS | `DateParserTest`: **79/79** passing (`desktopTest` + `testAndroidHostTest`) |
+| `date_phrases.txt` coverage reported (never read `golden.md`) | PASS | `DatePhrasesCoverageTest`: **53/53** non-personal phrases covered |
+| Capture queues while DB opening, never duplicates, undo queued removes it | PASS | `VaultFlowRuntimeTest` (4/4 passing) |
+| Spoofed intents ignored (no capture text accepted) | PASS | `CaptureHandlerTest.spoofedIntentExtrasAreIgnored` |
+| `items` carry `caps` provenance (`USER`); `cards` vs `local_warnings` separate | PASS | `CaptureHandlerTest`, `VaultFlowRuntimeTest.cardsAndLocalWarningsStaySeparate` |
+| Placeholder reminders never armed (`selectArmableReminders`); exact-alarm fallback writes `local_warnings` | PASS | `ReminderEngineTest` (6/6 passing) |
+| RRULE daily/weekdays/weekly in IST + stable `PendingIntent` codes | PASS | `ReminderEngineTest.rruleDailyWeekdaysWeeklyInIst`, `stableRequestCodeIsDeterministicAndNonNegative` |
+| Desk persistent DB under `%APPDATA%\VaultFlow`, survives restart, `seq` continues | PASS | `DeskPersistenceTest.persistentDeskDbSurvivesRestartAndContinuesSeq` |
+| Guards & strict lint green (`verifyNoInternet`, `verifyNoOutboundIntents`, `verifyBackupDisabled`, `verifyNoPrereleaseDeps`) | PASS | `.\gradlew.bat check --no-daemon --rerun-tasks` (`BUILD SUCCESSFUL in 56s`) |
+| Capture latency `< 300 ms` (`SUBMIT_TO_ROW` median+p95 over 20; `TAP_TO_INPUT` cold/warm) on phone | PHONE-PENDING | Instrumented (`VF_CAPTURE_LAT`); steps in `docs/PHONE_TESTS.md` |
+| Widget, QS tile, Undo snackbar, reminder fires locked / reboot / forced Doze / OnePlus battery ON vs OFF | PHONE-PENDING | Steps in `docs/PHONE_TESTS.md` & `docs/TESTING_REMINDERS.md` |
+- Hostile self-review:
+  - `java.`/`android.` in `commonMain`: 0 imports (1 string literal `"android.intent.action.SEND"` / `"SENDTO"` in `LaunchIntentSanitizer.shouldOpenCapture`).
+  - `now()`/`currentTimeMillis`/`Clock.` in `Projector.kt`: 0 code hits (2 comments only).
+  - Direct DB writes outside `EventStore`/`Projector`: 0 app hits (`DbProbe.kt` throwaway probe only).
+  - Main-thread DB/IO: 0 hits (both `createDriver` calls inside `VaultFlowRuntime.openDatabase` lambda on `Dispatchers.IO`).
+  - Guard regexes: untouched. Allowlist entries: 3 added, all strictly scoped with 1-line justifications.
+  - Missing from `verification-metadata.xml`: none (`verifyNoPrereleaseDeps` & build passed).
+  - Experimental opt-ins: 0 hits.
+  - `TODO`/`FIXME`/`NotImplementedError`: 0 hits.
+  - Ignored PGP keys: **40** (+0 from Slice 2).
+- New dependencies: `androidx.glance:glance-appwidget:1.2.0` (verified latest stable; `1.3.0-alpha02` skipped; transitive `work-runtime-ktx:2.7.1`, `datastore:*:1.0.0`, `core-remoteviews:1.1.0` all stable).
+- Security checks: verifyNoInternet PASS · verifyNoOutboundIntents PASS · verifyBackupDisabled PASS · verifyNoPrereleaseDeps PASS · no telemetry deps · no state bypassing EventStore
+- Known issues / TODO: Raw capture text is permanent in `CaptureReceived` (plan redaction before real data). Owner can append non-personal phrases to `shared/src/commonTest/resources/date_phrases.txt`. iOS app shell **blocked: needs macOS**.
+- Next: Owner phone test session (`docs/PHONE_TESTS.md`, `docs/TESTING_REMINDERS.md`), then Slice 5a+5b (ask owner for day profile first).

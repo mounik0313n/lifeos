@@ -90,7 +90,12 @@ identical read models, `inverse(inverse(e))==e` (for `Undoable` only), lexical s
 hash chain detects tampering, skew quarantine works — all green; AND SQLCipher + FTS5 + JSON functions
 are PROVEN working on the actual phone (with exact `adb` steps) and on Desk (JVM host tests alone don't count).
 
-## Slice 3 — Capture → item → Now screen (§4, §18, §21)
+- iOS app shell: **blocked: needs macOS**.
+
+## Autonomous build order (owner decision, 2026-12-25)
+`3+4 (capture + reminders) → 5a+5b (planning inputs + planner) → 6 → 7 → 8a → 8b → 8c → 9a → 9b → 9c → 10 → H1 → H2 → H3 → H4`.
+
+## Slice 3+4 — Capture → item → Now screen + Reminders (§4, §7, §18, §19, §21)
 `CaptureHandler`: `CaptureReceived` → rule-based classifier → `ItemCreated`. `items` get `caps` provenance.
 `cards` read model (`kind`, `ref`, `severity`, `created_at`, `dismissed`) for `ClarifyCard`, `ConflictNote`, warnings.
 Deterministic `DateParser` (`Asia/Kolkata`): today, tomorrow, kal, parso, next friday, 5 baje, at 6pm,
@@ -117,7 +122,10 @@ Reminder invariant check only (count armed == count future reminders for this de
 DONE WHEN: on real phone a reminder fires while locked, after reboot, in forced Doze, and
 OnePlus battery-optimization on/off results are recorded.
 
-## Slice 5a — Planning inputs (§2.2, §8)
+## Slice 5a+5b — Planning inputs + Day planner (§2.2, §8)
+Combined per owner decision (2026-12-25).
+
+### 5a — Planning inputs (§2.2, §8)
 Goals, projects, habits, check-ins (energy 1–5), manual fixed events ("calendar-lite"), default
 energy curve from config; minimal screens; all event-sourced.
 DONE WHEN: planner inputs exist and are editable on phone + desk.

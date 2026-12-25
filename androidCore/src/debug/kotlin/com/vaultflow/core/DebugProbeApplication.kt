@@ -1,6 +1,5 @@
 package com.vaultflow.core
 
-import android.app.Application
 import android.util.Log
 import app.cash.sqldelight.db.SqlDriver
 import com.vaultflow.shared.store.AndroidDbFactory
@@ -13,7 +12,7 @@ import kotlinx.coroutines.runBlocking
  * Uses a throwaway database deleted immediately after the run.
  * Logs per-step PASS/FAIL lines under VF_DB_PROBE; stack traces only in src/debug.
  */
-class DebugProbeApplication : Application() {
+class DebugProbeApplication : VaultFlowApplication() {
     override fun onCreate() {
         super.onCreate()
         Thread({ runProbe() }, "vf-db-probe").apply {

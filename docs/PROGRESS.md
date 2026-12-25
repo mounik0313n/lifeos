@@ -3,10 +3,8 @@
 - [x] 1 Project skeleton
 - [x] 1.1 Hardening
 - [x] 2 Event core
-- [ ] 3 Capture → item → Now screen
-- [ ] 4 Reminders (+ reminder invariant check only)
-- [ ] 5a Planning inputs
-- [ ] 5b Day planner
+- [ ] 3+4 Capture → item → Now screen + Reminders (HOST-DONE, PHONE-PENDING)
+- [ ] 5a+5b Planning inputs + Day planner (combined)
 - [ ] 6 Desk + work sensor
 - [ ] 7 LINK + pairing + sync
 - [ ] 8a Model installer + LlmExecutor

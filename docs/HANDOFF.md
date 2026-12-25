@@ -50,9 +50,9 @@ and life. Runs only on the owner's devices: OnePlus 13 (Android), Windows laptop
 
 ## 4. Current status
 - Done: setup (spec, rules, build plan, milestones); Slice 1 Project skeleton (`8d7381e`); Slice 1.1 Hardening (`37fcb50`); Plan realignment v2 (docs only); Slice 2 Event core
-- In progress: none
-- Next: Slice 3 Capture → item → Now screen
-- Blocked / waiting on owner: MacBook iOS compile (later)
+- In progress: Slice 3+4 Capture → item → Now screen + Reminders (**HOST-DONE, PHONE-PENDING**)
+- Next: Slice 3+4 phone test session (`docs/PHONE_TESTS.md`), then Slice 5a+5b Planning inputs + Day planner (ask owner for day profile first)
+- Blocked / waiting on owner: Slice 3+4 phone test session; MacBook iOS compile (**blocked: needs macOS**)
 
 ## 5. Environment
 - Windows laptop, repo at C:\Dev\lifeos (NOT OneDrive). JDK 21 (Temurin).
@@ -77,7 +77,11 @@ and life. Runs only on the owner's devices: OnePlus 13 (Android), Windows laptop
 - Hash chain cannot detect tail truncation (a prefix of a valid chain is valid). Mitigation: independent head anchor — peer `last_ack_seq`/hash (Slice 7) and Guardian head-hash check (H2).
 - Dev passphrase is in git history; H1 must `PRAGMA rekey` existing DBs to the Keystore-wrapped raw key (migration + test).
 - Slice 3: Platform code must construct `EventStore` with an IO dispatcher (`Dispatchers.IO` on Android/Desk), not the `Default` fallback.
-- Slice 4: Placeholder reminders (created by `ReminderFired` before `ReminderScheduled`; `fire_at = 0`, no `fireAt` in `field_hlc`) must never be armed. Add a `selectArmableReminders` query excluding them.
+- Slice 4: Placeholder reminders (created by `ReminderFired` before `ReminderScheduled`; `fire_at = 0`, no `fireAt` in `field_hlc`) must never be armed. Add a `selectArmableReminders` query excluding them. *(DONE in Slice 3+4)*
+- Raw capture text is stored permanently in `CaptureReceived` (immutable event log). Plan a redaction/crypto-shredding strategy before putting real personal data into VaultFlow.
+- `shared/src/commonTest/resources/date_phrases.txt` contains 53 non-personal synthetic starter phrases (`53/53` covered). Owner can append their own non-personal date/time phrasing patterns anytime (`golden.md` is never read).
+- Glance `1.2.0` transitively pulls in `androidx.work:work-runtime-ktx:2.7.1`, merging `WAKE_LOCK`, `ACCESS_NETWORK_STATE`, `FOREGROUND_SERVICE`, and WorkManager receivers/services (all documented in `docs/MILESTONES.md`; NO `INTERNET` permission).
+- `iOS` app shell is **blocked: needs macOS**.
 
 ## 7. Decision log (append-only, newest last)
 - 2026-12-24 — Chose KMP over Flutter/RN: deep Android system integration, one language,
@@ -100,6 +104,7 @@ and life. Runs only on the owner's devices: OnePlus 13 (Android), Windows laptop
 - 2026-12-25 — Plan realignment v2: `Undoable`/`Irreversible` event split with pure `before`/`after` undo, `seq` + `v` + upcaster registry, fixed-width HLC, canonical JSON payload hash, `local_*` vs event-sourced synced tables, standalone `items_fts`, `caps` provenance isolation for planner context, `cards` model, Slice 5a/5b and 8a/8b/8c splits, hostile self-review process.
 - 2026-12-25 — items.caps = union of all contributing events' caps; an item touched by any untrusted event stays untrusted permanently (deliberate, conservative).
 - 2026-12-25 — Keystore USB backup DONE (owner confirmed).
+- 2026-12-25 — Autonomous build mode order: `3+4 → 5a+5b → 6 → 7 → 8a → 8b → 8c → 9a → 9b → 9c → 10 → H1 → H2 → H3 → H4`. iOS shell: blocked (needs macOS).
 
 ## 8. How to resume (for any new AI chat)
 Read this file, then the newest entry in docs/MILESTONES.md, then docs/PROGRESS.md.

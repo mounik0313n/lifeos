@@ -1,0 +1,56 @@
+# Non-personal synthetic date/time phrasing corpus for DateParser coverage testing.
+# Never copy personal content from golden.md. Format: <input phrase> | <expect:match|none>
+# Owner can append additional non-personal phrasing patterns below.
+Pay electric bill today | match
+Buy groceries aaj | match
+Read chapter tonight | match
+Submit report tomorrow | match
+Book train ticket tmrw | match
+Call clinic kal | match
+Pick up parcel parso | match
+Clean desk day after tomorrow | match
+Check oven in 15 mins | match
+Stretch break in 2 hours | match
+Drink water in an hour | match
+Take tea break in half an hour | match
+Renew pass in 3 days | match
+Review notes in 2 weeks | match
+Standup at 10am | match
+Send email at 6pm | match
+Team sync at 6:30 pm | match
+Backup laptop at 18:00 | match
+Evening walk 5 baje | match
+Finish laundry 5:30 baje | match
+Morning yoga subah 7 baje | match
+Lunch break dopahar 12 baje | match
+Call office dopahar 2 baje | match
+Tea time shaam 5 baje | match
+Dinner prep raat 9 baje | match
+Turn off router raat 12 baje | match
+Lock gate at midnight | match
+Check mail at noon | match
+Pay rent 1 baje | match
+Check deliveries 2 baje | match
+Draft notes 7 baje | match
+Morning walk 8 baje | match
+Client call 11 baje | match
+Water plants 12 baje | match
+Sprint review next friday | match
+Gym session monday | match
+Dentist appointment wednesday | match
+Plan week sunday | match
+Submit taxes 15/01 | match
+Renew license 28/12/2026 | match
+File form 05-02 | match
+Buy gift 15 jan | match
+Book flight jan 20 | match
+Kal 5 baje call back | match
+Tomorrow at 6pm review doc | match
+Next friday 10am demo | match
+28/12 at 7:30pm dinner | match
+Sometime soon fix bike | none
+Maybe tomorrow check box | none
+Kal ya parso sort desk | none
+Buy 5 apples | none
+Read chapter 3 | none
+Organize workspace folder | none

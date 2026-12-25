@@ -227,6 +227,16 @@ SELECT * FROM reminders ORDER BY id ASC;
 selectActiveReminders:
 SELECT * FROM reminders WHERE cancelled = 0 ORDER BY id ASC;
 
+-- Excludes placeholder reminders (created by ReminderFired before ReminderScheduled:
+-- fire_at = 0 and no "fireAt" key in field_hlc), cancelled rows, past rows, and wrong device.
+selectArmableReminders:
+SELECT * FROM reminders
+WHERE cancelled = 0
+  AND device_affinity = ?
+  AND fire_at > ?
+  AND field_hlc LIKE '%"fireAt"%'
+ORDER BY fire_at ASC, id ASC;
+
 upsertReminder:
 INSERT OR REPLACE INTO reminders(id, item_id, fire_at, rrule, channel, device_affinity, last_fired, cancelled, field_hlc)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
@@ -298,3 +308,9 @@ VALUES (?, ?, ?, ?);
 
 selectLocalAlarmById:
 SELECT * FROM local_alarm_registry WHERE reminder_id = ?;
+
+selectAllLocalAlarms:
+SELECT * FROM local_alarm_registry ORDER BY reminder_id ASC;
+
+deleteLocalAlarmById:
+DELETE FROM local_alarm_registry WHERE reminder_id = ?;

@@ -4,8 +4,17 @@
 #   exported-component:<fully-qualified-or-manifest-name>
 #   call:<relative-path-from-androidCore>:<line-substring>
 #
-# Currently empty of app code entries: MainActivity (launcher) and BIND_* system-bound
-# components are implicitly allowed by verifyNoOutboundIntents.
+# MainActivity (launcher) and BIND_* system-bound components (incl. CaptureTileService)
+# are implicitly allowed by verifyNoOutboundIntents.
 #
 # Merged transitively from AndroidX profileinstaller (protected by android.permission.DUMP):
 exported-component:androidx.profileinstaller.ProfileInstallReceiver
+
+# Glance quick-capture home-screen widget receiver (APPWIDGET_UPDATE only; sends no capture text):
+exported-component:com.vaultflow.core.CaptureWidgetReceiver
+
+# System broadcast receiver to re-arm local reminders on boot/time/tz/package-replaced:
+exported-component:com.vaultflow.core.SystemEventsReceiver
+
+# Merged transitively from AndroidX WorkManager via Glance 1.2.0 (protected by android.permission.DUMP):
+exported-component:androidx.work.impl.diagnostics.DiagnosticsReceiver
