@@ -149,8 +149,9 @@ class NightMindE2ETest {
                 }, "every indexable item has a vector after the night")
                 assertTrue(run.steps.single { it.kind == NightSteps.RETRAIN }.summary.startsWith("trained "))
                 assertTrue(db.retrievalQueries.selectAllReflexHeads().executeAsList().isNotEmpty(), "Reflex heads exist after step G")
-                assertEquals(JobStatus.NOT_IMPLEMENTED, st[NightSteps.JUDGE])
-                assertEquals(JobStatus.NOT_IMPLEMENTED, st[NightSteps.EVAL_GATES])
+                // Slice 9c steps F + H are wired to the real SelfUpdateService (no runs / no pending candidates here).
+                assertEquals(JobStatus.DONE, st[NightSteps.JUDGE], run.steps.single { it.kind == NightSteps.JUDGE }.summary)
+                assertEquals(JobStatus.DONE, st[NightSteps.EVAL_GATES], run.steps.single { it.kind == NightSteps.EVAL_GATES }.summary)
                 assertTrue(db.nightQueries.selectJobsForDag(run.id).executeAsList().all { it.status in JobStatus.TERMINAL })
 
                 // Memory: reader episodes + facts as events → read models, caps tagged.

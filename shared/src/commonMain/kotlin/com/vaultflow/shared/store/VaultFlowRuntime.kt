@@ -76,6 +76,10 @@ import com.vaultflow.shared.ui.ItemUiModel
 import com.vaultflow.shared.ui.VaultFlowUiState
 import com.vaultflow.shared.ui.WarningUiModel
 import com.vaultflow.shared.brain.selfupdate.BrainComponent
+import com.vaultflow.shared.brain.selfupdate.BrainVersion
+import com.vaultflow.shared.brain.selfupdate.FewShotArtifact
+import com.vaultflow.shared.brain.selfupdate.PromptArtifact
+import com.vaultflow.shared.brain.selfupdate.VersionStage
 import com.vaultflow.shared.brain.selfupdate.EvalReport
 import com.vaultflow.shared.brain.selfupdate.EvalRunner
 import com.vaultflow.shared.brain.selfupdate.ProposeResult
@@ -119,6 +123,10 @@ import com.vaultflow.shared.night.NightEmbedResult
 import com.vaultflow.shared.night.NightEmbedder
 import com.vaultflow.shared.night.NightReflexTrainer
 import com.vaultflow.shared.night.NightWiring
+import com.vaultflow.shared.night.NightGatesResult
+import com.vaultflow.shared.night.NightJudgeResult
+import com.vaultflow.shared.night.NightPendingGates
+import com.vaultflow.shared.night.NightSelfUpdate
 import com.vaultflow.shared.night.NotInstalledEmbedder
 import com.vaultflow.shared.night.NotInstalledReflexTrainer
 import com.vaultflow.shared.ui.BackupUiModel
@@ -1209,7 +1217,64 @@ class VaultFlowRuntime(
             brainSession = w.brainSession,
             autoWindow = w.autoWindow,
             syncNow = w.syncNow ?: { reason -> syncNow(reason) }, // Slice 7b (in-app sync block)
+            selfUpdate = w.selfUpdate ?: RuntimeNightSelfUpdate(), // Slice 9c (steps F + H)
         )
+    }
+
+    /**
+     * Steps F + H over the real Slice 9c entry points ([judgeRecentRuns], [runBrainGates],
+     * [advanceBrainStages]). `null` only when the self-update service cannot be built yet (no planner
+     * interpreter): the night reports that step `unavailable`. Errors inside the 9c code propagate (the
+     * job fails, never "done").
+     */
+    private inner class RuntimeNightSelfUpdate : NightSelfUpdate {
+        private suspend fun svcOrNull(): SelfUpdateService? =
+            try {
+                selfUpdateService()
+            } catch (e: IllegalStateException) {
+                null
+            }
+
+        private fun needsLlm(v: BrainVersion) = v.artifact is PromptArtifact || v.artifact is FewShotArtifact
+
+        private fun pending(svc: SelfUpdateService): List<BrainVersion> =
+            svc.versions().filter { it.stage == VersionStage.CANDIDATE && it.node == nodeId && it.evalReport == null }
+                .sortedBy { it.createdAt }
+
+        override suspend fun judge(sinceMs: Long): NightJudgeResult? {
+            svcOrNull() ?: return null
+            val out = judgeRecentRuns(sinceMs)
+            val few = out.fewShot
+            val fewCode = when (few) {
+                is ProposeResult.Proposed -> "proposed"
+                is ProposeResult.Refused -> "refused:${few.code}"
+                null -> "none"
+            }
+            val ids = listOfNotNull((few as? ProposeResult.Proposed)?.versionId) + out.nudgedReflexVersions
+            return NightJudgeResult(
+                judged = out.verdict.judged, rejectedRuns = out.verdict.rejectedRuns, undoneRuns = out.verdict.undoneRuns,
+                fewShot = fewCode, candidates = ids, reflexNudges = out.nudgedReflexVersions.size,
+            )
+        }
+
+        override suspend fun pendingGates(): NightPendingGates? {
+            val svc = svcOrNull() ?: return null
+            val p = pending(svc)
+            return NightPendingGates(needLlm = p.count { needsLlm(it) }, noLlm = p.count { !needsLlm(it) })
+        }
+
+        override suspend fun evalGates(nowMs: Long, llmUsable: Boolean): NightGatesResult? {
+            val svc = svcOrNull() ?: return null
+            val plannerOk = llmUsable && brain?.planner != null
+            val p = pending(svc)
+            val held = if (plannerOk) 0 else p.count { needsLlm(it) }
+            val reports = p.filter { plannerOk || !needsLlm(it) }.mapNotNull { v -> runBrainGates(v.id)?.let { v.id to it } }
+            val moved = advanceBrainStages(nowMs)
+            return NightGatesResult(
+                gated = reports.size, passed = reports.count { it.second.pass }, blocked = reports.count { !it.second.pass },
+                heldNoLlm = held, reports = reports.map { "${it.first}:${it.second.code}" }, stageChanges = moved,
+            )
+        }
     }
 
     /**

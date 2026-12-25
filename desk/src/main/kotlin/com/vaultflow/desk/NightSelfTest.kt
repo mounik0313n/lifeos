@@ -108,6 +108,8 @@ fun runNightSelfTest(profileDir: File, db: VaultFlowDatabase, nodeId: String): I
         val retrainOk = st[NightSteps.RETRAIN]?.status == "done"
         val vecs = db.retrievalQueries.selectIndexableItems().executeAsList().size
         println("NIGHT_9A embed=${st[NightSteps.EMBED]?.status} retrain=${st[NightSteps.RETRAIN]?.status} indexable_items=$vecs")
+        // Slice 9c steps F + H (real SelfUpdateService). `unavailable` is honest (brain down), never counted as PASS.
+        println("NIGHT_9C judge=${st[NightSteps.JUDGE]?.status} gates=${st[NightSteps.EVAL_GATES]?.status} :: ${st[NightSteps.EVAL_GATES]?.summary}")
         val ok = run.status == "ok" && readerOk && embedOk && retrainOk && pack != null && b?.drillStatus == "ok" && !leak
         // QA §5: PARTIAL (not PASS) while any DAG step is still not_implemented / unavailable.
         val verdict = NightVerdict.of(ok, run.steps.associate { it.kind to it.status })

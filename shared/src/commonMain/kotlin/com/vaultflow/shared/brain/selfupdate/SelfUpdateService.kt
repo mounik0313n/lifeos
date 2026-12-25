@@ -600,7 +600,15 @@ class SelfUpdateService(
         val active = activePromptSet()
         val verdict = BrainJudge.judge(traces, reflexStats, BrainJudge.coveredPatterns(active.fewShots))
         var fewShot: ProposeResult? = null
-        if (verdict.fewShotRunIds.isNotEmpty()) {
+        // A few-shot already in the pipeline (awaiting the owner, shadow or canary) is never superseded by the
+        // nightly Judge: that would reset its shadow/canary clock every night so it could never be promoted.
+        val inFlight = versions().any {
+            it.component == BrainComponent.FEW_SHOT && it.node == node &&
+                (it.stage == VersionStage.CANDIDATE || it.stage == VersionStage.SHADOW || it.stage == VersionStage.CANARY)
+        }
+        if (verdict.fewShotRunIds.isNotEmpty() && inFlight) {
+            fewShot = ProposeResult.Refused("few_shot_in_flight")
+        } else if (verdict.fewShotRunIds.isNotEmpty()) {
             val built = FewShotCandidateBuilder(database).build(verdict.fewShotRunIds)
             if (built.isNotEmpty()) {
                 val merged = (active.fewShots + built).takeLast(BrainArtifacts.MAX_FEW_SHOTS)

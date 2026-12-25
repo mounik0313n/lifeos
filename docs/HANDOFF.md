@@ -73,6 +73,18 @@ and life. Runs only on the owner's devices: OnePlus 13 (Android), Windows laptop
 - Git identity mounik0313n <mounik0313n@gmail.com>; remote origin = github.com/mounik0313n/lifeos.
 - IDE/agent: Google Antigravity. Phone: OnePlus 13 via USB debugging.
 
+### Install / run Desk (no Gradle needed)
+- Build once (dev machine): `mkdir build\wix311` (an empty placeholder; the jpackage task validates that the dir exists), then
+  `.\gradlew.bat :desk:createDistributable -x :downloadWix -x :unzipWix --offline --no-daemon`.
+  This is a jpackage app image with a bundled Java runtime. On Windows, Compose 1.13 wires the WiX download into `createDistributable`
+  even though the app image does not use WiX. Excluding those tasks and staying offline means nothing is downloaded.
+- Output: `desk\build\compose\binaries\main\app\VaultFlow\`, about 153 MB and 240 files. To run it, start `VaultFlow.exe` in that folder.
+  To "install", copy the whole `VaultFlow` folder anywhere, for example `%LOCALAPPDATA%\Programs\VaultFlow`, and pin the exe.
+  The real profile stays in `%APPDATA%\VaultFlow` (DPAPI-wrapped DB key, H1).
+- Smoke test against a throwaway profile only: `VaultFlow.exe --selftest --profile %TEMP%\vf-smoke --phase 1`.
+- MSI (`:desk:packageMsi`) is **not built**. It needs the WiX toolset, which the Compose plugin would download from the internet.
+  It needs the owner's OK first.
+
 ## 6. Open questions & known issues
 - Gradle wrapper download times out via Java's HttpURLConnection on this network (CDN redirect). Wrapper cache was pre-populated with the SHA-256-verified zip. See [SETUP.md](SETUP.md) for the workaround.
 - Phone may still have release-signed CORE: run `adb uninstall com.vaultflow.core` before debug install (no data yet).

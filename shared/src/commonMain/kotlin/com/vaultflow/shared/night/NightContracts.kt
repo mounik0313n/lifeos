@@ -92,6 +92,50 @@ object NotInstalledReflexTrainer : NightReflexTrainer {
     override suspend fun trainAll(): String? = null
 }
 
+/** Step F result (Slice 9c Judge over structural traces). Counts and codes only, never content. */
+@Serializable
+data class NightJudgeResult(
+    val judged: Int,
+    val rejectedRuns: Int,
+    val undoneRuns: Int,
+    /** `proposed` / `refused:<code>` / `none`. */
+    val fewShot: String,
+    /** brain_versions ids of the candidates this step created (few-shot + Reflex nudges). */
+    val candidates: List<String>,
+    val reflexNudges: Int,
+)
+
+/** Candidates (this node, no gate report yet) waiting for step H, split by whether their gates need the LLM. */
+data class NightPendingGates(val needLlm: Int, val noLlm: Int)
+
+/** Step H result (Slice 9c eval gates + stage machine). */
+@Serializable
+data class NightGatesResult(
+    val gated: Int,
+    val passed: Int,
+    val blocked: Int,
+    /** Planner candidates NOT gated because the LLM was unavailable (kept as candidates, never rejected). */
+    val heldNoLlm: Int,
+    /** `versionId:code` per gated candidate. */
+    val reports: List<String>,
+    /** `versionId:from>to:reason` lines from the stage machine. */
+    val stageChanges: List<String>,
+)
+
+/**
+ * Steps F + H over the Slice 9c self-updating brain (ARCHITECTURE §15). The runtime supplies the real
+ * one (`VaultFlowRuntime.judgeRecentRuns` / `runBrainGates` / `advanceBrainStages`).
+ * Null results = the self-update service cannot be built on this device yet (step is `unavailable`).
+ */
+interface NightSelfUpdate {
+    suspend fun judge(sinceMs: Long): NightJudgeResult?
+
+    suspend fun pendingGates(): NightPendingGates?
+
+    /** Gates every pending candidate (planner ones only when [llmUsable]), then advances stages. */
+    suspend fun evalGates(nowMs: Long, llmUsable: Boolean): NightGatesResult?
+}
+
 /** Lets step D bring the local LLM up for the night (Desk GPU) and put it back afterwards. */
 interface NightBrainSession {
     /** True when the Reader's LLM is usable for this run. */
@@ -156,6 +200,8 @@ class NightWiring(
     val autoWindow: Boolean = false,
     /** Slice 7b: step A2 "sync at night start" (`VaultFlowRuntime.syncNow`). Null = no sync on this device. */
     val syncNow: (suspend (reason: String) -> com.vaultflow.shared.sync.SyncNowReport)? = null,
+    /** Slice 9c: steps F (judge) + H (eval gates). Null = the runtime's own self-update service. */
+    val selfUpdate: NightSelfUpdate? = null,
 )
 
 /** Night window 23:30–05:00 IST and the "which day is tonight" rule. Pure (no clock reads). */

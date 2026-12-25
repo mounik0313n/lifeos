@@ -108,9 +108,9 @@ sealed interface GoodnightResult {
 private data class NightReport(val status: String, val counts: Map<String, Int>, val failed: List<String>)
 
 /**
- * Runs the night DAG as `local_jobs` through [JobRunner]. Every step is deterministic code; the only LLM
- * use is the quarantined Reader inside step D. Unwired pieces report `unavailable`, later-slice slots
- * (F judge, H eval gates) report `not_implemented` — never "done".
+ * Runs the night DAG as `local_jobs` through [JobRunner]. Every step is deterministic code; the LLM is used
+ * only by the quarantined Reader inside step D and by the planner eval suites inside step H (Slice 9c).
+ * Unwired pieces, or a brain that is down, report `unavailable` with a reason — never "done".
  */
 class NightMindRunner(
     private val database: VaultFlowDatabase,
@@ -236,6 +236,48 @@ class NightMindRunner(
         }
     }
 
+    /**
+     * Step F (Slice 9c): the structural Judge over the night day's agent runs (no LLM, no content) →
+     * at most one few-shot candidate (always needs an owner approval card) + Reflex threshold nudges.
+     */
+    private suspend fun nightJudge(day: LocalDate): StepOutcome {
+        val su = wiring.selfUpdate ?: return StepOutcome.Unavailable("self-update brain not wired on this device")
+        val r = su.judge(NightWindow.istDayStartMs(day)) ?: return StepOutcome.Unavailable("self-update brain not ready")
+        return StepOutcome.Done(
+            "judged ${r.judged} run(s) (${r.rejectedRuns} rejected, ${r.undoneRuns} undone); few-shot ${r.fewShot}; " +
+                "${r.reflexNudges} Reflex nudge(s); ${r.candidates.size} candidate(s)",
+            EventCodec.json.encodeToJsonElement(NightJudgeResult.serializer(), r) as JsonObject,
+        )
+    }
+
+    /**
+     * Step H (Slice 9c): eval gates for every pending candidate, then shadow → canary → promote / rollback.
+     * Planner (prompt / few-shot) gates need the LLM: the brain session is acquired only when such a
+     * candidate is pending. If the LLM is down those candidates are HELD (kept as candidates, never
+     * rejected) and the step is `unavailable` with the reason; Reflex gates and stage moves still run.
+     */
+    private suspend fun nightEvalGates(): StepOutcome {
+        val su = wiring.selfUpdate ?: return StepOutcome.Unavailable("self-update brain not wired on this device")
+        val pending = su.pendingGates() ?: return StepOutcome.Unavailable("self-update brain not ready")
+        val session = wiring.brainSession
+        val useSession = pending.needLlm > 0 && session != null
+        val llm = when {
+            pending.needLlm == 0 -> false
+            session != null -> runCatching { session.acquire() }.getOrDefault(false)
+            else -> reader !is UnconfiguredReader
+        }
+        try {
+            val r = su.evalGates(clockNowMs(), llm) ?: return StepOutcome.Unavailable("self-update brain not ready")
+            val summary = "gated ${r.gated} candidate(s): ${r.passed} passed, ${r.blocked} blocked; ${r.stageChanges.size} stage change(s)"
+            if (r.heldNoLlm > 0) {
+                return StepOutcome.Unavailable("brain unavailable: ${r.heldNoLlm} planner candidate(s) held for gates (not rejected); $summary")
+            }
+            return StepOutcome.Done(summary, EventCodec.json.encodeToJsonElement(NightGatesResult.serializer(), r) as JsonObject)
+        } finally {
+            if (useSession) runCatching { session.release() }
+        }
+    }
+
     private suspend fun step(kind: String, day: LocalDate, ctx: NightContext): StepOutcome = when (kind) {
         NightSteps.INGEST -> {
             val recs = ActivityIngest.records(database, day)
@@ -286,12 +328,12 @@ class NightMindRunner(
                 buildJsonObject { put("preview", EventCodec.json.encodeToJsonElement(PlanPreview.serializer(), p)) },
             )
         }
-        NightSteps.JUDGE -> StepOutcome.NotImplemented("judge not implemented (Slice 9c)")
+        NightSteps.JUDGE -> nightJudge(day)
         NightSteps.RETRAIN -> when (val s = wiring.reflexTrainer.trainAll()) {
             null -> StepOutcome.Unavailable("Reflex trainer not configured on this device")
             else -> StepOutcome.Done(s)
         }
-        NightSteps.EVAL_GATES -> StepOutcome.NotImplemented("eval gates not implemented (Slice 9c)")
+        NightSteps.EVAL_GATES -> nightEvalGates()
         NightSteps.BACKUP -> {
             val b = wiring.backup
             if (b == null) {
