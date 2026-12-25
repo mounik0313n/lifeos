@@ -54,3 +54,6 @@ golden.md
 /notes/
 
 golden.md
+
+# Claude Code agent worktrees (local only)
+.claude/worktrees/

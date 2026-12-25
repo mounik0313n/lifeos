@@ -242,4 +242,33 @@ class DateParserTest {
         assertEquals(now + 20_000L, r.epochMs)
         assertTrue(r.hasExplicitTime)
     }
+    // --- Audit #8 / #20: false positives and index-shifting lowercase ---
+    @Test fun dashRangeWithAmPmIsNotADate() {
+        val r = parser.parse("standup 10-11 am", fixedNow)
+        if (r != null) assertTrue(IstTime.toLocalDateTime(r.epochMs).month.ordinal != 10, "10-11 am must not become 10 Nov: $r")
+    }
+
+    @Test fun countRangeIsNotADate() = assertNoMatch("gym 3-4 times")
+
+    @Test fun twentyFourSevenIsNotADate() = assertNoMatch("write 24/7 support doc")
+
+    @Test fun bareSatAndSunAreWords() {
+        assertNoMatch("sat with Rahul about notes")
+        assertNoMatch("buy sun cream")
+    }
+
+    @Test fun satWithOnOrNextIsStillAWeekday() {
+        assertEquals(LocalDateTime(2026, 12, 26, 9, 0).date, parseLocal("call plumber on sat").date)
+        assertEquals(LocalDateTime(2026, 12, 27, 9, 0).date, parseLocal("family lunch next sun").date) // next = coming (default config)
+    }
+
+    @Test fun dashDateWithYearStillParses() =
+        assertEquals(LocalDateTime(2027, 3, 10, 0, 0).date, parseLocal("renew licence 10-03-2027").date)
+
+    @Test fun lengthChangingLowercaseDoesNotCrash() {
+        val (title, r) = parser.parseAndStrip("\u0130\u0130\u0130\u0130\u0130 kal", fixedNow)
+        assertNotNull(r)
+        assertEquals(LocalDateTime(2026, 12, 25, 0, 0).date, IstTime.toLocalDateTime(r.epochMs).date)
+        assertEquals("\u0130\u0130\u0130\u0130\u0130", title)
+    }
 }
