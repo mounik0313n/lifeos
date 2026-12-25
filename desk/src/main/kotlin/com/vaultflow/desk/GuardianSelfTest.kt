@@ -31,6 +31,12 @@ import kotlinx.coroutines.runBlocking
  * ids, codes and timings only.
  */
 fun runGuardianSelfTest(profileDir: File, db: VaultFlowDatabase, nodeId: String): Int = runBlocking {
+    // The loopback fakes need jdk.httpserver. The packaged exe's jlink image leaves that module out on purpose
+    // (no HTTP server code shipped to users), so there the selftest says so and skips instead of crashing.
+    if (!loopbackFakesAvailable()) {
+        println("DESK_SELFTEST_GUARDIAN=SKIP reason=jdk.httpserver_not_in_runtime (test-only loopback fakes; the packaged exe omits it). Run it with :desk:run --args=\"--selftest --phase guardian --profile <temp dir>\"")
+        return@runBlocking 0
+    }
     val results = linkedMapOf<String, Boolean>()
     fun record(name: String, ok: Boolean, detail: String) {
         results[name] = ok
@@ -245,6 +251,10 @@ private fun safeModeDrill(profile: File): Boolean {
     profile.deleteRecursively()
     return c1 != 0 && c2 != 0 && "VF_GUARDIAN_MODE=safe" in third && "VF_GUARDIAN_MODE=normal" in fourth
 }
+
+/** True when `com.sun.net.httpserver` (module jdk.httpserver) is in this runtime; checked before [LoopbackFake] loads. */
+private fun loopbackFakesAvailable(): Boolean = ModuleLayer.boot().findModule("jdk.httpserver").isPresent ||
+    runCatching { Class.forName("com.sun.net.httpserver.HttpServer", false, ClassLoader.getSystemClassLoader()) }.isSuccess
 
 /** Loopback-only stand-ins for llama-server (`/health`, `/completion`) and the embedder (`/health`). */
 private class LoopbackFake private constructor(chat: Boolean) : AutoCloseable {

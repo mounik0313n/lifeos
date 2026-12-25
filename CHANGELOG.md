@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — Desk polish: short sidebar, quieter idle, unusual readings (2026-12-26)
+- Desk sidebar 23 → 7 items + Settings: Now · Plan · Inbox · Ask · Life · Vault · More. Life and More are list pages (every old screen is one click away; ids unchanged, so deep links and selftests still work). More shows the System problem count.
+- Capture box: an unusual health reading ("bp 310/85") is no longer filed as a task silently. The text stays in the box with "looks unusual; nothing saved. Fix the numbers, or press Add again to save it as a task."
+- Idle: the MCP relay and the single-instance focus watcher wait on a directory WatchService instead of waking every 300 / 500 ms (coroutine parks 402 → 113 and sleeps 59 → 0 per 30 s; steady idle 0.008 → 0.005 core). The ~0.10 core seen 60–90 s after start is JIT warm-up of the first start, not a loop.
+- Packaged exe: `--selftest --phase guardian` prints `SKIP` (the test-only loopback fakes need `jdk.httpserver`, which the jlink image leaves out on purpose) instead of crashing; `:desk:run` still runs all 13 checks.
+
 ## Unreleased — Final end-to-end audit fixes (2026-12-26)
 - Guide / "what should I do now" now sees medication doses and ideal-week time slots (the Guide ports were left at no-op defaults after the merge); Close-the-day pins lift the pinned task in next-best-action.
 - Readable export: medications, doses, coach cards and workout logs now count as Health data and stay out unless Health is ticked (they leaked before).

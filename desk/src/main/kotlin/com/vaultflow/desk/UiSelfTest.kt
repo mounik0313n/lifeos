@@ -91,6 +91,8 @@ internal object UiSelfTest {
         Shot("sync", VaultFlowTab.NOW, extraId = DESK_SYNC_ID),
         Shot("dashboard", VaultFlowTab.NOW, extraId = LifeUiPreview.DESK_DASH_ID),
         Shot("my-health", VaultFlowTab.NOW, extraId = HEALTH_DESTINATION_ID), // Health profile + companion
+        Shot("life-hub", VaultFlowTab.NOW, extraId = DESK_HUB_LIFE_ID), // short sidebar: Life hub
+        Shot("more-hub", VaultFlowTab.NOW, extraId = DESK_HUB_MORE_ID), // short sidebar: More hub
         Shot("commandbar", VaultFlowTab.NOW, commandBar = true),
     )
 
@@ -119,6 +121,7 @@ internal object UiSelfTest {
                             clockNowMs = { SyntheticUi.NOW_MS },
                             extraDestinations = previewExtras(),
                             initialExtraId = shot.extraId,
+                            sidebar = DeskNav.layout, // the live Desk sidebar (7 items + Settings)
                         )
                     }
                 }
@@ -160,7 +163,7 @@ internal object UiSelfTest {
         for (lang in listOf("lang-te", "lang-hi").filter { only == null || it == only }) {
             val result = runCatching {
                 val state = SyntheticUi.lang(lang, SyntheticUi.state(VaultFlowTab.NOW))
-                renderPng(WIDTH, HEIGHT) { VaultFlowApp(state = state, onIntent = {}, themeMode = ThemeMode.DARK, clockNowMs = { SyntheticUi.NOW_MS }) }
+                renderPng(WIDTH, HEIGHT) { VaultFlowApp(state = state, onIntent = {}, themeMode = ThemeMode.DARK, clockNowMs = { SyntheticUi.NOW_MS }, sidebar = DeskNav.layout) }
             }
             val png = result.getOrNull()
             val ok = png != null && distinctColours(png) >= MIN_COLOURS
@@ -173,7 +176,9 @@ internal object UiSelfTest {
     }
 
     /** Desk extras with synthetic content (the live app wires the real controller in [DeskApp]). */
-    private fun previewExtras(): List<ExtraDestination> = listOf(
+    private fun previewExtras(): List<ExtraDestination> = previewScreens().let { it + DeskNav.hubs(it.map { d -> d.nav.id }.toSet() + DeskNav.alwaysPresent) }
+
+    private fun previewScreens(): List<ExtraDestination> = listOf(
         workDestination { WorkScreen(SyntheticWork.state(SyntheticUi.NOW_MS), SyntheticUi.NOW_MS, onMute = {}, onUnmute = {}, onReload = {}) },
         scriptsDestination {
             ScriptsScreen(

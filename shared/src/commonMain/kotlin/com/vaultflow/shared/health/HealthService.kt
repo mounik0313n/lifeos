@@ -245,7 +245,7 @@ class HealthService(
     /** Quick-log text ("bp 130/85 vachindi"). NotALog → error `not_a_log` (the caller files it as a capture). */
     suspend fun quickLog(text: String, at: Long = clockNowMs()): HealthOutcome = when (val p = HealthQuickLog.parse(text)) {
         HealthQuickLog.Result.NotALog -> HealthOutcome(error = ERR_NOT_A_LOG)
-        is HealthQuickLog.Result.Implausible -> HealthOutcome(error = "implausible:${p.kind}", message = "That ${VitalKind.label(p.kind).lowercase()} looks like a typo — nothing saved.")
+        is HealthQuickLog.Result.Implausible -> HealthOutcome(error = "implausible:${p.kind}", message = "That ${VitalKind.label(p.kind).let { l -> if (l == "SpO2") l else l.lowercase() }} reading looks unusual; nothing saved.")
         is HealthQuickLog.Result.Readings -> logReadings(p.readings, at)
     }
 

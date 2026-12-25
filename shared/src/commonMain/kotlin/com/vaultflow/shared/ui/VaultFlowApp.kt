@@ -69,7 +69,14 @@ data class ExtraDestination(
     val content: @Composable () -> Unit,
 )
 
-internal const val SETTINGS_ID = "settings"
+const val SETTINGS_ID = "settings"
+
+/**
+ * Platform sidebar layout (Desk): only the [top] ids are drawn, in that order (group labels dropped). Every other
+ * destination stays selectable (hub pages, [LocalVfNavigate], Ctrl K, `initialExtraId`); while one is open the
+ * sidebar highlights its hub from [parentOf], and a hub's count is the sum of its children's counts.
+ */
+data class SidebarLayout(val top: List<String>, val parentOf: Map<String, String> = emptyMap())
 
 /**
  * Root UI. Signature-compatible with the pre-redesign version: [state], [onIntent], [onInputFocused]
@@ -97,6 +104,8 @@ fun VaultFlowApp(
     onThemeChange: (ThemeMode) -> Unit = {},
     /** Onboarding: the 3-minute setup (first run + Settings → Run setup again); null = no setup (screenshots, tests). */
     onboarding: com.vaultflow.shared.ui.onboarding.OnboardingController? = null,
+    /** Desk: a short sidebar with hubs; null = every destination in the sidebar (phone bottom nav, tests). */
+    sidebar: SidebarLayout? = null,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val onboardingState = onboarding?.state?.collectAsState()?.value
@@ -167,14 +176,15 @@ fun VaultFlowApp(
       BoxWithConstraints(Modifier.fillMaxSize()) {
       val compact = maxWidth < COMPACT_MAX_WIDTH
       CompositionLocalProvider(LocalVfCompact provides compact, LocalVfNavigate provides navigate) {
-        val items = navItems(state) + extraDestinations.map { it.nav }
+        val allItems = navItems(state) + extraDestinations.map { it.nav }
+        val items = sidebar?.let { layoutSidebar(it, allItems) } ?: allItems
         val selectedId = extraId ?: state.selectedTab.name
         AppScaffold(
             brand = "VaultFlow",
             brandCaption = "${state.appLabel} · on-device",
             items = items,
             footer = listOf(settings.nav),
-            selectedId = selectedId,
+            selectedId = sidebar?.parentOf?.get(selectedId)?.takeIf { p -> items.any { it.id == p } } ?: selectedId,
             onSelect = navigate,
             statusLine = if (state.dbReady) "Encrypted · on-device" else "Opening vault… (capture queued)",
             statusOk = state.dbReady,
@@ -287,6 +297,13 @@ private fun TabContent(state: VaultFlowUiState, tab: VaultFlowTab, onIntent: (Va
         VaultFlowTab.NIGHT -> NightTab(state.night, onIntent, pack = state.morningPack) // Slice 9b
         VaultFlowTab.HEALTH -> GuardianTab(state, onIntent) // H2
     }
+}
+
+/** The [SidebarLayout.top] items in order, without group labels; a hub's count = the sum of its children's counts. */
+internal fun layoutSidebar(layout: SidebarLayout, all: List<NavItem>): List<NavItem> = layout.top.mapNotNull { id ->
+    val item = all.firstOrNull { it.id == id } ?: return@mapNotNull null
+    val childCounts = layout.parentOf.filterValues { it == id }.keys.mapNotNull { child -> all.firstOrNull { it.id == child }?.count }
+    item.copy(group = null, count = if (childCounts.isEmpty()) item.count else (childCounts.sum() + (item.count ?: 0)).takeIf { it > 0 })
 }
 
 private fun showsCapture(tab: VaultFlowTab): Boolean = tab == VaultFlowTab.NOW || tab == VaultFlowTab.INBOX ||

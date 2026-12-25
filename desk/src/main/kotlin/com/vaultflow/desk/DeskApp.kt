@@ -133,8 +133,8 @@ internal fun ApplicationScope.DeskApp(
     val extras = remember(controller, voice, sync, security, skills, health) {
         buildList {
             // Wave 2 dashboard (shared) + health / money / work-life tiles (final audit 2026-12-26: feeds were never passed).
-            add(dashboardDestination("desk-dashboard", "Desk", "desk-life", feeds = { controller.life?.let { CompanionDashboardFeeds.all(it) { workLifeRef.get() } }.orEmpty() }) { controller.life })
-            add(lifeDestination("desk-life", "Desk") { controller.life }) // Life areas + Coach (shared LifeScreenHost)
+            add(dashboardDestination(LifeUiPreview.DESK_DASH_ID, "Desk", DESK_LIFE_ID, feeds = { controller.life?.let { CompanionDashboardFeeds.all(it) { workLifeRef.get() } }.orEmpty() }) { controller.life })
+            add(lifeDestination(DESK_LIFE_ID, "Desk") { controller.life }) // Life areas + Coach (shared LifeScreenHost)
             add(workDestination { WorkPanel(controller) })
             add(healthDestination { HealthPanel(health) }) // Health profile + companion
             add(scriptsDestination { ScriptsPanel(controller) }) // Slice 8d
@@ -170,6 +170,8 @@ internal fun ApplicationScope.DeskApp(
                     ) { VoicePanel(voice) },
                 )
             }
+            // Short sidebar: Life + More hub pages list everything above (ids unchanged).
+            addAll(DeskNav.hubs(map { it.nav.id }.toSet() + DeskNav.alwaysPresent))
         }
     }
 
@@ -194,6 +196,7 @@ internal fun ApplicationScope.DeskApp(
                 initialTheme = remember { deskThemeMode(controller) },
                 onThemeChange = { controller.saveTheme(it.name.lowercase()) },
                 onboarding = onboarding,
+                sidebar = DeskNav.layout,
                 topBarActions = {
                     if (state.guardian.safeMode) VfChip("Safe mode", tone = Tone.DANGER, icon = VfIcons.Shield) // H2
                     if (voice != null) {

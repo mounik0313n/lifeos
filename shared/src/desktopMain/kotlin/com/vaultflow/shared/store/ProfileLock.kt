@@ -6,14 +6,18 @@ import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.channels.FileLock
 import java.nio.channels.OverlappingFileLockException
+import java.nio.file.ClosedWatchServiceException
+import java.nio.file.FileSystems
 import java.nio.file.StandardOpenOption
+import java.nio.file.StandardWatchEventKinds
+import java.util.concurrent.TimeUnit
 
 /**
  * One Desk process per profile (QA-05, docs/plans/desk-ux-fix.md §1). Holds an OS file lock
  * (`FileChannel.tryLock`) on `<profile>/.lock` for the life of the process; the OS drops it on exit or kill -9,
  * so a crash never leaves a stale lock. A second launch gets `null` from [tryAcquire], drops a
  * `<profile>/.focus-request` file (no sockets: Desk opens no listener) and exits; the first instance polls for
- * that file and brings its window to front.
+ * that file (directory WatchService, no 500 ms polling) and brings its window to front.
  */
 class ProfileLock private constructor(
     private val channel: FileChannel,
@@ -22,17 +26,32 @@ class ProfileLock private constructor(
 ) : AutoCloseable {
     @Volatile private var watcher: Thread? = null
 
-    /** Polls for focus requests from later launches; [onRequest] runs on a daemon thread. */
-    fun watchFocusRequests(intervalMs: Long = 500, onRequest: () -> Unit) {
+    /**
+     * Watches for focus requests from later launches; [onRequest] runs on a daemon thread. Idle cost: the thread
+     * blocks on a directory WatchService (woken only by file creations in the profile dir) and re-checks every
+     * [intervalMs] as a fallback, instead of waking twice a second.
+     */
+    fun watchFocusRequests(intervalMs: Long = 5_000, onRequest: () -> Unit) {
         val f = File(profileDir, FOCUS_FILE)
         watcher = Thread({
-            while (!Thread.currentThread().isInterrupted) {
-                if (f.exists() && f.delete()) runCatching(onRequest)
-                try {
-                    Thread.sleep(intervalMs)
-                } catch (_: InterruptedException) {
-                    return@Thread
+            val watch = runCatching {
+                FileSystems.getDefault().newWatchService().also { profileDir.toPath().register(it, StandardWatchEventKinds.ENTRY_CREATE) }
+            }.getOrNull()
+            try {
+                while (!Thread.currentThread().isInterrupted) {
+                    if (f.exists() && f.delete()) runCatching(onRequest)
+                    if (watch != null) {
+                        watch.poll(intervalMs, TimeUnit.MILLISECONDS)?.let { key -> key.pollEvents(); key.reset() }
+                    } else {
+                        Thread.sleep(FALLBACK_POLL_MS)
+                    }
                 }
+            } catch (_: InterruptedException) {
+                // close()
+            } catch (_: ClosedWatchServiceException) {
+                // close()
+            } finally {
+                runCatching { watch?.close() }
             }
         }, "vf-focus-request").apply {
             isDaemon = true
@@ -51,6 +70,7 @@ class ProfileLock private constructor(
     companion object {
         const val LOCK_FILE = ".lock"
         const val FOCUS_FILE = ".focus-request"
+        private const val FALLBACK_POLL_MS = 500L
 
         /** The lock, or null when another process (or this one) already holds it for [profileDir]. */
         fun tryAcquire(profileDir: File): ProfileLock? {

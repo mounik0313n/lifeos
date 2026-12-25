@@ -75,7 +75,12 @@ class FinalAuditIntegrationTest {
         assertTrue(items().isEmpty(), "no log became a task: ${items()}")
 
         // Ordinary captures still become items (nothing above claims them).
-        for (t in listOf("buy milk", "call doctor about bp tomorrow", "pay rent", "milk", "order biryani tonight", "bp 310/85")) submit(t)
+        for (t in listOf("buy milk", "call doctor about bp tomorrow", "pay rent", "milk", "order biryani tonight")) submit(t)
+        // Typo "bp 310/85": first Add asks (text stays in the box, nothing stored); Add again saves it as a task.
+        submit("bp 310/85")
+        assertEquals(5, items().size, items().toString())
+        assertEquals("bp 310/85", runtime.uiState.value.captureInput)
+        submit("bp 310/85")
         assertEquals(1, db.healthQueries.selectAllHealthRecords().executeAsList().count { it.deleted == 0L }, "no new vital from tasks / typos")
         assertEquals(1, db.lifeQueries.selectAllLifeLogs().executeAsList().count { it.deleted == 0L })
         assertEquals(2, db.lifeQueries.selectAllFoodLogs().executeAsList().count { it.deleted == 0L }, "no new food row from 'buy milk' / 'milk'")

@@ -29,6 +29,9 @@ class VaultFlowIntentHandler(
 ) {
     private val askHandler = AskIntentHandler(runtime, scope)
 
+    /** An unusual health reading ("bp 310/85") we refused once; submitting the same text again saves it as a task. */
+    private var unusualReading: String? = null
+
     /** Returns the launched job (if any) so tests can await it. */
     fun handle(intent: VaultFlowIntent): Job? {
         val state = runtime.uiState.value
@@ -138,13 +141,27 @@ class VaultFlowIntentHandler(
         if (raw.isEmpty()) return null
         val startNs = intent.submitStartNs ?: nanoTime()
         runtime.updateUi { it.copy(captureInput = "") }
+        val confirmedTask = raw == unusualReading
+        unusualReading = null
         return scope.launch {
-            val vital = healthQuickLog?.invoke(raw)?.takeIf { it.ok && it.eventIds.isNotEmpty() }
+            val health = if (confirmedTask) null else healthQuickLog?.invoke(raw)
+            if (health?.error?.startsWith(UNUSUAL_PREFIX) == true) {
+                // Never stored as a vital, never silently turned into a task: the text goes back in the box with a choice.
+                unusualReading = raw
+                runtime.updateUi {
+                    it.copy(
+                        captureInput = it.captureInput.ifEmpty { raw },
+                        undoPrompt = UndoPrompt(Id("unusual-reading"), unusualMessage(health.message), lifeLog = true),
+                    )
+                }
+                return@launch
+            }
+            val vital = health?.takeIf { it.ok && it.eventIds.isNotEmpty() }
             if (vital != null) {
                 runtime.updateUi { it.copy(plan = it.plan.copy(undo = PlanUndoPrompt(vital.eventIds.first(), vital.message ?: "Logged", vital.eventIds.drop(1)))) }
                 return@launch
             }
-            val logged = lifeRoute()?.let { r -> runCatching { r.tryLog(raw) }.getOrNull() }
+            val logged = if (confirmedTask) null else lifeRoute()?.let { r -> runCatching { r.tryLog(raw) }.getOrNull() }
             if (logged != null) {
                 runtime.updateUi { it.copy(undoPrompt = UndoPrompt(Id("life-log"), logged.message, lifeLog = true, lifeEventIds = logged.eventIds)) }
                 runtime.refreshState()
@@ -165,5 +182,12 @@ class VaultFlowIntentHandler(
                 )
             }
         }
+    }
+
+    private companion object {
+        const val UNUSUAL_PREFIX = "implausible:"
+
+        fun unusualMessage(healthMessage: String?): String =
+            (healthMessage ?: "That reading looks unusual; nothing saved.") + " Fix the numbers, or press Add again to save it as a task."
     }
 }

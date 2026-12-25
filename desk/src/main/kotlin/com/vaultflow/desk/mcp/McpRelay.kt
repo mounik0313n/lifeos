@@ -5,8 +5,13 @@ import com.vaultflow.shared.mcp.McpCallResult
 import com.vaultflow.shared.mcp.McpCodec
 import com.vaultflow.shared.store.DbState
 import java.io.File
+import java.nio.file.FileSystems
+import java.nio.file.StandardWatchEventKinds
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -64,12 +69,28 @@ internal object McpRelay {
     ) {
         private val dir = File(profileDir, DIR)
 
+        /**
+         * Idle cost: blocks on a WatchService for the relay dir (woken by a new `.req`, re-checked every
+         * [IDLE_RECHECK_MS]) instead of listing the directory every 300 ms. Falls back to polling if watching fails.
+         */
         fun start(scope: CoroutineScope) {
             if (!WindowsDpapi.available) return
-            scope.launch {
-                while (isActive) {
-                    runCatching { pollOnce() }
-                    delay(SERVER_POLL_MS)
+            scope.launch(Dispatchers.IO) {
+                dir.mkdirs()
+                val watch = runCatching {
+                    FileSystems.getDefault().newWatchService().also { dir.toPath().register(it, StandardWatchEventKinds.ENTRY_CREATE) }
+                }.getOrNull()
+                try {
+                    while (isActive) {
+                        runCatching { pollOnce() }
+                        if (watch == null) {
+                            delay(SERVER_POLL_MS)
+                        } else {
+                            runInterruptible { watch.poll(IDLE_RECHECK_MS, TimeUnit.MILLISECONDS) }?.let { key -> key.pollEvents(); key.reset() }
+                        }
+                    }
+                } finally {
+                    runCatching { watch?.close() }
                 }
             }
         }
@@ -103,5 +124,6 @@ internal object McpRelay {
 
     private const val POLL_MS = 100L
     private const val SERVER_POLL_MS = 300L
+    private const val IDLE_RECHECK_MS = 5_000L
     private const val STALE_MS = 60_000L
 }
