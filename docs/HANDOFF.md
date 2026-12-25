@@ -49,10 +49,21 @@ and life. Runs only on the owner's devices: OnePlus 13 (Android), Windows laptop
 - docs/SIGNING.md — release signing instructions (deferred until H3)
 
 ## 4. Current status
-- Done: setup (spec, rules, build plan, milestones); Slice 1 Project skeleton (`8d7381e`); Slice 1.1 Hardening (`37fcb50`); Plan realignment v2 (docs only); Slice 2 Event core
-- In progress: Slice 3+4 Capture → item → Now screen + Reminders (**HOST-DONE, PHONE-PENDING**)
-- Next: Slice 3+4 phone test session (`docs/PHONE_TESTS.md`), then Slice 5a+5b Planning inputs + Day planner (ask owner for day profile first)
-- Blocked / waiting on owner: Slice 3+4 phone test session; MacBook iOS compile (**blocked: needs macOS**)
+- Done (committed & pushed to `main`, `check --rerun-tasks` green, 139/139 tasks, config cache reused):
+  - Slice 1 Project skeleton (`8d7381e`)
+  - Slice 1.1 Hardening (`37fcb50`)
+  - Slice 2 Event core (`4d467a6`)
+  - Slice 3+4 Capture + Now/Inbox UI + Reminders + Direct Boot + Automation (`ea0ebe9`, `69d5585`, `f285fca`, `39856c0`, `7129d2d`, `36824a9`, `23a175d`, `982f93d`, `ba13d6c`) — **HOST-DONE, DEVICE-PENDING** (re-verify on phone with `scripts/test-all.ps1`)
+  - Slice 5a+5b Planning inputs + Day planner (`68d9445`) — **HOST-DONE** (12/12 golden-day tests, owner defaults applied)
+  - Slice 6 Desk + WorkSensor (`68d9445`) — **HOST-DONE, DEVICE-PENDING** (pure engine + SHA-256 private title hashing + 3/day drift budget; OS hotkey/foreground JNA hook pending)
+  - Slice 7 Sync protocol + 2-node simulation (`07a2ca3`) — **HOST-DONE, OWNER/DEVICE-PENDING** (Noise `XXpsk3_25519_ChaChaPoly_BLAKE2s` vectors, ZXing QR, `androidLink` `PipeService`, and LAN two-device test pending)
+  - Slice 8b Plan DSL + Capability Policy + 105-case Safety Suite (`07a2ca3`) — **HOST-DONE** (100% Ask/Deny, provenance laundering blocked)
+- Next resume point: **Slice 8a** (`LlmExecutor` + `FakeLlmExecutor` + pinned `models.json` schema in `C:\Dev\lifeos-models\`), then **8c → 9a → 9b → 9c → 10 → H1 → H2 → H4** (skip **H3**, needs owner keystore passwords).
+- Blocked / waiting on owner:
+  - Phone re-run command when plugged in: `.\gradlew.bat :androidCore:installDebug --no-daemon; powershell -ExecutionPolicy Bypass -File scripts/test-all.ps1`
+  - Slice 7 crypto/QR approval (Noise `XXpsk3` lib + ZXing core)
+  - Slice 8a/9a/10 model selection/login (Gemma license acceptance if gated)
+  - MacBook iOS compile (**blocked: needs macOS**)
 
 ## 5. Environment
 - Windows laptop, repo at C:\Dev\lifeos (NOT OneDrive). JDK 21 (Temurin).
