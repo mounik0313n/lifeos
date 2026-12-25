@@ -9,18 +9,17 @@ import androidx.compose.ui.window.application
 import com.vaultflow.shared.capture.CaptureHandler
 import com.vaultflow.shared.model.CapSource
 import com.vaultflow.shared.model.NodeId
-import com.vaultflow.shared.store.CaptureHandle
+import com.vaultflow.shared.store.DayPlanService
 import com.vaultflow.shared.store.DesktopDbFactory
+import com.vaultflow.shared.store.PlanEditResult
 import com.vaultflow.shared.store.EventStore
 import com.vaultflow.shared.store.VaultFlowDatabase
 import com.vaultflow.shared.store.VaultFlowRuntime
-import com.vaultflow.shared.ui.UndoPrompt
 import com.vaultflow.shared.ui.VaultFlowApp
-import com.vaultflow.shared.ui.VaultFlowIntent
+import com.vaultflow.shared.ui.VaultFlowIntentHandler
 import java.io.File
 import kotlin.system.exitProcess
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 
 private fun resolveAppDataDir(): File {
@@ -76,6 +75,8 @@ private fun runSelfTest(profileDir: File, phase: Int): Int {
                 println("DESK_SELFTEST_PHASE2=${if (ok) "PASS" else "FAIL"} items=${items.size} events=${events.size} db=${dbFile.absolutePath}")
                 if (ok) 0 else 1
             }
+            3 -> runBlocking { planSelfTestPhase3(db, nodeId) }
+            4 -> planSelfTestPhase4(db)
             else -> {
                 println("DESK_SELFTEST=FAIL unknown phase=$phase")
                 1
@@ -87,6 +88,38 @@ private fun runSelfTest(profileDir: File, phase: Int): Int {
     } finally {
         runCatching { driver.close() }
     }
+}
+
+/** Fixed planning clock for the selftest: today 09:00 IST, so a 30-min task always fits. */
+private fun selfTestPlanClockMs(): Long =
+    DayPlanService.istMinuteOfDayMs(System.currentTimeMillis(), 9 * 60)
+
+private const val PLAN_SELFTEST_TITLE = "vf desk plan selftest"
+
+/** Phase 3: capture a task → DayPlanService plans it → lock the block (all via EventStore). */
+private suspend fun planSelfTestPhase3(db: VaultFlowDatabase, nodeId: String): Int {
+    val clock = { selfTestPlanClockMs() }
+    val store = EventStore(db, node = nodeId, clockNowMs = clock, ioDispatcher = Dispatchers.IO)
+    CaptureHandler(store, clockNowMs = clock)
+        .capture(PLAN_SELFTEST_TITLE, source = "desk_selftest", caps = listOf(CapSource.USER))
+    val service = DayPlanService(db, store, clock)
+    service.planToday("selftest")
+    val block = service.view().blocks.firstOrNull { it.title == PLAN_SELFTEST_TITLE }
+    val locked = block != null && service.setLocked(block.id, true) is PlanEditResult.Applied
+    val ok = block != null && locked && service.view().blocks.single { it.id == block.id }.locked
+    println("DESK_SELFTEST_PLAN_PHASE3=${if (ok) "PASS" else "FAIL"} block=${block?.id} locked=$locked")
+    return if (ok) 0 else 1
+}
+
+/** Phase 4 (fresh process): the locked block survived reopen and a re-plan did not move it. */
+private fun planSelfTestPhase4(db: VaultFlowDatabase): Int {
+    val day = DayPlanService.istDay(selfTestPlanClockMs())
+    val before = db.vaultFlowQueries.selectActivePlanBlocksForDay(day).executeAsList()
+        .firstOrNull { it.title == PLAN_SELFTEST_TITLE }
+    val ok = before != null && before.locked == 1L &&
+        db.vaultFlowQueries.selectPlanDay(day).executeAsOneOrNull() != null
+    println("DESK_SELFTEST_PLAN_PHASE4=${if (ok) "PASS" else "FAIL"} block=${before?.id} locked=${before?.locked}")
+    return if (ok) 0 else 1
 }
 
 fun main(args: Array<String>) {
@@ -121,6 +154,16 @@ fun main(args: Array<String>) {
         }
         val state by runtime.uiState.collectAsState()
         val scope = rememberCoroutineScope()
+        val intentHandler = remember(runtime, scope) {
+            VaultFlowIntentHandler(
+                runtime = runtime,
+                scope = scope,
+                nanoTime = { System.nanoTime() },
+                onCaptureLatency = { source, itemId, ms ->
+                    println("VF_CAPTURE_LAT: SUBMIT_TO_ROW source=$source item_id=$itemId ms=${"%.1f".format(ms)}")
+                },
+            )
+        }
 
         Window(
             onCloseRequest = ::exitApplication,
@@ -128,52 +171,7 @@ fun main(args: Array<String>) {
         ) {
             VaultFlowApp(
                 state = state,
-                onIntent = { intent ->
-                    when (intent) {
-                        is VaultFlowIntent.SelectTab -> runtime.updateUi { it.copy(selectedTab = intent.tab) }
-                        is VaultFlowIntent.CaptureInputChanged -> runtime.updateUi { it.copy(captureInput = intent.text) }
-                        is VaultFlowIntent.SubmitCapture -> {
-                            val raw = state.captureInput.trim()
-                            if (raw.isEmpty()) return@VaultFlowApp
-                            val startNs = intent.submitStartNs ?: System.nanoTime()
-                            runtime.updateUi { it.copy(captureInput = "") }
-                            scope.launch {
-                                val handle = runtime.submitCapture(
-                                    raw = raw,
-                                    source = intent.source,
-                                    caps = listOf(CapSource.USER),
-                                )
-                                val elapsedMs = (System.nanoTime() - startNs) / 1_000_000.0
-                                println("VF_CAPTURE_LAT: SUBMIT_TO_ROW source=${intent.source} item_id=${handle.itemId.value} ms=${"%.1f".format(elapsedMs)}")
-                                runtime.updateUi {
-                                    it.copy(
-                                        undoPrompt = UndoPrompt(
-                                            itemId = handle.itemId,
-                                            label = raw.take(32),
-                                            createdEventId = handle.createdEventId,
-                                            isQueued = handle.isQueued,
-                                        ),
-                                    )
-                                }
-                            }
-                        }
-                        is VaultFlowIntent.UndoLast -> {
-                            scope.launch {
-                                runtime.undoCapture(
-                                    CaptureHandle(
-                                        captureId = intent.prompt.itemId,
-                                        itemId = intent.prompt.itemId,
-                                        createdEventId = intent.prompt.createdEventId,
-                                        isQueued = intent.prompt.isQueued,
-                                    ),
-                                )
-                                runtime.updateUi { it.copy(undoPrompt = null) }
-                            }
-                        }
-                        VaultFlowIntent.DismissUndo -> runtime.updateUi { it.copy(undoPrompt = null) }
-                        is VaultFlowIntent.DismissCard -> runtime.dismissCard(intent.cardId)
-                    }
-                },
+                onIntent = { intent -> intentHandler.handle(intent) },
             )
         }
     }

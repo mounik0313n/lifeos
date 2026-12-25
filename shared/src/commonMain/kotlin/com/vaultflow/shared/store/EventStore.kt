@@ -5,15 +5,21 @@ import com.vaultflow.shared.events.ActionQueuedPayload
 import com.vaultflow.shared.events.ActionRejectedPayload
 import com.vaultflow.shared.events.AgentRunRecordedPayload
 import com.vaultflow.shared.events.CaptureReceivedPayload
+import com.vaultflow.shared.events.CheckinRecordedPayload
 import com.vaultflow.shared.events.ChainVerificationResult
 import com.vaultflow.shared.events.Event
 import com.vaultflow.shared.events.EventCodec
 import com.vaultflow.shared.events.EventHasher
 import com.vaultflow.shared.events.EventPayload
+import com.vaultflow.shared.events.FieldChange
+import com.vaultflow.shared.events.FixedEventCreatedPayload
+import com.vaultflow.shared.events.FixedEventDeletedPayload
 import com.vaultflow.shared.events.IrreversiblePayload
 import com.vaultflow.shared.events.ItemCreatedPayload
 import com.vaultflow.shared.events.ItemDeletedPayload
 import com.vaultflow.shared.events.ItemUpdatedPayload
+import com.vaultflow.shared.events.PlanBlockUpdatedPayload
+import com.vaultflow.shared.events.PlanProposedPayload
 import com.vaultflow.shared.events.RawEventRecord
 import com.vaultflow.shared.events.ReminderCancelledPayload
 import com.vaultflow.shared.events.ReminderFiredPayload
@@ -387,6 +393,62 @@ class EventStore(
                     latencyMs = cmd.latencyMs,
                 ),
             )
+            is Command.ProposePlan -> writeEvent(
+                nowMs = nowMs,
+                entity = ENTITY_PLAN_DAY,
+                entityId = Id("plan:${cmd.day}"),
+                actor = actor,
+                caps = cmd.caps,
+                undoOf = null,
+                sagaId = sagaId,
+                payload = PlanProposedPayload(
+                    day = cmd.day,
+                    trigger = cmd.trigger,
+                    blocks = cmd.blocks,
+                    supersededBlockIds = cmd.supersededBlockIds,
+                    notToday = cmd.notToday,
+                ),
+            )
+            is Command.UpdatePlanBlock -> writeEvent(
+                nowMs = nowMs,
+                entity = ENTITY_PLAN_BLOCK,
+                entityId = Id(cmd.blockId),
+                actor = actor,
+                caps = cmd.caps,
+                undoOf = null,
+                sagaId = sagaId,
+                payload = PlanBlockUpdatedPayload(cmd.changes),
+            )
+            is Command.CreateFixedEvent -> writeEvent(
+                nowMs = nowMs,
+                entity = ENTITY_FIXED_EVENT,
+                entityId = cmd.fixedEventId,
+                actor = actor,
+                caps = cmd.caps,
+                undoOf = null,
+                sagaId = sagaId,
+                payload = FixedEventCreatedPayload(cmd.snapshot),
+            )
+            is Command.DeleteFixedEvent -> writeEvent(
+                nowMs = nowMs,
+                entity = ENTITY_FIXED_EVENT,
+                entityId = cmd.fixedEventId,
+                actor = actor,
+                caps = cmd.caps,
+                undoOf = null,
+                sagaId = sagaId,
+                payload = FixedEventDeletedPayload(cmd.snapshot),
+            )
+            is Command.RecordCheckin -> writeEvent(
+                nowMs = nowMs,
+                entity = ENTITY_CHECKIN,
+                entityId = cmd.checkinId,
+                actor = actor,
+                caps = cmd.caps,
+                undoOf = null,
+                sagaId = sagaId,
+                payload = CheckinRecordedPayload(kind = cmd.kind, value = cmd.value, at = cmd.at),
+            )
             is Command.Undo -> appendUndoInTx(cmd.targetEventId, actor, sagaId, nowMs)
         }
     }
@@ -410,11 +472,20 @@ class EventStore(
             return AppendOutcome.Refused("Undo window (30 days) expired for ${targetEventId.value}")
         }
 
-        // Conflict check for ItemUpdated: current field value must equal event.after
+        // Conflict check for per-field updates: current field value must equal event.after
         val payload = targetEvent.payload
-        if (payload is ItemUpdatedPayload) {
-            for ((field, change) in payload.changes) {
-                val currentValue = projector.getItemFieldValue(targetEvent.entityId.value, field)
+        val fieldChanges: Map<String, FieldChange>? = when (payload) {
+            is ItemUpdatedPayload -> payload.changes
+            is PlanBlockUpdatedPayload -> payload.changes
+            else -> null
+        }
+        if (fieldChanges != null) {
+            for ((field, change) in fieldChanges) {
+                val currentValue = if (payload is PlanBlockUpdatedPayload) {
+                    projector.getPlanBlockFieldValue(targetEvent.entityId.value, field)
+                } else {
+                    projector.getItemFieldValue(targetEvent.entityId.value, field)
+                }
                 if (!jsonValuesEqual(currentValue, change.after)) {
                     val warningId = Id.uuidv7(nowMs)
                     queries.insertWarningIfAbsent(
@@ -620,5 +691,9 @@ class EventStore(
         const val ENTITY_ACTION = "action"
         const val ENTITY_AGENT_RUN = "agent_run"
         const val ENTITY_SYNC = "sync"
+        const val ENTITY_PLAN_DAY = "plan_day"
+        const val ENTITY_PLAN_BLOCK = "plan_block"
+        const val ENTITY_FIXED_EVENT = "fixed_event"
+        const val ENTITY_CHECKIN = "checkin"
     }
 }

@@ -15,12 +15,8 @@ import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.vaultflow.shared.capture.LaunchIntentSanitizer
-import com.vaultflow.shared.model.CapSource
-import com.vaultflow.shared.store.CaptureHandle
-import com.vaultflow.shared.ui.UndoPrompt
 import com.vaultflow.shared.ui.VaultFlowApp
-import com.vaultflow.shared.ui.VaultFlowIntent
-import kotlinx.coroutines.launch
+import com.vaultflow.shared.ui.VaultFlowIntentHandler
 
 class MainActivity : ComponentActivity() {
     private val app get() = application as VaultFlowApplication
@@ -28,6 +24,18 @@ class MainActivity : ComponentActivity() {
     private var pendingTapStartNs: Long? = null
     private var pendingTapSource: String = "launcher"
     private var pendingTapMode: String = "cold"
+
+    private val intentHandler by lazy {
+        VaultFlowIntentHandler(
+            runtime = runtime,
+            scope = lifecycleScope,
+            nanoTime = { SystemClock.elapsedRealtimeNanos() },
+            onCaptureLatency = { source, itemId, ms ->
+                app.latencyBuffer.record(LatencySample(kind = "SUBMIT_TO_ROW", source = source, itemId = itemId, ms = ms))
+                Log.i(TAG_LAT, "SUBMIT_TO_ROW source=$source item_id=$itemId ms=${"%.1f".format(ms)}")
+            },
+        )
+    }
 
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* handled gracefully */ }
@@ -42,7 +50,7 @@ class MainActivity : ComponentActivity() {
             val state by runtime.uiState.collectAsState()
             VaultFlowApp(
                 state = state,
-                onIntent = { uiIntent -> handleUiIntent(uiIntent, state.captureInput) },
+                onIntent = { uiIntent -> intentHandler.handle(uiIntent) },
                 onInputFocused = {
                     val startNs = pendingTapStartNs
                     if (startNs != null) {
@@ -97,64 +105,6 @@ class MainActivity : ComponentActivity() {
             pendingTapSource = intent.getStringExtra(LaunchIntentSanitizer.EXTRA_SOURCE) ?: "shortcut"
             pendingTapMode = mode
             runtime.updateUi { it.copy(focusCaptureNonce = it.focusCaptureNonce + 1) }
-        }
-    }
-
-    private fun handleUiIntent(intent: VaultFlowIntent, currentInput: String) {
-        when (intent) {
-            is VaultFlowIntent.SelectTab -> runtime.updateUi { it.copy(selectedTab = intent.tab) }
-            is VaultFlowIntent.CaptureInputChanged -> runtime.updateUi { it.copy(captureInput = intent.text) }
-            is VaultFlowIntent.SubmitCapture -> {
-                val raw = currentInput.trim()
-                if (raw.isEmpty()) return
-                val startNs = intent.submitStartNs ?: SystemClock.elapsedRealtimeNanos()
-                runtime.updateUi { it.copy(captureInput = "") }
-                lifecycleScope.launch {
-                    val handle = runtime.submitCapture(
-                        raw = raw,
-                        source = intent.source,
-                        caps = listOf(CapSource.USER),
-                    )
-                    val ms = (SystemClock.elapsedRealtimeNanos() - startNs) / 1_000_000.0
-                    app.latencyBuffer.record(
-                        LatencySample(
-                            kind = "SUBMIT_TO_ROW",
-                            source = intent.source,
-                            itemId = handle.itemId.value,
-                            ms = ms,
-                        ),
-                    )
-                    Log.i(
-                        TAG_LAT,
-                        "SUBMIT_TO_ROW source=${intent.source} item_id=${handle.itemId.value} ms=${"%.1f".format(ms)}",
-                    )
-                    runtime.updateUi {
-                        it.copy(
-                            undoPrompt = UndoPrompt(
-                                itemId = handle.itemId,
-                                label = raw.take(32),
-                                createdEventId = handle.createdEventId,
-                                isQueued = handle.isQueued,
-                            ),
-                        )
-                    }
-                }
-            }
-            is VaultFlowIntent.UndoLast -> {
-                lifecycleScope.launch {
-                    runtime.undoCapture(
-                        CaptureHandle(
-                            captureId = intent.prompt.itemId,
-                            itemId = intent.prompt.itemId,
-                            createdEventId = intent.prompt.createdEventId,
-                            isQueued = intent.prompt.isQueued,
-                        ),
-                    )
-                    runtime.updateUi { it.copy(undoPrompt = null) }
-                }
-            }
-            VaultFlowIntent.DismissUndo -> runtime.updateUi { it.copy(undoPrompt = null) }
-            is VaultFlowIntent.DismissCard -> runtime.dismissCard(intent.cardId)
         }
     }
 

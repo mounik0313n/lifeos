@@ -373,3 +373,61 @@ Template:
 | Wired into `VaultFlowRuntime` (`SyncSession` removed from `wiring-allowlist.txt`) | `VaultFlowRuntime.kt`, `wiring-allowlist.txt` | `:verifyWiring` | `PARTIAL` — `VaultFlowRuntime` constructs `SyncSession` and exposes `getSyncSession()`, but no composition root (`androidCore`, `androidLink`, `desk`) calls it; Noise and TCP transport are reachable only from tests; no sync triggers (15m / debounced write / night start) |
 | ZXing QR camera scan + NSD `_vaultflow._tcp` live discovery + phone↔laptop Wi-Fi test | — | — | `DEVICE-PENDING` |
 - Status correction (before commit): Slice 7 stays **PARTIAL**. `verifyWiring` passes because `VaultFlowRuntime` constructs `SyncSession`, not because any app runs sync; the guard proves construction, not use. Remaining: real `PipeService` byte pipe + NSD `_vaultflow._tcp`, CORE `SyncBridgeClient`, Desk LAN listener wired into `desk` `main`, sync triggers, ZXing QR pairing, phone↔laptop LAN test.
+
+
+## Slice 5b (Plan tab) — DayPlanner wired to a real Plan tab  ·  2026-12-25 13:38 IST  ·  PARTIAL
+Plan: `docs/plans/slice-5b-plan-tab.md` (owner-approved 2026-12-25 with Q1–Q4 = recommended answers).
+- Built:
+  - Event-sourced planning: `plan.proposed` (Irreversible), `plan.block.updated` (Undoable, per-field before/after), `fixed.created`/`fixed.deleted` (Undoable), `checkin.recorded` (Irreversible). New commands `ProposePlan`, `UpdatePlanBlock`, `CreateFixedEvent`, `DeleteFixedEvent`, `RecordCheckin`, all through `EventStore.append()`.
+  - Read models: `plan_blocks` (+`title`, `field_hlc`, `deleted`), new `plan_days`, `fixed_events`, `checkins`. Migration `2.sqm` (schema v2 → v3, additive only). `PlanProjector` does per-field LWW by HLC with tombstones; `Projector.apply` `when` is now exhaustive (no `else`).
+  - `DayPlanService`: read models → `DayPlanner` → events. Task blocks only (fixed events stay in `fixed_events`); never supersedes locked or started blocks; unchanged re-plan appends nothing; move snaps to 15 min, rejects past / outside-day / overlap / deadline, and locks the moved block.
+  - `DayPlanner` fixes: a started unlocked block is immovable; only deep-work (`energyNeed >= 4`) immovable blocks count toward the 240-min cap; `DayProfile.defaultEstimateMin = 30` for tasks without an estimate.
+  - Shared Compose `PlanTab`: 06:30–22:30 IST timeline on a 15-min grid, tap-to-select (Lock/Unlock, −15/+15), long-press drag, fixed events (add HH:mm / remove), energy 1–5, Re-plan, "Not today" with plain reasons, undo snackbar.
+  - `VaultFlowIntentHandler` (commonMain) now handles every intent; `MainActivity` (176 → 126 lines) and Desk `Main.kt` just forward to it.
+  - Re-plan triggers: Re-plan button, first open of the Plan tab for a day, fixed event added/removed, energy check-in ≤ 2.
+- Scope table:
+| Bullet | Files | Tests | Status |
+|---|---|---|---|
+| Plan tab: timeline, blocks, "Not today" with reasons | `PlanTab.kt`, `VaultFlowApp.kt`, `VaultFlowModels.kt`, `PlanMessages.kt` | `PlanFlowE2ETest`, Desk `--selftest --phase 3/4` | `DONE` (host); on-phone rendering `DEVICE-PENDING` |
+| Lock / unlock (undoable) | `DayPlanService.kt`, `PlanEventPayload.kt` | `PlanUndoTest.undoLockAndUndoFixedEvent`, `VaultFlowIntentHandlerTest` | `DONE` |
+| Drag (long-press, 15-min snap) + ±15 fallback (undoable, locks block) | `PlanTab.kt`, `PlanTimelineMath.kt`, `DayPlanService.moveBlock` | `PlanFlowE2ETest.moveBlockSnapsLocksAndRejectsOverlaps`, `VaultFlowIntentHandlerTest.timelineSnappingAndTimeParsing` | `DONE` (logic); touch/mouse drag feel `DEVICE-PENDING` |
+| Event-sourced plan, LWW, rebuildable, shuffled-replay safe | `PlanProjector.kt`, `Projector.kt`, `EventStore.kt`, `VaultFlow.sq` | `PlanProjectionPropertyTest` (1000 cases; fails if LWW is removed, checked), `PlanFlowE2ETest` step 5 | `DONE` |
+| Fixed events + energy check-in inputs | `DayPlanService.kt`, `PlanTab.kt` | `PlanFlowE2ETest`, `PlanUndoTest` | `DONE` |
+| Candidate tasks from `items`; 30-min default estimate | `DayPlanService.planToday`, `DayProfile.kt`, `DayPlanner.kt` | `DayPlannerTest.golden15…`, `PlanFlowE2ETest` | `DONE` |
+| Re-plan triggers: manual, day open, fixed event ±, energy ≤ 2 | `DayPlanService.kt`, `VaultFlowIntentHandler.kt` | `PlanFlowE2ETest`, `VaultFlowIntentHandlerTest` | `DONE` |
+| Re-plan triggers: overrun > 50 %, skipped twice | — | — | `PARTIAL` (deferred, owner Q4: needs block start/done/skip tracking) |
+| Goals / projects / habits (5a) | — | — | `PARTIAL` (deferred, owner Q1) |
+| LLM explanation per moved block | — | — | deferred to 8c (no real model) |
+| Migration v2 → v3 keeps data | `2.sqm` | `DesktopDbMigrationTest` | `DONE` (Desk); phone DB upgrade `DEVICE-PENDING` |
+| DayPlanner engine fixes | `DayPlanner.kt` | `DayPlannerTest.golden13/14/15` | `DONE` |
+| Wiring | `VaultFlowRuntime.kt` (builds `DayPlanner` + `DayPlanService`), `wiring-allowlist.txt` (`DayPlanner` removed) | `:verifyWiring` | `DONE` |
+- Files/modules touched: `shared` (events, store, engines, ui, sqldelight, tests), `androidCore/MainActivity.kt`, `desk/Main.kt`, `scripts/test-all.ps1`, `wiring-allowlist.txt`, docs.
+- Check output (last 20 lines of `gradlew check --no-daemon --rerun-tasks`):
+  > Task :androidCore:lintAnalyzeDebug
+  > Task :shared:lintAnalyzeAndroidHostTest
+  > Task :androidCore:lintReportDebug
+  > Task :androidLink:lintReportDebug
+  > Task :androidCore:lintDebug
+  > Task :androidLink:lintDebug
+  > Task :androidCore:lint
+  > Task :androidLink:lint
+  > Task :androidCore:check
+  > Task :androidLink:check
+  > Task :shared:testAndroidHostTest
+  > Task :shared:testAndroid
+  > Task :shared:desktopTest
+  > Task :shared:allTests
+  > Task :shared:check
+
+  BUILD SUCCESSFUL in 1m 19s
+  140 actionable tasks: 140 executed
+  Configuration cache entry reused.
+- Tests (from `build/test-results` XML): `desktopTest` **181** tests, 0 failures/errors/skipped (was 168); `testAndroidHostTest` **170**, 0 failures/errors/skipped (was 158). New: `PlanFlowE2ETest` (2), `PlanProjectionPropertyTest` (2), `PlanUndoTest` (3), `VaultFlowIntentHandlerTest` (2), `DesktopDbMigrationTest` (1, desktop only), `DayPlannerTest` +3 (now 15). `EventCodecTest` samples extended for the 5 new payloads (it failed until they were added).
+- Desk selftest (temp profile): `DESK_SELFTEST_PHASE1=PASS`, `PHASE2=PASS`, `DESK_SELFTEST_PLAN_PHASE3=PASS` (capture → plan → lock), `DESK_SELFTEST_PLAN_PHASE4=PASS` (fresh process: block still locked, plan day present).
+- Negative tests: no guard touched. Mutation check: removing the HLC comparison in `PlanProjector.applyBlockUpdate` makes `PlanProjectionPropertyTest` fail ("replay differs"); restored.
+- Acceptance check (BUILD_PLAN 5b DONE WHEN): ≥ 10 golden-day tests → PASS (15, `DayPlannerTest`); no overlaps / deadlines respected → PASS (`assertInvariants` in all golden days + `PlanFlowE2ETest`); Plan screen timeline/drag/lock → PASS on host, `DEVICE-PENDING` on phone; re-plan triggers → PARTIAL (2 of 4 spec triggers deferred); `scripts/test-all.ps1` stop-point report → `DEVICE-PENDING` (needs phone connected).
+- Hostile self-review: no `java.*`/`android.*` added to `commonMain` (`Math.floorDiv` caught and replaced by `Long.floorDiv`); no clock reads in `Projector`/`PlanProjector`; no new read-model writes outside `Projector`/`PlanProjector`/`EventStore`; deterministic `DayPlanner` is not the LLM Planner, so no planner-context provenance change; no guard regex changes; no new dependencies; no opt-in/experimental APIs; no TODO stubs.
+- New dependencies: none.
+- Security checks: verifyNoInternet PASS · verifyNoOutboundIntents PASS · verifyBackupDisabled PASS · verifyWiring PASS · no telemetry deps · no state bypassing EventStore.
+- Known issues: see HANDOFF §6 (overdue tasks always land in "Not today"; cross-device concurrent proposal can move a locked block; no "mark done" so tasks stay plannable until deleted).
+- Next: phone check of the Plan tab (`docs/PHONE_TESTS.md` Slice 5b), then 5a inputs (goals/projects/habits) or Slice 8a.

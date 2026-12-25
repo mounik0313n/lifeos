@@ -7,11 +7,19 @@ import com.vaultflow.shared.brain.Reader
 import com.vaultflow.shared.capture.CaptureHandler
 import com.vaultflow.shared.sync.SyncSession
 import com.vaultflow.shared.capture.DateParser
+import com.vaultflow.shared.engines.DayPlanner
+import com.vaultflow.shared.engines.DayProfile
 import com.vaultflow.shared.events.EventCodec
 import com.vaultflow.shared.model.Actor
 import com.vaultflow.shared.model.CapSource
 import com.vaultflow.shared.model.Id
 import com.vaultflow.shared.ui.CardUiModel
+import com.vaultflow.shared.ui.FixedEventUiModel
+import com.vaultflow.shared.ui.NotTodayUiModel
+import com.vaultflow.shared.ui.PlanBlockUiModel
+import com.vaultflow.shared.ui.PlanMessages
+import com.vaultflow.shared.ui.PlanUiState
+import com.vaultflow.shared.ui.PlanUndoPrompt
 import com.vaultflow.shared.ui.IstFormatter
 import com.vaultflow.shared.ui.ItemUiModel
 import com.vaultflow.shared.ui.VaultFlowUiState
@@ -86,6 +94,7 @@ class VaultFlowRuntime(
     private var captureHandler: CaptureHandler? = null
     private var planInterpreter: PlanInterpreter? = null
     private var syncSession: SyncSession? = null
+    private var dayPlanService: DayPlanService? = null
     private var started = false
     private var flushing = false
 
@@ -130,12 +139,21 @@ class VaultFlowRuntime(
                     eventStore = store,
                     clockNowMs = clockNowMs,
                 )
+                val profile = DayProfile()
+                val dayPlan = DayPlanService(
+                    database = db,
+                    eventStore = store,
+                    clockNowMs = clockNowMs,
+                    profile = profile,
+                    planner = DayPlanner(profile),
+                )
                 val r = DbState.Ready(db, store)
                 stateMutex.withLock {
                     readyState = r
                     captureHandler = handler
                     planInterpreter = interp
                     syncSession = sync
+                    dayPlanService = dayPlan
                 }
                 _dbState.value = r
                 readyDeferred.complete(r)
@@ -357,6 +375,76 @@ class VaultFlowRuntime(
         return stateMutex.withLock { checkNotNull(syncSession) }
     }
 
+    // ---- Plan tab (Slice 5b, Flow E) ----
+
+    private suspend fun planService(): DayPlanService {
+        awaitReady()
+        return stateMutex.withLock { checkNotNull(dayPlanService) }
+    }
+
+    /** Plans today once if there is no plan yet (first open of the day). */
+    suspend fun ensureTodayPlanned(): PlanOutcome = withContext(ioDispatcher) {
+        val out = planService().ensurePlanned()
+        refreshStateAwait()
+        out
+    }
+
+    suspend fun replanToday(trigger: String = DayPlanService.TRIGGER_MANUAL): PlanOutcome = withContext(ioDispatcher) {
+        val out = planService().planToday(trigger)
+        refreshStateAwait()
+        out
+    }
+
+    suspend fun setPlanBlockLocked(blockId: String, locked: Boolean): PlanEditResult =
+        planEdit(if (locked) "Locked block" else "Unlocked block") { it.setLocked(blockId, locked) }
+
+    suspend fun movePlanBlock(blockId: String, newStartMs: Long): PlanEditResult =
+        planEdit("Moved block") { it.moveBlock(blockId, newStartMs) }
+
+    /** [startMinute]/[endMinute] are IST minutes of today. */
+    suspend fun addFixedEvent(title: String, startMinute: Int, endMinute: Int): PlanEditResult =
+        planEdit("Added ${title.trim().take(24)}") { svc ->
+            val day = svc.today()
+            svc.addFixedEvent(title, svc.atMinute(day, startMinute), svc.atMinute(day, endMinute))
+        }
+
+    suspend fun deleteFixedEvent(fixedEventId: String): PlanEditResult =
+        planEdit("Removed fixed event") { it.deleteFixedEvent(fixedEventId) }
+
+    suspend fun logEnergy(value: Int): PlanEditResult = withContext(ioDispatcher) {
+        val out = planService().logEnergy(value)
+        if (out is PlanEditResult.Rejected) showPlanMessage(out.reason)
+        refreshStateAwait()
+        out
+    }
+
+    suspend fun undoPlanChange(eventId: Id): PlanEditResult = withContext(ioDispatcher) {
+        val out = planService().undo(eventId)
+        _uiState.update { it.copy(plan = it.plan.copy(undo = null)) }
+        if (out is PlanEditResult.Rejected) showPlanMessage(out.reason)
+        refreshStateAwait()
+        out
+    }
+
+    fun showPlanMessage(code: String?) {
+        _uiState.update { it.copy(plan = it.plan.copy(message = code?.let(PlanMessages::describe))) }
+    }
+
+    private suspend fun planEdit(
+        undoLabel: String,
+        action: suspend (DayPlanService) -> PlanEditResult,
+    ): PlanEditResult = withContext(ioDispatcher) {
+        val out = action(planService())
+        when (out) {
+            is PlanEditResult.Applied -> _uiState.update {
+                it.copy(plan = it.plan.copy(message = null, undo = PlanUndoPrompt(out.eventId, undoLabel)))
+            }
+            is PlanEditResult.Rejected -> showPlanMessage(out.reason)
+        }
+        refreshStateAwait()
+        out
+    }
+
     suspend fun expireStaleApprovals(): Int {
         awaitReady()
         val interp = stateMutex.withLock { checkNotNull(planInterpreter) }
@@ -429,6 +517,8 @@ class VaultFlowRuntime(
         val warnings = ready?.database?.vaultFlowQueries?.selectActiveWarnings()?.executeAsList().orEmpty()
             .map { w -> WarningUiModel(w.id, w.kind, w.scope, w.severity, w.message_code, w.created_at) }
 
+        val planView = stateMutex.withLock { dayPlanService }?.view(nowMs)
+
         _uiState.update { state ->
             state.copy(
                 dbReady = ready != null,
@@ -436,6 +526,18 @@ class VaultFlowRuntime(
                 inboxItems = allItems,
                 cards = cards,
                 warnings = warnings,
+                plan = if (planView == null) state.plan else state.plan.copy(
+                    day = planView.day,
+                    dayStartMs = planView.dayStartMs,
+                    dayEndMs = planView.dayEndMs,
+                    blocks = planView.blocks.map {
+                        PlanBlockUiModel(it.id, it.itemId, it.title, it.startAtMs, it.endAtMs, it.locked)
+                    },
+                    fixedEvents = planView.fixedEvents.map { FixedEventUiModel(it.id, it.title, it.startAtMs, it.endAtMs) },
+                    notToday = planView.notToday.map { NotTodayUiModel(it.itemId, it.title, it.reason) },
+                    latestEnergy = planView.latestEnergy,
+                    hasPlan = planView.hasPlan,
+                ),
             )
         }
     }

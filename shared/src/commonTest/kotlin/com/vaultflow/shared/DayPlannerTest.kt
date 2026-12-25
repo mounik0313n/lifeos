@@ -150,6 +150,41 @@ class DayPlannerTest {
         assertInvariants(p1, tasks)
     }
 
+    @Test fun golden13InProgressUnlockedBlockIsNotMoved() {
+        val now = at(10, 20)
+        val running = PlannedBlock("rb1", day.toString(), at(10, 0), at(11, 0), "t1", "task", locked = false)
+        val tasks = listOf(
+            CandidateTask("t1", "Running now", 60, priority = 0, energyNeed = 3),
+            CandidateTask("t2", "Urgent new", 60, priority = 3, energyNeed = 3, dueAtMs = at(11, 30)),
+        )
+        val p = planner.plan(day, now, tasks, existingLockedBlocks = listOf(running))
+        val kept = p.blocks.single { it.itemId == "t1" }
+        assertEquals(at(10, 0), kept.startAtMs, "A started block must not be re-placed")
+        assertEquals(at(11, 0), kept.endAtMs)
+        assertInvariants(p, tasks)
+    }
+
+    @Test fun golden14LockedShallowTaskDoesNotConsumeDeepWorkCap() {
+        // 4h of locked SHALLOW work must not use the 240-min deep-work budget.
+        val locked = (0 until 4).map { i ->
+            PlannedBlock("lb$i", day.toString(), at(15 + i, 0), at(16 + i, 0), "s$i", "task", locked = true)
+        }
+        val tasks = (0 until 4).map { CandidateTask("s$it", "Shallow $it", 60, energyNeed = 2) } +
+            CandidateTask("d1", "Deep spec", 120, priority = 3, energyNeed = 5)
+        val p = planner.plan(day, dayStart, tasks, existingLockedBlocks = locked)
+        assertTrue(p.blocks.any { it.itemId == "d1" }, "Deep task must fit: notToday=${p.notToday}")
+        assertEquals(120, p.totalDeepWorkMin)
+        assertInvariants(p, tasks)
+    }
+
+    @Test fun golden15TaskWithoutEstimateUsesDefault30Minutes() {
+        val tasks = listOf(CandidateTask("t1", "No estimate", estimateMin = 0, energyNeed = 2))
+        val p = planner.plan(day, dayStart, tasks)
+        val b = p.blocks.single { it.itemId == "t1" }
+        assertEquals(30L * 60_000L, b.endAtMs - b.startAtMs)
+        assertTrue(p.notToday.isEmpty())
+    }
+
     @Test fun golden12MissedDeadlineReportedAsNotToday() {
         val tasks = listOf(CandidateTask("t1", "Already too late", 90, dueAtMs = at(7, 0)))
         val p = planner.plan(day, dayStart, tasks)

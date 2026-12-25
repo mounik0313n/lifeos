@@ -53,7 +53,37 @@ CREATE TABLE plan_blocks (
     item_id TEXT,
     kind TEXT NOT NULL,
     locked INTEGER NOT NULL DEFAULT 0,
-    reason TEXT
+    reason TEXT,
+    -- Added in 2.sqm (Slice 5b). Kept LAST so fresh and migrated DBs share column order.
+    title TEXT NOT NULL DEFAULT '',
+    field_hlc TEXT NOT NULL DEFAULT '{}',
+    deleted INTEGER NOT NULL DEFAULT 0
+);
+
+-- Slice 5b planning inputs (event-sourced, synced, rebuildable).
+CREATE TABLE fixed_events (
+    id TEXT PRIMARY KEY NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    start_at INTEGER NOT NULL DEFAULT 0,
+    end_at INTEGER NOT NULL DEFAULT 0,
+    caps TEXT NOT NULL DEFAULT '[]',
+    field_hlc TEXT NOT NULL DEFAULT '{}',
+    deleted INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE checkins (
+    id TEXT PRIMARY KEY NOT NULL,
+    kind TEXT NOT NULL,
+    value INTEGER NOT NULL,
+    at INTEGER NOT NULL
+);
+
+-- One row per planned day: latest proposal (by HLC) owns the "Not today" list.
+CREATE TABLE plan_days (
+    day TEXT PRIMARY KEY NOT NULL,
+    not_today TEXT NOT NULL,
+    plan_trigger TEXT NOT NULL,
+    hlc TEXT NOT NULL
 );
 
 CREATE TABLE reminders (
@@ -293,12 +323,76 @@ DELETE FROM reminders WHERE id = ?;
 deleteAllReminders:
 DELETE FROM reminders;
 
--- QUERIES: plan_blocks
+-- QUERIES: plan_blocks (placeholder rows have kind = '')
 selectAllPlanBlocks:
 SELECT * FROM plan_blocks ORDER BY id ASC;
 
+selectPlanBlockById:
+SELECT * FROM plan_blocks WHERE id = ?;
+
+selectActivePlanBlocksForDay:
+SELECT * FROM plan_blocks WHERE day = ? AND deleted = 0 AND kind != '' ORDER BY start_at ASC, id ASC;
+
+upsertPlanBlock:
+INSERT OR REPLACE INTO plan_blocks(id, day, start_at, end_at, item_id, kind, locked, reason, title, field_hlc, deleted)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
 deleteAllPlanBlocks:
 DELETE FROM plan_blocks;
+
+-- QUERIES: plan_days
+selectPlanDay:
+SELECT * FROM plan_days WHERE day = ?;
+
+upsertPlanDay:
+INSERT OR REPLACE INTO plan_days(day, not_today, plan_trigger, hlc) VALUES (?, ?, ?, ?);
+
+selectAllPlanDays:
+SELECT * FROM plan_days ORDER BY day ASC;
+
+deleteAllPlanDays:
+DELETE FROM plan_days;
+
+-- QUERIES: fixed_events (placeholder rows have no "title" key in field_hlc)
+selectFixedEventById:
+SELECT * FROM fixed_events WHERE id = ?;
+
+selectActiveFixedEventsBetween:
+SELECT * FROM fixed_events
+WHERE deleted = 0
+  AND field_hlc LIKE '%"title"%'
+  AND end_at > ?
+  AND start_at < ?
+ORDER BY start_at ASC, id ASC;
+
+selectAllFixedEvents:
+SELECT * FROM fixed_events ORDER BY id ASC;
+
+upsertFixedEvent:
+INSERT OR REPLACE INTO fixed_events(id, title, start_at, end_at, caps, field_hlc, deleted)
+VALUES (?, ?, ?, ?, ?, ?, ?);
+
+deleteAllFixedEvents:
+DELETE FROM fixed_events;
+
+-- QUERIES: checkins
+insertCheckinIfAbsent:
+INSERT OR IGNORE INTO checkins(id, kind, value, at) VALUES (?, ?, ?, ?);
+
+selectLatestCheckinBetween:
+SELECT * FROM checkins WHERE kind = ? AND at >= ? AND at < ? ORDER BY at DESC, id DESC LIMIT 1;
+
+selectAllCheckins:
+SELECT * FROM checkins ORDER BY id ASC;
+
+deleteAllCheckins:
+DELETE FROM checkins;
+
+-- Open tasks the Day Planner may schedule (non-placeholder, not deleted, not done).
+selectPlannableTasks:
+SELECT * FROM items
+WHERE kind = 'task' AND deleted = 0 AND status != 'done'
+ORDER BY created_at ASC, id ASC;
 
 -- QUERIES: cards (no dismissed column; dismissal lives in local_cards_dismissed)
 insertCard:

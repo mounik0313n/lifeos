@@ -5,13 +5,21 @@ import com.vaultflow.shared.events.ActionQueuedPayload
 import com.vaultflow.shared.events.ActionRejectedPayload
 import com.vaultflow.shared.events.AgentRunRecordedPayload
 import com.vaultflow.shared.events.CaptureReceivedPayload
+import com.vaultflow.shared.events.CheckinRecordedPayload
 import com.vaultflow.shared.events.EventCodec
 import com.vaultflow.shared.events.EventPayload
 import com.vaultflow.shared.events.FieldChange
+import com.vaultflow.shared.events.FixedEventCreatedPayload
+import com.vaultflow.shared.events.FixedEventDeletedPayload
+import com.vaultflow.shared.events.FixedEventSnapshot
 import com.vaultflow.shared.events.ItemCreatedPayload
 import com.vaultflow.shared.events.ItemDeletedPayload
 import com.vaultflow.shared.events.ItemSnapshot
 import com.vaultflow.shared.events.ItemUpdatedPayload
+import com.vaultflow.shared.events.NotTodaySnapshot
+import com.vaultflow.shared.events.PlanBlockSnapshot
+import com.vaultflow.shared.events.PlanBlockUpdatedPayload
+import com.vaultflow.shared.events.PlanProposedPayload
 import com.vaultflow.shared.events.ReminderCancelledPayload
 import com.vaultflow.shared.events.ReminderFiredPayload
 import com.vaultflow.shared.events.ReminderScheduledPayload
@@ -40,6 +48,17 @@ class EventCodecTest {
         ActionQueuedPayload(runId = "run-1", planStep = "s2", tool = "archive_item", argsJson = "{}", diff = "archive", risk = "HIGH", expiresAt = 1_798_172_800_000L),
         ActionDecidedPayload(actionId = "act-1", status = "expired"),
         AgentRunRecordedPayload(skill = "general", skillVer = "1", model = "fake", inputHash = "abc", planJson = "{}", traceJson = "[]", outcome = "queued", latencyMs = 12L),
+        PlanProposedPayload(
+            day = "2026-12-25",
+            trigger = "manual",
+            blocks = listOf(PlanBlockSnapshot("plan:2026-12-25:it-1", "2026-12-25", 1_798_000_000_000L, 1_798_001_800_000L, "it-1", "task", "Alpha", "score=0.4")),
+            supersededBlockIds = listOf("plan:2026-12-25:it-2"),
+            notToday = listOf(NotTodaySnapshot("it-3", "Gamma", "no_capacity")),
+        ),
+        PlanBlockUpdatedPayload(mapOf("locked" to FieldChange(JsonPrimitive(false), JsonPrimitive(true)))),
+        FixedEventCreatedPayload(FixedEventSnapshot("Standup", 1_798_000_000_000L, 1_798_000_900_000L)),
+        FixedEventDeletedPayload(FixedEventSnapshot("Standup", 1_798_000_000_000L, 1_798_000_900_000L)),
+        CheckinRecordedPayload(kind = "energy", value = 4, at = 1_798_000_000_000L),
     )
 
     @Test

@@ -1,0 +1,105 @@
+package com.vaultflow.shared.ui
+
+import com.vaultflow.shared.model.CapSource
+import com.vaultflow.shared.store.CaptureHandle
+import com.vaultflow.shared.store.VaultFlowRuntime
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+
+/**
+ * The one place UI intents become runtime calls (MVI, ARCHITECTURE §18). `androidCore` and `desk`
+ * forward every [VaultFlowIntent] here instead of each keeping its own copy of this `when`.
+ * Platform-only concerns (latency logging) come in through [onCaptureLatency].
+ */
+class VaultFlowIntentHandler(
+    private val runtime: VaultFlowRuntime,
+    private val scope: CoroutineScope,
+    private val nanoTime: () -> Long,
+    private val onCaptureLatency: (source: String, itemId: String, ms: Double) -> Unit = { _, _, _ -> },
+) {
+    /** Returns the launched job (if any) so tests can await it. */
+    fun handle(intent: VaultFlowIntent): Job? {
+        val state = runtime.uiState.value
+        return when (intent) {
+            is VaultFlowIntent.SelectTab -> {
+                runtime.updateUi { it.copy(selectedTab = intent.tab) }
+                if (intent.tab == VaultFlowTab.PLAN) scope.launch { runtime.ensureTodayPlanned() } else null
+            }
+            is VaultFlowIntent.CaptureInputChanged -> {
+                runtime.updateUi { it.copy(captureInput = intent.text) }
+                null
+            }
+            is VaultFlowIntent.SubmitCapture -> submitCapture(intent, state.captureInput)
+            is VaultFlowIntent.UndoLast -> scope.launch {
+                runtime.undoCapture(
+                    CaptureHandle(
+                        captureId = intent.prompt.itemId,
+                        itemId = intent.prompt.itemId,
+                        createdEventId = intent.prompt.createdEventId,
+                        isQueued = intent.prompt.isQueued,
+                    ),
+                )
+                runtime.updateUi { it.copy(undoPrompt = null) }
+            }
+            VaultFlowIntent.DismissUndo -> {
+                runtime.updateUi { it.copy(undoPrompt = null) }
+                null
+            }
+            is VaultFlowIntent.DismissCard -> {
+                runtime.dismissCard(intent.cardId)
+                null
+            }
+
+            VaultFlowIntent.RequestReplan -> scope.launch { runtime.replanToday() }
+            is VaultFlowIntent.SetBlockLocked -> scope.launch { runtime.setPlanBlockLocked(intent.blockId, intent.locked) }
+            is VaultFlowIntent.MoveBlock -> scope.launch { runtime.movePlanBlock(intent.blockId, intent.newStartMs) }
+            is VaultFlowIntent.NudgeBlock -> {
+                val block = state.plan.blocks.firstOrNull { it.id == intent.blockId } ?: return null
+                scope.launch { runtime.movePlanBlock(block.id, block.startAt + intent.deltaMin * 60_000L) }
+            }
+            is VaultFlowIntent.AddFixedEvent -> {
+                val start = IstFormatter.parseHhMm(intent.startHhMm)
+                val end = IstFormatter.parseHhMm(intent.endHhMm)
+                if (start == null || end == null) {
+                    runtime.showPlanMessage("bad_time")
+                    null
+                } else {
+                    scope.launch { runtime.addFixedEvent(intent.title, start, end) }
+                }
+            }
+            is VaultFlowIntent.DeleteFixedEvent -> scope.launch { runtime.deleteFixedEvent(intent.fixedEventId) }
+            is VaultFlowIntent.LogEnergy -> scope.launch { runtime.logEnergy(intent.value) }
+            is VaultFlowIntent.UndoPlanChange -> scope.launch { runtime.undoPlanChange(intent.prompt.eventId) }
+            VaultFlowIntent.DismissPlanUndo -> {
+                runtime.updateUi { it.copy(plan = it.plan.copy(undo = null)) }
+                null
+            }
+            VaultFlowIntent.DismissPlanMessage -> {
+                runtime.showPlanMessage(null)
+                null
+            }
+        }
+    }
+
+    private fun submitCapture(intent: VaultFlowIntent.SubmitCapture, currentInput: String): Job? {
+        val raw = currentInput.trim()
+        if (raw.isEmpty()) return null
+        val startNs = intent.submitStartNs ?: nanoTime()
+        runtime.updateUi { it.copy(captureInput = "") }
+        return scope.launch {
+            val handle = runtime.submitCapture(raw = raw, source = intent.source, caps = listOf(CapSource.USER))
+            onCaptureLatency(intent.source, handle.itemId.value, (nanoTime() - startNs) / 1_000_000.0)
+            runtime.updateUi {
+                it.copy(
+                    undoPrompt = UndoPrompt(
+                        itemId = handle.itemId,
+                        label = raw.take(32),
+                        createdEventId = handle.createdEventId,
+                        isQueued = handle.isQueued,
+                    ),
+                )
+            }
+        }
+    }
+}

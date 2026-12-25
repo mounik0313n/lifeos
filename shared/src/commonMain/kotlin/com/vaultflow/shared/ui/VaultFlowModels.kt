@@ -7,6 +7,7 @@ import kotlinx.datetime.number
 
 enum class VaultFlowTab {
     NOW,
+    PLAN,
     INBOX,
 }
 
@@ -46,6 +47,47 @@ data class UndoPrompt(
     val isQueued: Boolean = false,
 )
 
+data class PlanBlockUiModel(
+    val id: String,
+    val itemId: String?,
+    val title: String,
+    val startAt: Long,
+    val endAt: Long,
+    val locked: Boolean,
+)
+
+data class FixedEventUiModel(
+    val id: String,
+    val title: String,
+    val startAt: Long,
+    val endAt: Long,
+)
+
+data class NotTodayUiModel(
+    val itemId: String,
+    val title: String,
+    val reason: String,
+)
+
+/** Undo offer for the last plan edit (lock / move / fixed event). */
+data class PlanUndoPrompt(
+    val eventId: Id,
+    val label: String,
+)
+
+data class PlanUiState(
+    val day: String = "",
+    val dayStartMs: Long = 0L,
+    val dayEndMs: Long = 0L,
+    val blocks: List<PlanBlockUiModel> = emptyList(),
+    val fixedEvents: List<FixedEventUiModel> = emptyList(),
+    val notToday: List<NotTodayUiModel> = emptyList(),
+    val latestEnergy: Int? = null,
+    val hasPlan: Boolean = false,
+    val message: String? = null,
+    val undo: PlanUndoPrompt? = null,
+)
+
 data class VaultFlowUiState(
     val appLabel: String = "CORE",
     val selectedTab: VaultFlowTab = VaultFlowTab.NOW,
@@ -58,6 +100,7 @@ data class VaultFlowUiState(
     val cards: List<CardUiModel> = emptyList(),
     val warnings: List<WarningUiModel> = emptyList(),
     val undoPrompt: UndoPrompt? = null,
+    val plan: PlanUiState = PlanUiState(),
 )
 
 sealed interface VaultFlowIntent {
@@ -67,6 +110,18 @@ sealed interface VaultFlowIntent {
     data class UndoLast(val prompt: UndoPrompt) : VaultFlowIntent
     data object DismissUndo : VaultFlowIntent
     data class DismissCard(val cardId: String) : VaultFlowIntent
+
+    // Plan tab (Slice 5b)
+    data object RequestReplan : VaultFlowIntent
+    data class SetBlockLocked(val blockId: String, val locked: Boolean) : VaultFlowIntent
+    data class MoveBlock(val blockId: String, val newStartMs: Long) : VaultFlowIntent
+    data class NudgeBlock(val blockId: String, val deltaMin: Int) : VaultFlowIntent
+    data class AddFixedEvent(val title: String, val startHhMm: String, val endHhMm: String) : VaultFlowIntent
+    data class DeleteFixedEvent(val fixedEventId: String) : VaultFlowIntent
+    data class LogEnergy(val value: Int) : VaultFlowIntent
+    data class UndoPlanChange(val prompt: PlanUndoPrompt) : VaultFlowIntent
+    data object DismissPlanUndo : VaultFlowIntent
+    data object DismissPlanMessage : VaultFlowIntent
 }
 
 object IstFormatter {
@@ -77,6 +132,22 @@ object IstFormatter {
         val hour = dt.hour.toString().padStart(2, '0')
         val min = dt.minute.toString().padStart(2, '0')
         return "$day/$month $hour:$min IST"
+    }
+
+    /** "HH:mm" in IST. */
+    fun formatTime(epochMs: Long): String {
+        val dt = IstTime.toLocalDateTime(epochMs)
+        return "${dt.hour.toString().padStart(2, '0')}:${dt.minute.toString().padStart(2, '0')}"
+    }
+
+    /** Parses "H:mm" / "HH:mm" (24 h) to minute-of-day, or null if invalid. */
+    fun parseHhMm(text: String): Int? {
+        val parts = text.trim().split(':')
+        if (parts.size != 2) return null
+        val h = parts[0].toIntOrNull() ?: return null
+        val m = parts[1].toIntOrNull() ?: return null
+        if (parts[1].length != 2 || h !in 0..23 || m !in 0..59) return null
+        return h * 60 + m
     }
 
     fun isSameLocalDay(aMs: Long, bMs: Long): Boolean {

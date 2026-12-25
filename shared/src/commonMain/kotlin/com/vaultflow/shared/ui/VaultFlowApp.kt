@@ -49,6 +49,20 @@ fun VaultFlowApp(
         }
     }
 
+    LaunchedEffect(state.plan.undo) {
+        val prompt = state.plan.undo ?: return@LaunchedEffect
+        val result = snackbarHostState.showSnackbar(
+            message = prompt.label,
+            actionLabel = "Undo",
+            duration = SnackbarDuration.Short,
+        )
+        if (result == SnackbarResult.ActionPerformed) {
+            onIntent(VaultFlowIntent.UndoPlanChange(prompt))
+        } else {
+            onIntent(VaultFlowIntent.DismissPlanUndo)
+        }
+    }
+
     LaunchedEffect(state.undoPrompt) {
         val prompt = state.undoPrompt ?: return@LaunchedEffect
         val result = snackbarHostState.showSnackbar(
@@ -86,7 +100,9 @@ fun VaultFlowApp(
                     Spacer(Modifier.height(8.dp))
                 }
                 val displayed = if (state.selectedTab == VaultFlowTab.NOW) state.nowItems else state.inboxItems
-                if (displayed.isEmpty()) {
+                if (state.selectedTab == VaultFlowTab.PLAN) {
+                    PlanTab(state.plan, onIntent)
+                } else if (displayed.isEmpty()) {
                     Text(
                         text = if (state.selectedTab == VaultFlowTab.NOW) {
                             "Nothing for Now. Capture something above."
@@ -134,6 +150,12 @@ private fun HeaderRow(state: VaultFlowUiState, onIntent: (VaultFlowIntent) -> Un
                 Text(
                     text = "Now (${state.nowItems.size})",
                     fontWeight = if (state.selectedTab == VaultFlowTab.NOW) FontWeight.Bold else FontWeight.Normal,
+                )
+            }
+            TextButton(onClick = { onIntent(VaultFlowIntent.SelectTab(VaultFlowTab.PLAN)) }) {
+                Text(
+                    text = "Plan (${state.plan.blocks.size})",
+                    fontWeight = if (state.selectedTab == VaultFlowTab.PLAN) FontWeight.Bold else FontWeight.Normal,
                 )
             }
             TextButton(onClick = { onIntent(VaultFlowIntent.SelectTab(VaultFlowTab.INBOX)) }) {

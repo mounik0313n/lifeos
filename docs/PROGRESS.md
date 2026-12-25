@@ -4,7 +4,7 @@
 - [x] 1.1 Hardening
 - [x] 2 Event core
 - [ ] 3+4 Capture → item → Now screen + Reminders (HOST-DONE, DEVICE-PENDING)
-- [ ] 5a+5b Planning inputs + Day planner (PARTIAL — missing DB schema/events, UI screen, drag/lock, replan E2E)
+- [ ] 5a+5b Planning inputs + Day planner (PARTIAL — DONE on host: event-sourced plan, Plan tab (timeline, drag, lock, ±15), fixed events, energy check-in, 4 re-plan triggers, E2E; missing: goals/projects/habits, overrun/skip-twice triggers, phone verification)
 - [ ] 6 Desk + work sensor (PARTIAL — missing JNA window/idle, global hotkey, command bar, tray, focus overlay, Desk selftest E2E)
 - [ ] 7 LINK + pairing + sync (PARTIAL — host: Noise XXpsk3 vectors PASS, Desk<->Desk TCP+Noise E2E PASS (tests only), SQL LIMIT push; missing: PipeService byte pipe/NSD (stub), CORE SyncBridgeClient, Desk LAN listener wired into app, sync triggers, ZXing QR, LAN phone test)
 - [ ] 8a Model installer + LlmExecutor

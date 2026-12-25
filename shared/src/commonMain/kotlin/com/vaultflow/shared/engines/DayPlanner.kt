@@ -15,6 +15,8 @@ import kotlin.random.Random
  * - Hard constraints: no overlaps, deadlines respected, `totalDeepWork <= maxDeepWorkMin`,
  *   no deep task (`energyNeed >= 4`) in slot where `energy(hour) < energyNeed - 1`.
  * - Greedy placement + seeded local search (<= 200 iterations, seed = date).
+ * - Re-plan moves only blocks that are unlocked AND not yet started (`start > now`).
+ * - Tasks without an estimate use [DayProfile.defaultEstimateMin].
  */
 class DayPlanner(
     private val profile: DayProfile = DayProfile(),
@@ -63,7 +65,8 @@ class DayPlanner(
         }
         val lockedItemIds = mutableSetOf<String>()
         for (lb in existingLockedBlocks) {
-            if (lb.locked || lb.endAtMs <= nowMs) {
+            // Locked, finished, or already-started blocks stay where they are.
+            if (lb.locked || lb.startAtMs <= nowMs) {
                 immovable.add(lb.copy(locked = true))
                 lb.itemId?.let(lockedItemIds::add)
             }
@@ -82,15 +85,18 @@ class DayPlanner(
 
         // Score candidate tasks excluding already locked/placed items.
         val candidates = tasks
-            .filter { it.id !in lockedItemIds && it.estimateMin > 0 }
+            .map { if (it.estimateMin > 0) it else it.copy(estimateMin = profile.defaultEstimateMin) }
+            .filter { it.id !in lockedItemIds }
             .map { it to scoreTask(it, nowMs) }
             .sortedWith(compareByDescending<Pair<CandidateTask, Double>> { it.second }.thenBy { it.first.id })
 
         val placed = mutableListOf<Pair<CandidateTask, PlannedBlock>>()
         val notToday = mutableListOf<NotTodayEntry>()
         val usedIntervals = mutableListOf<LongRange>()
+        // Only immovable blocks whose task is deep work (energyNeed >= 4) count toward the cap.
+        val energyNeedById = tasks.associate { it.id to it.energyNeed }
         var usedDeepWorkMin = immovable
-            .filter { it.kind == "task" }
+            .filter { it.kind == "task" && (energyNeedById[it.itemId] ?: 0) >= 4 }
             .sumOf { ((it.endAtMs - it.startAtMs) / 60_000L).toInt() }
 
         for ((task, s) in candidates) {

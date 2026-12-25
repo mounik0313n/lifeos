@@ -1,7 +1,10 @@
 package com.vaultflow.shared.store
 
 import com.vaultflow.shared.events.FieldChange
+import com.vaultflow.shared.events.FixedEventSnapshot
 import com.vaultflow.shared.events.ItemSnapshot
+import com.vaultflow.shared.events.NotTodaySnapshot
+import com.vaultflow.shared.events.PlanBlockSnapshot
 import com.vaultflow.shared.events.ReminderSnapshot
 import com.vaultflow.shared.model.CapSource
 import com.vaultflow.shared.model.Id
@@ -91,6 +94,43 @@ sealed interface Command {
         val traceJson: String,
         val outcome: String,
         val latencyMs: Long,
+        val caps: List<CapSource> = listOf(CapSource.USER),
+    ) : Command
+
+    /** A new day plan (task blocks only; fixed events live in `fixed_events`). */
+    data class ProposePlan(
+        val day: String,
+        val trigger: String,
+        val blocks: List<PlanBlockSnapshot>,
+        val supersededBlockIds: List<String>,
+        val notToday: List<NotTodaySnapshot>,
+        val caps: List<CapSource> = listOf(CapSource.USER),
+    ) : Command
+
+    /** Per-field before/after edit of one plan block (`locked`, `startAt`, `endAt`). */
+    data class UpdatePlanBlock(
+        val blockId: String,
+        val changes: Map<String, FieldChange>,
+        val caps: List<CapSource> = listOf(CapSource.USER),
+    ) : Command
+
+    data class CreateFixedEvent(
+        val fixedEventId: Id,
+        val snapshot: FixedEventSnapshot,
+        val caps: List<CapSource> = listOf(CapSource.USER),
+    ) : Command
+
+    data class DeleteFixedEvent(
+        val fixedEventId: Id,
+        val snapshot: FixedEventSnapshot,
+        val caps: List<CapSource> = listOf(CapSource.USER),
+    ) : Command
+
+    data class RecordCheckin(
+        val checkinId: Id,
+        val kind: String,
+        val value: Int,
+        val at: Long,
         val caps: List<CapSource> = listOf(CapSource.USER),
     ) : Command
 

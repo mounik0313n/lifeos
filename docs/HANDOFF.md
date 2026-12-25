@@ -1,5 +1,5 @@
 # VaultFlow — Handoff (read this first in any new chat)
-Last updated: 2026-12-25 09:49 IST · by: Antigravity · last commit: (Slice 2 commit)
+Last updated: 2026-12-25 13:38 IST · by: Claude Code · last commit: Slice 5b Plan tab (see `git log -1`)
 
 ## 1. What this is
 VaultFlow (repo: github.com/mounik0313n/lifeos, private) is a personal, offline-first,
@@ -54,7 +54,7 @@ and life. Runs only on the owner's devices: OnePlus 13 (Android), Windows laptop
   - Slice 1.1 Hardening (`37fcb50`)
   - Slice 2 Event core (`4d467a6`)
   - Slice 3+4 Capture + Now/Inbox UI + Reminders + Direct Boot + Automation (`ea0ebe9`, `69d5585`, `f285fca`, `39856c0`, `7129d2d`, `36824a9`, `23a175d`, `982f93d`, `ba13d6c`) — **HOST-DONE, DEVICE-PENDING** (re-verify on phone with `scripts/test-all.ps1`)
-  - Slice 5a+5b Planning inputs + Day planner (`68d9445`) — **HOST-DONE** (12/12 golden-day tests, owner defaults applied)
+  - Slice 5a+5b Planning inputs + Day planner (`68d9445` + Slice 5b Plan tab commit) — **PARTIAL** (Plan tab wired end to end on host: event-sourced plan, drag/lock/±15, fixed events, energy check-in, 4 re-plan triggers, 15 golden days, E2E + 1000-case replay test; deferred: goals/projects/habits, overrun/skip-twice triggers; phone check pending)
   - Slice 6 Desk + WorkSensor (`68d9445`) — **HOST-DONE, DEVICE-PENDING** (pure engine + SHA-256 private title hashing + 3/day drift budget; OS hotkey/foreground JNA hook pending)
   - Slice 7 Sync protocol + Noise + Desk↔Desk TCP (`07a2ca3` + Slice 7 commit) — **PARTIAL** (Noise `XXpsk3_25519_ChaChaPoly_BLAKE2s` official vector PASS, Desk↔Desk TCP+Noise E2E PASS in tests; `PipeService` is a stub, sync not called from any app, no triggers, ZXing QR + LAN two-device test pending)
   - Slice 8b Plan DSL + Capability Policy + 105-case Safety Suite (`07a2ca3`) — **HOST-DONE** (100% Ask/Deny, provenance laundering blocked)
@@ -95,6 +95,10 @@ and life. Runs only on the owner's devices: OnePlus 13 (Android), Windows laptop
 - `iOS` app shell is **blocked: needs macOS**.
 - Direct boot (Slice 3+4): `DirectBootReceiver`, `ReminderReceiver`, and `ReminderActionReceiver` are `directBootAware="true"`. While locked, `DirectBootAlarmStore` (device-protected storage, IDs/times/codes/actions only — NO titles/content) lets alarms re-arm and fire with **generic notifications by design** (titles stay encrypted until unlock). Fires and Done/Snooze actions pressed while locked are queued and reconciled once via `DirectBootReconciler` on unlock (`USER_UNLOCKED`/`BOOT_COMPLETED`), before `rearmAll()`.
 - OnePlus 13 blocks `adb shell pm clear`; use uninstall/reinstall when a clean app wipe is needed.
+- Slice 5b: an **overdue** task (due before now) can never satisfy "end before due", so it always lands in "Not today" (`deadline_missed`) even though §8 gives overdue tasks urgency 1.0. Needs an owner decision (plan overdue tasks anyway vs. flag them).
+- Slice 5b: projection is pure per-field LWW, so a concurrent `plan.proposed` from the OTHER device can still move a block that was just locked on this one (rare; one person, two devices). Locally a re-plan never moves a locked block.
+- Slice 5b: there is no "mark done" action yet, so a task stays plannable until deleted/undone.
+- Slice 5b: first launch after this commit migrates each device DB from schema v2 to v3 (`2.sqm`, additive). Tested on Desk (`DesktopDbMigrationTest`); phone upgrade is `DEVICE-PENDING`.
 - Full test automation: `powershell -ExecutionPolicy Bypass -File scripts/test-all.ps1` runs `check --rerun-tasks`, Desk `--selftest`, `scripts/phone-test.ps1`, and writes `docs/test-results/<date>.md` (stop points: end of 5a+5b, end of 7).
 
 ## 7. Decision log (append-only, newest last)
@@ -124,3 +128,5 @@ and life. Runs only on the owner's devices: OnePlus 13 (Android), Windows laptop
 ## 8. How to resume (for any new AI chat)
 Read this file, then the newest entry in docs/MILESTONES.md, then docs/PROGRESS.md.
 Continue with the "Next" slice using /build. Never contradict section 2 without asking.
+- 2026-12-25 — Slice 5b Plan tab (owner-approved plan `docs/plans/slice-5b-plan-tab.md`): defer goals/projects/habits (Q1); 30-min default estimate (Q2); energy check-in Irreversible, latest wins (Q3); defer overrun/skip-twice triggers, 5b stays PARTIAL (Q4).
+- 2026-12-25 — Plan design: only task blocks live in `plan_blocks` (fixed events stay in `fixed_events`); dragging a block also locks it; `plan.proposed` never writes `locked`; unchanged re-plans append no event; all UI intents go through shared `VaultFlowIntentHandler`.

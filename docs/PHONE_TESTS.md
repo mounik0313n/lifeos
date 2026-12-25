@@ -70,3 +70,24 @@ Expected: **NO** VaultFlow disk read/write violations on the main thread.
 3. Confirm DB created under `%APPDATA%\VaultFlow\vaultflow.db` (NOT inside `C:\Dev\lifeos`).
 4. Close and relaunch Desk.
 5. Expected: captured item is still present in Now/Inbox.
+
+---
+
+## Slice 5b — Plan tab (DEVICE-PENDING)
+
+### Install (upgrades the DB from schema v2 to v3 in place)
+```powershell
+.\gradlew.bat :androidCore:installDebug --no-daemon
+```
+
+### Steps (report PASS/FAIL for each)
+1. Open the app: existing Now/Inbox items are all still there (migration kept data).
+2. Capture `write report` and `call bank`. Tap **Plan**: both appear as 30-min blocks on today's timeline after the current time; header says "Plan for <today>".
+3. Tap a block → **+15**: it moves 15 min later and shows the lock icon. Snackbar **Undo** → it returns and unlocks.
+4. Long-press a block and drag it about an hour down → release: it snaps to a 15-min mark and locks.
+5. Drag a block onto another block → refused with "That overlaps another block."; nothing moves.
+6. **+ Fixed event**: title `Standup`, start/end covering an unlocked block (24 h `HH:mm`) → **Add**: grey fixed block appears; the unlocked block moves clear of it (10 min buffer); locked blocks don't move.
+7. Tap the fixed event → **Remove**: it disappears and the plan re-flows.
+8. Tap energy **1**: deep tasks (if any) move to "Not today" with "needs more energy…".
+9. Swipe the app away, reopen, tap **Plan**: blocks, locks and fixed events are unchanged.
+10. Quick check for main-thread disk access: `adb logcat -d | Select-String "StrictMode"` should show no new violations from the Plan tab.

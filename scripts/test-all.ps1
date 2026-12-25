@@ -3,7 +3,8 @@
   ONE command to run ALL VaultFlow tests and write docs/test-results/<date>.md:
     1. .\gradlew.bat check --no-daemon --rerun-tasks (host tests, guards, lint)
     2. scripts/phone-test.ps1 (phone harness, QS tile, 3 battery modes, widget, screenshots)
-    3. Desk --selftest against a temp profile (phase 1 write + quit, phase 2 relaunch + verify)
+    3. Desk --selftest against a temp profile (phase 1 write + quit, phase 2 relaunch + verify,
+       phase 3 plan + lock, phase 4 relaunch + verify locked block)
     4. Two-device LAN sync test hook (SKIP until Slice 7)
 
 .USAGE
@@ -42,6 +43,11 @@ try {
     $p1Ok = ($LASTEXITCODE -eq 0)
     .\gradlew.bat :desk:run --no-daemon --args="--selftest --profile `"$tmpProfile`" --phase 2"
     $p2Ok = ($LASTEXITCODE -eq 0)
+    .\gradlew.bat :desk:run --no-daemon --args="--selftest --profile `"$tmpProfile`" --phase 3"
+    $p3Ok = ($LASTEXITCODE -eq 0)
+    .\gradlew.bat :desk:run --no-daemon --args="--selftest --profile `"$tmpProfile`" --phase 4"
+    $p4Ok = ($LASTEXITCODE -eq 0)
+    Add-Row "Desk" "selftest plan: capture -> plan -> lock -> reopen" ($(if ($p3Ok -and $p4Ok) { "PASS" } else { "FAIL" })) "p3=$p3Ok p4=$p4Ok"
     $dbExists = Test-Path (Join-Path $tmpProfile "vaultflow.db")
     $repoDbs = Get-ChildItem -Recurse -Filter "*.db" -File | Where-Object { $_.FullName -notmatch '\\build\\' }
     $noRepoWrites = ($repoDbs.Count -eq 0)

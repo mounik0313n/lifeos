@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.0 — Slice 5b: DayPlanner wired to a real Plan tab (2026-12-25, PARTIAL)
+- Event-sourced day plan (`plan.proposed`, `plan.block.updated`, `fixed.created`/`fixed.deleted`, `checkin.recorded`), migration `2.sqm` (v2 → v3), `PlanProjector` (per-field LWW), exhaustive `Projector` dispatch.
+- `DayPlanService` + shared Compose `PlanTab` (timeline, long-press drag with 15-min snap, ±15, lock/unlock, fixed events, energy 1–5, Re-plan, "Not today", undo); shared `VaultFlowIntentHandler` used by Android and Desk.
+- `DayPlanner` fixes: started blocks immovable, deep-work cap counts only deep blocks, 30-min default estimate. Deferred: goals/projects/habits, overrun/skip-twice triggers.
+
 ## 0.6.1 — Slice 7: Noise XXpsk3 + Desk↔Desk TCP sync (2026-12-25, PARTIAL)
 - Added `NoiseXXpsk3Handshake` (`Noise_XXpsk3_25519_ChaChaPoly_BLAKE2s` on `bcprov-jdk18on:1.87`, passes the official `cacophony.txt` vector), `DesktopTcpSyncServer`/`Client` with pinned-key check, `PairingQrPayload` codec, SQL `LIMIT` delta push, `local_warnings` on rejected events, and `DeskToDeskSyncE2ETest` (real localhost TCP + Noise).
 - `androidLink` now declares `INTERNET` and a signature-guarded `PipeService` (stub only; no socket/NSD/byte pipe yet). `VaultFlowRuntime` constructs `SyncSession`, but no app invokes sync yet.

@@ -2,17 +2,25 @@ package com.vaultflow.shared.store
 
 import com.vaultflow.shared.events.ActionDecidedPayload
 import com.vaultflow.shared.events.ActionQueuedPayload
+import com.vaultflow.shared.events.ActionRejectedPayload
 import com.vaultflow.shared.events.AgentRunRecordedPayload
+import com.vaultflow.shared.events.CaptureReceivedPayload
+import com.vaultflow.shared.events.CheckinRecordedPayload
 import com.vaultflow.shared.events.Event
 import com.vaultflow.shared.events.EventCodec
 import com.vaultflow.shared.events.FieldChange
+import com.vaultflow.shared.events.FixedEventCreatedPayload
+import com.vaultflow.shared.events.FixedEventDeletedPayload
 import com.vaultflow.shared.events.ItemCreatedPayload
 import com.vaultflow.shared.events.ItemDeletedPayload
 import com.vaultflow.shared.events.ItemSnapshot
 import com.vaultflow.shared.events.ItemUpdatedPayload
+import com.vaultflow.shared.events.PlanBlockUpdatedPayload
+import com.vaultflow.shared.events.PlanProposedPayload
 import com.vaultflow.shared.events.ReminderCancelledPayload
 import com.vaultflow.shared.events.ReminderFiredPayload
 import com.vaultflow.shared.events.ReminderScheduledPayload
+import com.vaultflow.shared.events.SyncAckedPayload
 import com.vaultflow.shared.model.CapSource
 import com.vaultflow.shared.model.Hlc
 import kotlinx.serialization.encodeToString
@@ -34,6 +42,7 @@ import kotlinx.serialization.json.longOrNull
  *   touched by any untrusted event stays untrusted).
  */
 class Projector(private val queries: VaultFlowQueries) {
+    private val plan = PlanProjector(queries)
 
     fun apply(event: Event) {
         when (val payload = event.payload) {
@@ -130,7 +139,20 @@ class Projector(private val queries: VaultFlowQueries) {
                 latency_ms = payload.latencyMs,
                 at = event.hlc.wallMs,
             )
-            else -> Unit // Irreversible non-projected events (CaptureReceived, ActionRejected, SyncAcked)
+            is PlanProposedPayload -> plan.applyPlanProposed(event.hlc, payload)
+            is PlanBlockUpdatedPayload -> plan.applyBlockUpdate(event.entityId.value, event.hlc, payload.changes)
+            is FixedEventCreatedPayload -> plan.applyFixedEventCreated(
+                id = event.entityId.value,
+                hlc = event.hlc,
+                caps = event.caps,
+                snapshot = payload.snapshot,
+                isUndo = event.undoOf != null,
+            )
+            is FixedEventDeletedPayload -> plan.applyFixedEventDeleted(event.entityId.value, event.hlc, event.caps)
+            is CheckinRecordedPayload -> plan.applyCheckin(event.entityId.value, payload)
+            // Irreversible events with no read model. Listed explicitly (no `else`) so a new
+            // payload type without a projection is a compile error, not a silent no-op.
+            is CaptureReceivedPayload, is ActionRejectedPayload, is SyncAckedPayload -> Unit
         }
     }
 
@@ -139,11 +161,14 @@ class Projector(private val queries: VaultFlowQueries) {
         queries.deleteAllItemsFts()
         queries.deleteAllItems()
         queries.deleteAllReminders()
-        queries.deleteAllPlanBlocks()
+        plan.clear()
         queries.deleteAllCards()
         queries.deleteAllActionQueue()
         queries.deleteAllAgentRuns()
     }
+
+    fun getPlanBlockFieldValue(blockId: String, field: String): JsonElement? =
+        plan.getBlockFieldValue(blockId, field)
 
     fun getItemFieldValue(itemId: String, field: String): JsonElement? {
         val row = queries.selectItemByIdRaw(itemId).executeAsOneOrNull() ?: return null

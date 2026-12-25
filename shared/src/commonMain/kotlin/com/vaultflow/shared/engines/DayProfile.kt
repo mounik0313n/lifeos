@@ -10,6 +10,7 @@ data class DayProfile(
     val maxDeepWorkMin: Int = 240,        // 4h max deep work
     val meetingBufferMin: Int = 10,       // 10m buffer around fixed events
     val slotGranularityMin: Int = 15,     // 15m grid
+    val defaultEstimateMin: Int = 30,     // used when a task has no estimate (owner decision 2026-12-25)
 ) {
     /** Default energy level (1..5) for local IST hour (0..23). */
     fun energyAtHour(hour: Int): Int = when (hour) {
