@@ -32,7 +32,8 @@ class DesktopDbFactory(
             val normalizedPath = file.absolutePath.replace('\\', '/')
             "jdbc:sqlite:file:$normalizedPath?cipher=sqlcipher&legacy=4&key=$encodedKey"
         }
-        val driver = JdbcSqliteDriver(url)
+        // File DBs reuse idle connections: every SQLCipher open re-derives the key (~90 ms).
+        val driver = if (url == JdbcSqliteDriver.IN_MEMORY) JdbcSqliteDriver(url) else PooledSqliteDriver(url)
         try {
             ensureSchemaVersion(driver)
         } catch (t: Throwable) {
@@ -47,7 +48,7 @@ class DesktopDbFactory(
         val encodedKey = URLEncoder.encode(passphrase, StandardCharsets.UTF_8)
         val normalizedPath = file.absolutePath.replace('\\', '/')
         val url = "jdbc:sqlite:file:$normalizedPath?cipher=sqlcipher&legacy=4&key=$encodedKey"
-        val driver = JdbcSqliteDriver(url)
+        val driver = PooledSqliteDriver(url)
         try {
             ensureSchemaVersion(driver)
         } catch (t: Throwable) {
