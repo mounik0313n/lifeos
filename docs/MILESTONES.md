@@ -176,3 +176,22 @@ Template:
 - Security checks: verifyNoInternet PASS · verifyNoOutboundIntents PASS · verifyBackupDisabled PASS · verifyNoPrereleaseDeps PASS · no telemetry deps · no state bypassing EventStore
 - Known issues / TODO: SQLCipher open costs ~400 ms on OnePlus 13 (KDF — open once off main thread in Slice 3; raw-key mode in H1); hash chain cannot detect tail truncation (mitigated in Slice 7 / H2); Desk key-in-URL → `PRAGMA key` in H1; iOS `DbFactory` unencrypted until iOS shell.
 - Next: Slice 3 — Capture → item → Now screen
+
+### Gap-pass phone verification  ·  2026-12-25 10:18 IST  ·  commits `327b827`, `d9c8ad7`
+- Device: OnePlus 13 (`VF_DB_PROBE`, probe thread `13315` != main `13273`; reopen ~400 ms = SQLCipher KDF, expected)
+- Result: **PASS**
+  ```text
+  12-25 10:17:57.993 VF_DB_PROBE: DIR=PASS
+  12-25 10:17:58.005 VF_DB_PROBE: OPEN=PASS
+  12-25 10:17:58.467 VF_DB_PROBE: WRITE=PASS
+  12-25 10:17:58.470 VF_DB_PROBE: FTS5=PASS
+  12-25 10:17:58.470 VF_DB_PROBE: JSON=PASS
+  12-25 10:17:58.536 VF_DB_PROBE: APPEND=PASS
+  12-25 10:17:58.536 VF_DB_PROBE: UNDO_REDO_KEEPS_EDIT=PASS
+  12-25 10:17:58.536 VF_DB_PROBE: REPLAY_EQUALS_LIVE=PASS
+  12-25 10:17:58.536 VF_DB_PROBE: CHAIN_VERIFY=PASS
+  12-25 10:17:58.940 VF_DB_PROBE: REOPEN_KEEPS_DATA=PASS
+  12-25 10:17:58.941 VF_DB_PROBE: SQLCIPHER_HEADER=PASS
+  12-25 10:17:58.941 VF_DB_PROBE: CLEANUP=PASS
+  12-25 10:17:58.941 VF_DB_PROBE: OVERALL=PASS
+  ```
