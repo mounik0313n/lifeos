@@ -1,0 +1,46 @@
+-- Google Takeout bridge (Contacts .vcf → ARCHITECTURE §2.2 `people`). Event-sourced via `person.created` /
+-- `person.deleted` (both Undoable), synced, rebuildable. Two LWW clocks make any replay order converge:
+-- `snap_hlc` guards the snapshot fields, `del_hlc` guards `deleted`. A row with snap_hlc = '' is a placeholder
+-- (a delete seen before its create) and is never shown. phone/email are NULL unless the owner opted in.
+CREATE TABLE people (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    relation TEXT,
+    cadence_days INTEGER,
+    last_contact INTEGER,
+    phone TEXT,
+    email TEXT,
+    caps TEXT NOT NULL DEFAULT '[]',
+    snap_hlc TEXT NOT NULL DEFAULT '',
+    del_hlc TEXT NOT NULL DEFAULT '',
+    deleted INTEGER NOT NULL DEFAULT 0
+);
+
+-- QUERIES (written only by PeopleProjector)
+upsertPersonSnapshot:
+INSERT INTO people(id, name, relation, cadence_days, phone, email, caps, snap_hlc)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET
+    name = excluded.name, relation = excluded.relation, cadence_days = excluded.cadence_days,
+    phone = excluded.phone, email = excluded.email, caps = excluded.caps, snap_hlc = excluded.snap_hlc
+WHERE excluded.snap_hlc > people.snap_hlc;
+
+setPersonDeleted:
+INSERT INTO people(id, deleted, del_hlc) VALUES (?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET deleted = excluded.deleted, del_hlc = excluded.del_hlc
+WHERE excluded.del_hlc > people.del_hlc;
+
+selectPersonById:
+SELECT * FROM people WHERE id = ?;
+
+selectActivePeople:
+SELECT * FROM people WHERE deleted = 0 AND snap_hlc != '' ORDER BY name ASC, id ASC;
+
+countActivePeople:
+SELECT COUNT(*) FROM people WHERE deleted = 0 AND snap_hlc != '';
+
+selectAllPeople:
+SELECT * FROM people ORDER BY id ASC;
+
+deleteAllPeople:
+DELETE FROM people;

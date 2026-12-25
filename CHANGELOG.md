@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — Offline Google bridge: Google Takeout import on Desk (2026-12-26)
+- Desk → Connectors → "Import from Google Takeout" (.zip or extracted folder, optional watch folder that only offers): Tasks → task items, Calendar `.ics` → planner fixed events for 60 days (RFC 5545 subset with RRULE/EXDATE/RECURRENCE-ID, time zones → IST), Keep → notes, Fit daily CSV → `health.daily` signals (last 30 days), Contacts `.vcf` → new synced `people` table (names + relation; phone/email opt-in). Migration `13.sqm`.
+- Imported rows carry `IMPORT:google.*` caps (never USER, never planner context); idempotent re-import; "Undo import" reverts the import's saga. Zip-slip, per-file/total size and UTF-8 checks; nothing extracted to disk. No network, no new dependency. Plan: `docs/plans/connectors-google.md`.
+
 ## Unreleased — Phone connectors: Calendar, Health Connect, Usage stats (2026-12-25 overnight)
 - Calendar (CalendarContract, `READ_CALENDAR`): meetings for today + 14 days become planner fixed events (SENSOR caps, never planner context); the plan avoids them and re-plans when one is added (ContentObserver + hourly).
 - Health Connect (`connect-client:1.1.0`, daily aggregates only): steps, sleep, resting HR, exercise minutes; 30-day hot tier; a short night lowers the day's energy curve by 1.

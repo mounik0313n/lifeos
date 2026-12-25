@@ -72,6 +72,9 @@ class EventCodecTest {
         com.vaultflow.shared.events.CoachCardDismissedPayload("coach:evening_review:2027-01-04"),
         com.vaultflow.shared.events.LifeLogAddedPayload(com.vaultflow.shared.events.LifeLogSnapshot("fitness", "gym", 45, 1_798_000_000_000L)),
         com.vaultflow.shared.events.LifeLogRemovedPayload(com.vaultflow.shared.events.LifeLogSnapshot("skill", "kotlin", 30, 1_798_000_000_000L)),
+        // Takeout bridge (people)
+        com.vaultflow.shared.events.PersonCreatedPayload(com.vaultflow.shared.events.PersonSnapshot("Synthetic Person", "family")),
+        com.vaultflow.shared.events.PersonDeletedPayload(com.vaultflow.shared.events.PersonSnapshot("Synthetic Person")),
         // Slice 10
         com.vaultflow.shared.events.LedgerEntryRecordedPayload(1_798_000_000_000L, 25_000L, "debit", "Demo Shop", source = "upi.gpay", rawRef = "sig-1"),
         // Slice 9a

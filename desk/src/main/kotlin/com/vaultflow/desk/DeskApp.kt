@@ -117,6 +117,7 @@ internal fun ApplicationScope.DeskApp(
             add(workDestination { WorkPanel(controller) })
             add(scriptsDestination { ScriptsPanel(controller) }) // Slice 8d
             add(syncDestination { SyncPanel(sync, appScope) }) // Slice 7b
+            add(takeoutDestination(TakeoutDeskModel(runtime, appScope, java.io.File(controller.state.value.settingsPath).absoluteFile.parentFile, notices))) // Offline Google bridge
             add(
                 ExtraDestination(
                     nav = NavItem(DESK_RULES_ID, "Rules", VfIcons.Flag, group = "Desk"),

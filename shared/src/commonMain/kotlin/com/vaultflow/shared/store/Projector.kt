@@ -55,6 +55,8 @@ import com.vaultflow.shared.events.MedicationRemovedPayload
 import com.vaultflow.shared.events.MedicationStoppedPayload
 import com.vaultflow.shared.events.MedicationUpdatedPayload
 import com.vaultflow.shared.events.WellbeingLimitSetPayload
+import com.vaultflow.shared.events.PersonCreatedPayload
+import com.vaultflow.shared.events.PersonDeletedPayload
 import com.vaultflow.shared.events.SignalRecordedPayload
 import com.vaultflow.shared.events.SyncAckedPayload
 import com.vaultflow.shared.events.ExternalRunRecordedPayload
@@ -92,6 +94,7 @@ class Projector(
     selfUpdateQueries: SelfUpdateQueries, // Slice 9c
     connectorsQueries: ConnectorsQueries, // Slice 10
     lifeQueries: LifeQueries, // Life areas + Coach (2026-12-25)
+    peopleQueries: PeopleQueries, // Takeout bridge
 ) {
     private val plan = PlanProjector(queries)
     private val goals = GoalsProjector(goalsQueries) // Slice 5a
@@ -103,6 +106,7 @@ class Projector(
     private val drafts = PlanDraftProjector(brainToolsQueries) // Slice 8d
     private val ledger = LedgerProjector(connectorsQueries) // Slice 10
     private val life = LifeProjector(lifeQueries) // Life areas + Coach
+    private val people = PeopleProjector(peopleQueries) // Takeout bridge
 
     fun apply(event: Event) {
         when (val payload = event.payload) {
@@ -182,6 +186,8 @@ class Projector(
             is CheckinRecordedPayload -> plan.applyCheckin(event.entityId.value, payload)
             is SignalRecordedPayload -> signals.apply(event.entityId.value, event.node, event.hlc, payload)
             is LedgerEntryRecordedPayload -> ledger.apply(event.entityId.value, event.hlc, event.caps, payload) // Slice 10
+            is PersonCreatedPayload -> people.applyCreated(event.entityId.value, event.hlc, event.caps, payload, isUndo = event.undoOf != null) // Takeout bridge
+            is PersonDeletedPayload -> people.applyDeleted(event.entityId.value, event.hlc) // Takeout bridge
             // Slice 5a goals / projects / habits / habit check-ins / block progress.
             is GoalCreatedPayload, is GoalDeletedPayload, is GoalUpdatedPayload,
             is ProjectCreatedPayload, is ProjectDeletedPayload, is ProjectUpdatedPayload,
@@ -222,6 +228,7 @@ class Projector(
         signals.clear()
         ledger.clear() // Slice 10
         life.clear() // Life areas + Coach
+        people.clear() // Takeout bridge
         goals.clear()
         memory.clear() // Slice 9b
         queries.deleteAllCards()

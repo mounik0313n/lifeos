@@ -98,6 +98,7 @@ class EventStore(
         queries, database.goalsQueries, database.brainQueries, database.workQueries, database.retrievalQueries,
         database.memoryQueries, database.brainToolsQueries, database.selfUpdateQueries, database.connectorsQueries,
         database.lifeQueries, // Life areas + Coach
+        database.peopleQueries,
     )
     private val writerMutex = Mutex()
     private var clockJumpWarned = false
@@ -580,6 +581,7 @@ class EventStore(
                 payload = SignalRecordedPayload(cmd.source, cmd.kind, cmd.at, cmd.data, cmd.ttlUntil, cmd.sensitivity),
             )
             is RecordLedgerEntryCommand -> writeEvent(nowMs, ENTITY_LEDGER, cmd.entryId, actor, cmd.caps, null, sagaId, cmd.payload) // Slice 10
+            is PeopleCommand -> writeEvent(nowMs, PeopleCommand.ENTITY_PERSON, cmd.entityId, actor, cmd.caps, null, sagaId, cmd.payload()) // Takeout bridge
             // Slice 5a: goals / projects / habits / habit check-ins / block progress.
             is GoalsCommand -> writeEvent(nowMs, cmd.entity, cmd.entityId, actor, cmd.caps, null, sagaId, cmd.payload())
             is LifeCommand -> writeEvent(nowMs, cmd.entity, cmd.entityId, actor, cmd.caps, null, sagaId, cmd.payload()) // Life areas + Coach

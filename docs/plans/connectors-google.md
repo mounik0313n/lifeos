@@ -1,6 +1,6 @@
 # Google ecosystem connectors — design options (doc only, owner decides)
 
-Date: 2026-12-25 · Status: PROPOSAL, no code · Constraint: CORE has no `INTERNET` permission (ARCHITECTURE §0, §19).
+Date: 2026-12-25 · Status: (a) BUILT, Takeout bridge BUILT 2026-12-26 (below), (b)/(c) not built · Constraint: CORE has no `INTERNET` permission (ARCHITECTURE §0, §19).
 
 ## What the owner wants
 "Connectors like the Google whole ecosystem, health etc." — Calendar, Gmail, Tasks, Drive, Fit/health, Contacts,
@@ -70,3 +70,48 @@ vault as events with `SENSOR:google.<api>` caps, and they reach the phone throug
 ## Owner decisions needed
 - (a) only, or also (c) for Tasks/Gmail? (b) is not recommended.
 - OK to add `READ_CONTACTS` for the people cadence?
+
+## Offline bridge: Takeout import (built)
+Date: 2026-12-26. Desk only; no network, no OAuth, no tokens, no new dependency. It covers what option (a) cannot
+(Google Tasks, Keep, Fit history, Contacts on Desk) without breaking the air gap: the owner downloads a Google Takeout
+export, and Desk reads the file.
+
+**Steps for the owner**
+1. Open takeout.google.com in any browser, click "Deselect all", then tick **Tasks, Calendar, Keep, Fit, Contacts**
+   (Fit: the "Daily activity metrics" folder is enough). Format: `.zip`, size: any. Create the export.
+2. Download the `.zip` when Google emails you (keep it in your Downloads folder, for example).
+3. Desk → **Connectors** → **Import from Google Takeout** → pick the `.zip` (or the extracted folder). Tick "Also store
+   contact phone numbers and emails" only if you want them; by default `people` keeps names and relation only.
+4. Read the summary card (counts). **Undo import** reverts that whole import. Optional: **Watch a folder** (your
+   Downloads folder): every 5 minutes Desk looks for new `takeout-*.zip` files and offers them; it never imports on its own.
+5. To refresh, export again and import again: only new rows are added, your edits are never overwritten, calendar
+   events that moved or vanished in the newer export are removed (only when that export contains Calendar).
+
+**What goes where**
+| Takeout file | Becomes | Provenance (caps) | Notes |
+|---|---|---|---|
+| `Tasks/Tasks.json` | `task` items (done when completed; due date → 09:00 IST) | `IMPORT:google.tasks` | deleted tasks skipped; no reminders are created |
+| `Calendar/*.ics` | planner `fixed_events`, today .. +60 days | `IMPORT:google.calendar` | RFC 5545 subset: DTSTART/DTEND/DURATION, UTC/TZID/floating, RRULE DAILY/WEEKLY/MONTHLY/YEARLY + INTERVAL/COUNT/UNTIL/BYDAY(±n)/BYMONTHDAY/BYMONTH, EXDATE, RECURRENCE-ID; expanded in the event's zone, then IST. All-day, > 24 h, cancelled and "free" events skipped; other rules → first instance only (counted) |
+| `Keep/*.json` | `note` items (checklists as `[x]` lines) | `IMPORT:google.keep` + `NOTE:google.keep` | trashed notes skipped |
+| `Fit/Daily activity metrics/*.csv` | `health.daily` signals, same shape as Health Connect | `IMPORT:google.fit` | last 30 days only, today excluded (§12 health governance); steps + move minutes |
+| `Contacts/**/*.vcf` | `people` (new synced table, schema v14) | `IMPORT:google.contacts` | name + relation (from Family/Friends/Coworkers labels); phone/email only when ticked |
+
+**Guarantees**
+- Imported text is UNTRUSTED: caps are never USER, so it never enters the planner context (only `query_reader`);
+  tested with an injection title.
+- Every write is an `EventStore.append()`; ids are hashes of a stable import key, so re-import is idempotent.
+- One import = one saga id; "Undo import" appends the pure inverse of each undoable event. Fit signals are
+  Irreversible observations (they expire after 30 days) and are not part of the undo.
+- Archive safety: nothing is extracted to disk; zip-slip names (`..`, absolute, drive letters) refused; only
+  Tasks/Calendar/Keep/Fit/Contacts entries are read; per-file 16 MiB, total 192 MiB and 25 000-file caps (bytes are
+  counted while reading, the zip header is not trusted); text must be valid UTF-8.
+
+**Code:** `shared/src/commonMain/.../connectors/takeout/` (`ContentLines`, `IcsCalendar`, `TakeoutParsers`,
+`TakeoutImporter`), `shared/src/desktopMain/.../connectors/takeout/TakeoutArchiveReader.kt` (+ `TakeoutWatch`),
+`people` (`People.sq`, `13.sqm`, `PeopleEventPayload`, `PeopleCommands`, `PeopleProjector`), Desk
+`TakeoutPanel.kt` (Desk → Connectors). Tests: `shared/src/desktopTest/.../TakeoutImportTest.kt`.
+
+**Still impossible offline:** live Gmail and Drive (and live Tasks/Keep sync). They need Google's servers, so they
+stay out unless the owner picks option (c). Takeout is a snapshot: freshness = how often the owner exports.
+**Not done yet:** phone-side Takeout import (SAF picker) and a Desk self-test ID for the panel; `people` is not yet
+read by the coach or the Morning Pack (cadence nudges).
