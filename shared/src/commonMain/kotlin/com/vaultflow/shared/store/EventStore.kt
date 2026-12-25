@@ -159,7 +159,12 @@ class EventStore(
                 // 5. Verify hash of raw stored bytes (never re-serializes payload)
                 val computed = EventHasher.compute(record)
                 if (computed != record.hash) {
-                    throw IllegalStateException("Remote event hash mismatch for ${record.id}")
+                    result = RemoteApplyOutcome.Rejected(
+                        node = record.node,
+                        eventId = record.id,
+                        reason = "hash mismatch for ${record.id}",
+                    )
+                    return@transaction
                 }
 
                 // 6. Insert raw event & project

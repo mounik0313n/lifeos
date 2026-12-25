@@ -76,6 +76,8 @@ and life. Runs only on the owner's devices: OnePlus 13 (Android), Windows laptop
 - SQLCipher open costs ~400 ms on OnePlus 13 (KDF). Slice 3: open the DB once at app start OFF the main thread and keep it open; capture must never wait on DB open. H1: use SQLCipher raw-key mode (random 256-bit key from Keystore) to skip the KDF.
 - Hash chain cannot detect tail truncation (a prefix of a valid chain is valid). Mitigation: independent head anchor — peer `last_ack_seq`/hash (Slice 7) and Guardian head-hash check (H2).
 - Dev passphrase is in git history; H1 must `PRAGMA rekey` existing DBs to the Keystore-wrapped raw key (migration + test).
+- Slice 3: Platform code must construct `EventStore` with an IO dispatcher (`Dispatchers.IO` on Android/Desk), not the `Default` fallback.
+- Slice 4: Placeholder reminders (created by `ReminderFired` before `ReminderScheduled`; `fire_at = 0`, no `fireAt` in `field_hlc`) must never be armed. Add a `selectArmableReminders` query excluding them.
 
 ## 7. Decision log (append-only, newest last)
 - 2026-12-24 — Chose KMP over Flutter/RN: deep Android system integration, one language,

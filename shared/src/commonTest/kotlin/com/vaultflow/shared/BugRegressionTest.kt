@@ -103,6 +103,21 @@ class BugRegressionTest {
         assertTrue(store.readAllRawEvents().isEmpty(), "Own-node spoof must not be stored")
     }
 
+    // Follow-up 2: applyRemote hash mismatch must return Rejected (not throw) and not store/apply.
+    @Test
+    fun applyRemoteRejectsHashMismatchWithoutThrowing() = runBlockingTest {
+        val nowMs = 1_798_000_000_000L
+        val db = createTestDatabase()
+        val store = EventStore(db, node = "phone01", clockNowMs = { nowMs })
+
+        val valid = makeRemoteEvent(id = "tamper-1", node = "desk01", seq = 0L, wallMs = nowMs, prevHash = null)
+        val tampered = valid.copy(hash = "0".repeat(64))
+
+        val outcome = store.applyRemote(tampered)
+        assertIs<RemoteApplyOutcome.Rejected>(outcome)
+        assertTrue(store.readAllRawEvents().isEmpty(), "Hash-mismatch event must not be stored")
+    }
+
     // BUG 3b: sequence gap must be held (not applied, not stored).
     @Test
     fun applyRemoteHoldsSequenceGap() = runBlockingTest {
