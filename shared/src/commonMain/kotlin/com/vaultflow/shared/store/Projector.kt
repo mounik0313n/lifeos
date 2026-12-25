@@ -1,0 +1,264 @@
+package com.vaultflow.shared.store
+
+import com.vaultflow.shared.events.Event
+import com.vaultflow.shared.events.EventCodec
+import com.vaultflow.shared.events.FieldChange
+import com.vaultflow.shared.events.ItemCreatedPayload
+import com.vaultflow.shared.events.ItemDeletedPayload
+import com.vaultflow.shared.events.ItemSnapshot
+import com.vaultflow.shared.events.ItemUpdatedPayload
+import com.vaultflow.shared.events.ReminderCancelledPayload
+import com.vaultflow.shared.events.ReminderFiredPayload
+import com.vaultflow.shared.events.ReminderScheduledPayload
+import com.vaultflow.shared.model.CapSource
+import com.vaultflow.shared.model.Hlc
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
+
+/**
+ * Pure projection layer.
+ * - Derives ALL timestamps from `event.hlc.wallMs`, never from `now()`.
+ * - Per-field LWW for create, update, and delete so any permutation converges.
+ * - Out-of-order updates before create insert a placeholder row (`kind = ''`) satisfying all
+ *   NOT NULL constraints; placeholder rows are excluded from all item queries and never indexed
+ *   in `items_fts`.
+ * - `items.caps` = sorted union of all contributing events' envelope caps (conservative: an item
+ *   touched by any untrusted event stays untrusted).
+ */
+class Projector(private val queries: VaultFlowQueries) {
+
+    fun apply(event: Event) {
+        when (val payload = event.payload) {
+            is ItemCreatedPayload -> applyItemSnapshot(
+                id = event.entityId.value,
+                hlc = event.hlc,
+                envelopeCaps = event.caps,
+                snapshot = payload.snapshot,
+                deleted = 0L,
+            )
+            is ItemDeletedPayload -> applyItemSnapshot(
+                id = event.entityId.value,
+                hlc = event.hlc,
+                envelopeCaps = event.caps,
+                snapshot = payload.snapshot,
+                deleted = 1L,
+            )
+            is ItemUpdatedPayload -> applyItemUpdate(
+                id = event.entityId.value,
+                hlc = event.hlc,
+                envelopeCaps = event.caps,
+                changes = payload.changes,
+            )
+            is ReminderScheduledPayload -> applyReminderScheduled(
+                id = event.entityId.value,
+                snapshot = payload.snapshot,
+            )
+            is ReminderCancelledPayload -> {
+                queries.deleteReminderById(event.entityId.value)
+            }
+            is ReminderFiredPayload -> applyReminderFired(
+                id = payload.reminderId,
+                firedAt = payload.firedAt,
+            )
+            else -> Unit // Irreversible non-projected events (CaptureReceived, ActionRejected, SyncAcked)
+        }
+    }
+
+    /** Clears only event-sourced synced read models; never touches `local_*` tables. */
+    fun clearSyncedReadModels() {
+        queries.deleteAllItemsFts()
+        queries.deleteAllItems()
+        queries.deleteAllReminders()
+        queries.deleteAllPlanBlocks()
+        queries.deleteAllCards()
+    }
+
+    fun getItemFieldValue(itemId: String, field: String): JsonElement? {
+        val row = queries.selectItemByIdRaw(itemId).executeAsOneOrNull() ?: return null
+        return when (field) {
+            "kind" -> JsonPrimitive(row.kind)
+            "title" -> JsonPrimitive(row.title)
+            "body" -> JsonPrimitive(row.body)
+            "area" -> row.area?.let(::JsonPrimitive)
+            "projectId" -> row.project_id?.let(::JsonPrimitive)
+            "status" -> JsonPrimitive(row.status)
+            "priority" -> JsonPrimitive(row.priority)
+            "energy" -> row.energy?.let(::JsonPrimitive)
+            "estimateMin" -> row.estimate_min?.let(::JsonPrimitive)
+            "dueAt" -> row.due_at?.let(::JsonPrimitive)
+            "scheduledAt" -> row.scheduled_at?.let(::JsonPrimitive)
+            "deleted" -> JsonPrimitive(row.deleted)
+            "sensitivity" -> JsonPrimitive(row.sensitivity)
+            else -> null
+        }
+    }
+
+    private fun applyItemSnapshot(
+        id: String,
+        hlc: Hlc,
+        envelopeCaps: List<CapSource>,
+        snapshot: ItemSnapshot,
+        deleted: Long,
+    ) {
+        val changes = mapOf(
+            "kind" to FieldChange(null, JsonPrimitive(snapshot.kind)),
+            "title" to FieldChange(null, JsonPrimitive(snapshot.title)),
+            "body" to FieldChange(null, JsonPrimitive(snapshot.body)),
+            "area" to FieldChange(null, snapshot.area?.let(::JsonPrimitive)),
+            "projectId" to FieldChange(null, snapshot.projectId?.let(::JsonPrimitive)),
+            "status" to FieldChange(null, JsonPrimitive(snapshot.status)),
+            "priority" to FieldChange(null, JsonPrimitive(snapshot.priority)),
+            "energy" to FieldChange(null, snapshot.energy?.let(::JsonPrimitive)),
+            "estimateMin" to FieldChange(null, snapshot.estimateMin?.let(::JsonPrimitive)),
+            "dueAt" to FieldChange(null, snapshot.dueAt?.let(::JsonPrimitive)),
+            "scheduledAt" to FieldChange(null, snapshot.scheduledAt?.let(::JsonPrimitive)),
+            "deleted" to FieldChange(null, JsonPrimitive(deleted)),
+            "sensitivity" to FieldChange(null, JsonPrimitive(snapshot.sensitivity)),
+        )
+        applyItemUpdate(id, hlc, envelopeCaps, changes)
+    }
+
+    private fun applyItemUpdate(
+        id: String,
+        hlc: Hlc,
+        envelopeCaps: List<CapSource>,
+        changes: Map<String, FieldChange>,
+    ) {
+        val existing = queries.selectItemByIdRaw(id).executeAsOneOrNull()
+        val hlcText = hlc.toFixedWidth()
+        val fieldHlc: MutableMap<String, String> = if (existing != null) {
+            decodeFieldHlc(existing.field_hlc).toMutableMap()
+        } else {
+            mutableMapOf()
+        }
+
+        // Placeholder defaults satisfy all NOT NULL constraints if update arrives before create.
+        var kind = existing?.kind ?: ""
+        var title = existing?.title ?: ""
+        var body = existing?.body ?: ""
+        var area = existing?.area
+        var projectId = existing?.project_id
+        var status = existing?.status ?: "open"
+        var priority = existing?.priority ?: 0L
+        var energy = existing?.energy
+        var estimateMin = existing?.estimate_min
+        var dueAt = existing?.due_at
+        var scheduledAt = existing?.scheduled_at
+        var deleted = existing?.deleted ?: 0L
+        var sensitivity = existing?.sensitivity ?: "normal"
+
+        // Commutative timestamps derived exclusively from event HLC wallMs (never now()).
+        val createdAt = if (existing != null) minOf(existing.created_at, hlc.wallMs) else hlc.wallMs
+        val updatedAt = if (existing != null) maxOf(existing.updated_at, hlc.wallMs) else hlc.wallMs
+
+        // Conservative provenance union: once touched by any untrusted event, stays untrusted.
+        val existingCaps = existing?.let { EventCodec.decodeCaps(it.caps) } ?: emptyList()
+        val mergedCaps = CapSource.merge(existingCaps, envelopeCaps)
+
+        for ((field, change) in changes) {
+            val prevHlc = fieldHlc[field]
+            if (prevHlc == null || hlcText > prevHlc) {
+                val value = change.after
+                when (field) {
+                    "kind" -> kind = value.asStringOrEmpty()
+                    "title" -> title = value.asStringOrEmpty()
+                    "body" -> body = value.asStringOrEmpty()
+                    "area" -> area = value.asNullableString()
+                    "projectId" -> projectId = value.asNullableString()
+                    "status" -> status = value.asStringOrEmpty().ifEmpty { "open" }
+                    "priority" -> priority = value.asLongOrNull() ?: 0L
+                    "energy" -> energy = value.asLongOrNull()
+                    "estimateMin" -> estimateMin = value.asLongOrNull()
+                    "dueAt" -> dueAt = value.asLongOrNull()
+                    "scheduledAt" -> scheduledAt = value.asLongOrNull()
+                    "deleted" -> deleted = value.asLongOrNull() ?: 0L
+                    "sensitivity" -> sensitivity = value.asStringOrEmpty().ifEmpty { "normal" }
+                }
+                fieldHlc[field] = hlcText
+            }
+        }
+
+        val sortedFieldHlc = fieldHlc.entries.sortedBy { it.key }.associate { it.key to it.value }
+        queries.upsertItem(
+            id = id,
+            kind = kind,
+            title = title,
+            body = body,
+            area = area,
+            project_id = projectId,
+            status = status,
+            priority = priority,
+            energy = energy,
+            estimate_min = estimateMin,
+            due_at = dueAt,
+            scheduled_at = scheduledAt,
+            created_at = createdAt,
+            updated_at = updatedAt,
+            caps = EventCodec.encodeCaps(mergedCaps),
+            field_hlc = encodeFieldHlc(sortedFieldHlc),
+            deleted = deleted,
+            sensitivity = sensitivity,
+        )
+
+        // Standalone FTS5 maintained explicitly. Placeholder rows (kind == '') and deleted rows
+        // are NEVER indexed in items_fts.
+        queries.deleteItemFtsById(id)
+        if (kind.isNotEmpty() && deleted == 0L) {
+            queries.insertItemFts(id = id, title = title, body = body)
+        }
+    }
+
+    private fun applyReminderScheduled(
+        id: String,
+        snapshot: com.vaultflow.shared.events.ReminderSnapshot,
+    ) {
+        queries.upsertReminder(
+            id = id,
+            item_id = snapshot.itemId,
+            fire_at = snapshot.fireAt,
+            rrule = snapshot.rrule,
+            channel = snapshot.channel,
+            device_affinity = snapshot.deviceAffinity,
+            last_fired = snapshot.lastFired,
+        )
+    }
+
+    private fun applyReminderFired(id: String, firedAt: Long) {
+        val existing = queries.selectReminderById(id).executeAsOneOrNull() ?: return
+        val newLastFired = existing.last_fired?.let { maxOf(it, firedAt) } ?: firedAt
+        queries.upsertReminder(
+            id = existing.id,
+            item_id = existing.item_id,
+            fire_at = existing.fire_at,
+            rrule = existing.rrule,
+            channel = existing.channel,
+            device_affinity = existing.device_affinity,
+            last_fired = newLastFired,
+        )
+    }
+
+    private fun encodeFieldHlc(map: Map<String, String>): String =
+        EventCodec.json.encodeToString(map)
+
+    private fun decodeFieldHlc(raw: String): Map<String, String> {
+        if (raw.isBlank()) return emptyMap()
+        return EventCodec.json.decodeFromString(raw)
+    }
+
+    private fun JsonElement?.asStringOrEmpty(): String =
+        if (this == null || this is JsonNull) "" else (this as JsonPrimitive).content
+
+    private fun JsonElement?.asNullableString(): String? =
+        if (this == null || this is JsonNull) null else (this as JsonPrimitive).content
+
+    private fun JsonElement?.asLongOrNull(): Long? {
+        if (this == null || this is JsonNull) return null
+        val p = this as JsonPrimitive
+        return p.longOrNull ?: p.intOrNull?.toLong() ?: p.content.toLongOrNull() ?: p.int.toLong()
+    }
+}

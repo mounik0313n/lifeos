@@ -2,7 +2,7 @@
 
 - [x] 1 Project skeleton
 - [x] 1.1 Hardening
-- [ ] 2 Event core
+- [x] 2 Event core
 - [ ] 3 Capture → item → Now screen
 - [ ] 4 Reminders (+ reminder invariant check only)
 - [ ] 5a Planning inputs

@@ -257,6 +257,46 @@ abstract class VerifyReleaseSigningTask : DefaultTask() {
     }
 }
 
+abstract class VerifyDebugSigningTask : DefaultTask() {
+    @get:Input
+    abstract val signingPropsPath: Property<String>
+
+    @TaskAction
+    fun verify() {
+        val signingPropsFile = File(signingPropsPath.get())
+        if (!signingPropsFile.isFile) {
+            throw GradleException(
+                "Persistent keystore signing config missing: ${signingPropsFile.path} not found. " +
+                    "Debug assemble/install uses the persistent keystore so H3 is an in-place upgrade.",
+            )
+        }
+    }
+}
+
+abstract class VerifyNoPrereleaseDepsTask : DefaultTask() {
+    @get:Input
+    abstract val resolvedCoordinates: org.gradle.api.provider.ListProperty<String>
+
+    @TaskAction
+    fun verify() {
+        val prerelease = Regex("(?i)(alpha|beta|rc|dev|eap|snapshot|-m\\d)")
+        val violations = resolvedCoordinates.get()
+            .filter { coord ->
+                val parts = coord.split("|")
+                val version = parts.lastOrNull() ?: ""
+                prerelease.containsMatchIn(version)
+            }
+            .sorted()
+            .distinct()
+        if (violations.isNotEmpty()) {
+            throw GradleException(
+                "FORBIDDEN pre-release dependency versions detected:\n" +
+                    violations.joinToString("\n") { "  - $it" },
+            )
+        }
+    }
+}
+
 abstract class ArchiveReleaseMappingTask : DefaultTask() {
     @get:Input
     abstract val versionName: Property<String>

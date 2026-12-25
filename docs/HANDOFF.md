@@ -1,5 +1,5 @@
 # VaultFlow — Handoff (read this first in any new chat)
-Last updated: 2026-12-25 09:01 IST · by: Antigravity · last commit: 02afd21 (followed by docs realignment v2 commit)
+Last updated: 2026-12-25 09:49 IST · by: Antigravity · last commit: (Slice 2 commit)
 
 ## 1. What this is
 VaultFlow (repo: github.com/mounik0313n/lifeos, private) is a personal, offline-first,
@@ -49,10 +49,10 @@ and life. Runs only on the owner's devices: OnePlus 13 (Android), Windows laptop
 - docs/SIGNING.md — release signing instructions (deferred until H3)
 
 ## 4. Current status
-- Done: setup (spec, rules, build plan, milestones); Slice 1 Project skeleton (`8d7381e`); Slice 1.1 Hardening (`37fcb50`); Plan realignment v2 (docs only)
+- Done: setup (spec, rules, build plan, milestones); Slice 1 Project skeleton (`8d7381e`); Slice 1.1 Hardening (`37fcb50`); Plan realignment v2 (docs only); Slice 2 Event core
 - In progress: none
-- Next: Slice 2 Event core
-- Blocked / waiting on owner: keystore USB backup (pending, owner doing it manually), MacBook iOS compile (later)
+- Next: Slice 3 Capture → item → Now screen
+- Blocked / waiting on owner: MacBook iOS compile (later)
 
 ## 5. Environment
 - Windows laptop, repo at C:\Dev\lifeos (NOT OneDrive). JDK 21 (Temurin).
@@ -65,11 +65,16 @@ and life. Runs only on the owner's devices: OnePlus 13 (Android), Windows laptop
 - Phone may still have release-signed CORE: run `adb uninstall com.vaultflow.core` before debug install (no data yet).
 - iOS targets never compiled — compile on MacBook later (any time after slice 5b).
 - Replace grep-based outbound-intent guard in `:androidCore` with a custom Android Lint detector (future).
-- Ignored PGP keys: 23, SHA-256 pinned, incl. 51FBF517CE6D6B80 for gradle-kotlin-dsl-plugins:6.7.13 — retry in H3.
+- Ignored PGP keys: 40 (up from 23), SHA-256 pinned, incl. 51FBF517CE6D6B80 for gradle-kotlin-dsl-plugins:6.7.13 and 6751E1A6E2001B8D for sqldelight:2.4.1 — retry in H3.
 - Gradle 9 deprecation warning from plugin (not our scripts): `KotlinNativeBundleArtifactsTypes` enum used as attribute value type in **Kotlin Gradle Plugin `2.4.21`** (fixed in KGP `2.5.0+`; error in Gradle 10).
 - Configuration cache: ENABLED by default (org.gradle.configuration-cache=true, commit 02afd21); all build-logic tasks compatible.
 - AGP analytics opted out via `%USERPROFILE%\.android\analytics.settings` (`hasOptedIn=false`); not in repo.
 - Sandboxed `.\gradlew.bat` runs fail with `FileNotFoundException: ...gradle-9.9.4-bin.zip.lck (Access is denied)` because the wrapper needs write access to `%USERPROFILE%\.gradle\wrapper\dists\`; run Gradle outside the sandbox (not a repo/build defect).
+- Desk SQLCipher key-in-URL (`?cipher=sqlcipher&legacy=4&key=...`) must be migrated to `PRAGMA key` in H1.
+- iOS `DbFactory` (`IosDbFactory`) is unencrypted, blocked until iOS shell on macOS.
+- Held (quarantined-node) events are not stored; Slice 7 sync ACK must not advance past them so the peer resends.
+- SQLCipher open costs ~400 ms on OnePlus 13 (KDF). Slice 3: open the DB once at app start OFF the main thread and keep it open; capture must never wait on DB open. H1: use SQLCipher raw-key mode (random 256-bit key from Keystore) to skip the KDF.
+- Hash chain cannot detect tail truncation (a prefix of a valid chain is valid). Mitigation: independent head anchor — peer `last_ack_seq`/hash (Slice 7) and Guardian head-hash check (H2).
 
 ## 7. Decision log (append-only, newest last)
 - 2026-12-24 — Chose KMP over Flutter/RN: deep Android system integration, one language,
@@ -90,6 +95,8 @@ and life. Runs only on the owner's devices: OnePlus 13 (Android), Windows laptop
 - 2026-12-25 — DB driver = SQLCipher from Slice 2, behind `DbFactory`, with a fixed dev passphrase. H1 only adds key wrapping (Keystore/DPAPI), app lock and `FLAG_SECURE`. No plaintext→encrypted migration needed.
 - 2026-12-25 — Keystore USB backup = pending (owner doing it manually).
 - 2026-12-25 — Plan realignment v2: `Undoable`/`Irreversible` event split with pure `before`/`after` undo, `seq` + `v` + upcaster registry, fixed-width HLC, canonical JSON payload hash, `local_*` vs event-sourced synced tables, standalone `items_fts`, `caps` provenance isolation for planner context, `cards` model, Slice 5a/5b and 8a/8b/8c splits, hostile self-review process.
+- 2026-12-25 — items.caps = union of all contributing events' caps; an item touched by any untrusted event stays untrusted permanently (deliberate, conservative).
+- 2026-12-25 — Keystore USB backup DONE (owner confirmed).
 
 ## 8. How to resume (for any new AI chat)
 Read this file, then the newest entry in docs/MILESTONES.md, then docs/PROGRESS.md.

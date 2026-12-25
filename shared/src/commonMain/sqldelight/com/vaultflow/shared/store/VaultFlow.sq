@@ -1,0 +1,285 @@
+-- SOURCE OF TRUTH
+CREATE TABLE events (
+    id TEXT PRIMARY KEY NOT NULL,
+    hlc TEXT NOT NULL,
+    node TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    v INTEGER NOT NULL,
+    type TEXT NOT NULL,
+    entity TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    payload BLOB NOT NULL,
+    actor TEXT NOT NULL,
+    caps TEXT,
+    undo_of TEXT,
+    saga_id TEXT,
+    hash TEXT NOT NULL,
+    prev_hash TEXT
+);
+CREATE INDEX ev_entity ON events(entity, entity_id);
+CREATE INDEX ev_hlc ON events(hlc);
+CREATE UNIQUE INDEX ev_node_seq ON events(node, seq);
+
+-- READ MODELS (event-sourced, synced, rebuildable)
+CREATE TABLE items (
+    id TEXT PRIMARY KEY NOT NULL,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL DEFAULT '',
+    area TEXT,
+    project_id TEXT,
+    status TEXT NOT NULL DEFAULT 'open',
+    priority INTEGER NOT NULL DEFAULT 0,
+    energy INTEGER,
+    estimate_min INTEGER,
+    due_at INTEGER,
+    scheduled_at INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    caps TEXT NOT NULL,
+    field_hlc TEXT NOT NULL,
+    deleted INTEGER NOT NULL DEFAULT 0,
+    sensitivity TEXT NOT NULL DEFAULT 'normal'
+);
+
+-- Standalone FTS5 maintained explicitly by Projector (never content='items')
+CREATE VIRTUAL TABLE items_fts USING fts5(id UNINDEXED, title, body);
+
+CREATE TABLE plan_blocks (
+    id TEXT PRIMARY KEY NOT NULL,
+    day TEXT NOT NULL,
+    start_at INTEGER NOT NULL,
+    end_at INTEGER NOT NULL,
+    item_id TEXT,
+    kind TEXT NOT NULL,
+    locked INTEGER NOT NULL DEFAULT 0,
+    reason TEXT
+);
+
+CREATE TABLE reminders (
+    id TEXT PRIMARY KEY NOT NULL,
+    item_id TEXT,
+    fire_at INTEGER NOT NULL,
+    rrule TEXT,
+    channel TEXT NOT NULL DEFAULT 'notification',
+    device_affinity TEXT NOT NULL DEFAULT 'phone',
+    last_fired INTEGER
+);
+
+CREATE TABLE cards (
+    id TEXT PRIMARY KEY NOT NULL,
+    kind TEXT NOT NULL,
+    ref TEXT,
+    severity TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+
+-- DEVICE-LOCAL TABLES (NOT event-sourced, NOT synced, NOT wiped by rebuildProjections())
+CREATE TABLE local_alarm_registry (
+    reminder_id TEXT PRIMARY KEY NOT NULL,
+    os_registered INTEGER NOT NULL DEFAULT 0,
+    request_code INTEGER NOT NULL,
+    armed_at INTEGER NOT NULL
+);
+
+CREATE TABLE local_jobs (
+    id TEXT PRIMARY KEY NOT NULL,
+    dag_id TEXT,
+    kind TEXT NOT NULL,
+    input TEXT NOT NULL,
+    deps TEXT,
+    node_affinity TEXT,
+    status TEXT NOT NULL,
+    lease_owner TEXT,
+    lease_until INTEGER,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    max_attempts INTEGER NOT NULL DEFAULT 3,
+    budget TEXT,
+    result TEXT,
+    err TEXT,
+    idem_key TEXT UNIQUE
+);
+
+CREATE TABLE local_health (
+    component TEXT PRIMARY KEY NOT NULL,
+    last_ok INTEGER,
+    last_err TEXT,
+    metric_json TEXT,
+    at INTEGER NOT NULL
+);
+
+CREATE TABLE local_incidents (
+    id TEXT PRIMARY KEY NOT NULL,
+    fingerprint TEXT NOT NULL,
+    component TEXT NOT NULL,
+    severity TEXT NOT NULL,
+    step INTEGER NOT NULL DEFAULT 0,
+    tried TEXT,
+    status TEXT NOT NULL,
+    opened INTEGER NOT NULL,
+    closed INTEGER
+);
+
+CREATE TABLE local_models (
+    id TEXT PRIMARY KEY NOT NULL,
+    file TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    version TEXT NOT NULL,
+    installed_at INTEGER NOT NULL,
+    active INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE local_sync_peers (
+    node TEXT PRIMARY KEY NOT NULL,
+    pubkey TEXT NOT NULL,
+    last_ack_hlc TEXT,
+    last_ack_seq INTEGER NOT NULL DEFAULT 0,
+    last_seen INTEGER NOT NULL
+);
+
+CREATE TABLE local_cards_dismissed (
+    card_id TEXT PRIMARY KEY NOT NULL,
+    dismissed_at INTEGER NOT NULL
+);
+
+CREATE TABLE local_warnings (
+    id TEXT PRIMARY KEY NOT NULL,
+    kind TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    severity TEXT NOT NULL,
+    message_code TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    resolved_at INTEGER,
+    UNIQUE(kind, scope)
+);
+
+-- QUERIES: events
+insertEvent:
+INSERT INTO events(id, hlc, node, seq, v, type, entity, entity_id, payload, actor, caps, undo_of, saga_id, hash, prev_hash)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+selectEventById:
+SELECT * FROM events WHERE id = ?;
+
+selectAllEventsOrderedByHlc:
+SELECT * FROM events ORDER BY hlc ASC, id ASC;
+
+selectEventsByNodeOrderedBySeq:
+SELECT * FROM events WHERE node = ? ORDER BY seq ASC;
+
+selectLastEventForNode:
+SELECT * FROM events WHERE node = ? ORDER BY seq DESC LIMIT 1;
+
+selectMaxHlc:
+SELECT hlc FROM events ORDER BY hlc DESC LIMIT 1;
+
+selectEventsSinceHlc:
+SELECT * FROM events WHERE hlc > ? ORDER BY hlc ASC, id ASC;
+
+-- QUERIES: items (exclude placeholder rows where kind = '')
+selectItemByIdRaw:
+SELECT * FROM items WHERE id = ?;
+
+selectItemById:
+SELECT * FROM items WHERE id = ? AND kind != '';
+
+selectActiveItems:
+SELECT * FROM items WHERE kind != '' AND deleted = 0 ORDER BY updated_at DESC, id ASC;
+
+selectAllNonPlaceholderItems:
+SELECT * FROM items WHERE kind != '' ORDER BY id ASC;
+
+upsertItem:
+INSERT OR REPLACE INTO items(
+    id, kind, title, body, area, project_id, status, priority, energy,
+    estimate_min, due_at, scheduled_at, created_at, updated_at, caps,
+    field_hlc, deleted, sensitivity
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+deleteAllItems:
+DELETE FROM items;
+
+-- QUERIES: items_fts (standalone FTS5)
+insertItemFts:
+INSERT INTO items_fts(id, title, body) VALUES (?, ?, ?);
+
+deleteItemFtsById:
+DELETE FROM items_fts WHERE id = ?;
+
+deleteAllItemsFts:
+DELETE FROM items_fts;
+
+searchItemsFts:
+SELECT id, title, body FROM items_fts WHERE items_fts MATCH ? ORDER BY id ASC;
+
+-- QUERIES: reminders
+selectReminderById:
+SELECT * FROM reminders WHERE id = ?;
+
+selectAllReminders:
+SELECT * FROM reminders ORDER BY id ASC;
+
+upsertReminder:
+INSERT OR REPLACE INTO reminders(id, item_id, fire_at, rrule, channel, device_affinity, last_fired)
+VALUES (?, ?, ?, ?, ?, ?, ?);
+
+deleteReminderById:
+DELETE FROM reminders WHERE id = ?;
+
+deleteAllReminders:
+DELETE FROM reminders;
+
+-- QUERIES: plan_blocks
+selectAllPlanBlocks:
+SELECT * FROM plan_blocks ORDER BY id ASC;
+
+deleteAllPlanBlocks:
+DELETE FROM plan_blocks;
+
+-- QUERIES: cards (no dismissed column; dismissal lives in local_cards_dismissed)
+insertCard:
+INSERT OR REPLACE INTO cards(id, kind, ref, severity, created_at)
+VALUES (?, ?, ?, ?, ?);
+
+selectAllCards:
+SELECT * FROM cards ORDER BY created_at ASC, id ASC;
+
+selectActiveCards:
+SELECT c.id, c.kind, c.ref, c.severity, c.created_at
+FROM cards c
+LEFT JOIN local_cards_dismissed d ON d.card_id = c.id
+WHERE d.card_id IS NULL
+ORDER BY c.created_at ASC, c.id ASC;
+
+deleteAllCards:
+DELETE FROM cards;
+
+-- QUERIES: local_cards_dismissed
+dismissCardLocal:
+INSERT OR REPLACE INTO local_cards_dismissed(card_id, dismissed_at) VALUES (?, ?);
+
+selectDismissedCardIds:
+SELECT card_id FROM local_cards_dismissed ORDER BY card_id ASC;
+
+-- QUERIES: local_warnings
+insertWarningIfAbsent:
+INSERT OR IGNORE INTO local_warnings(id, kind, scope, severity, message_code, created_at, resolved_at)
+VALUES (?, ?, ?, ?, ?, ?, NULL);
+
+selectActiveWarningByKindAndScope:
+SELECT * FROM local_warnings WHERE kind = ? AND scope = ? AND resolved_at IS NULL;
+
+selectActiveWarnings:
+SELECT * FROM local_warnings WHERE resolved_at IS NULL ORDER BY created_at ASC, id ASC;
+
+resolveWarningByKindAndScope:
+UPDATE local_warnings SET resolved_at = ? WHERE kind = ? AND scope = ? AND resolved_at IS NULL;
+
+-- QUERIES: local_alarm_registry (smoke test & future Slice 4)
+upsertLocalAlarm:
+INSERT OR REPLACE INTO local_alarm_registry(reminder_id, os_registered, request_code, armed_at)
+VALUES (?, ?, ?, ?);
+
+selectLocalAlarmById:
+SELECT * FROM local_alarm_registry WHERE reminder_id = ?;

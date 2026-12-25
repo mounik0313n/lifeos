@@ -3,6 +3,7 @@ import com.android.build.api.dsl.ApplicationExtension
 import com.android.build.api.variant.ApplicationAndroidComponentsExtension
 import com.vaultflow.buildlogic.ArchiveReleaseMappingTask
 import com.vaultflow.buildlogic.VerifyBackupDisabledTask
+import com.vaultflow.buildlogic.VerifyDebugSigningTask
 import com.vaultflow.buildlogic.VerifyReleaseSigningTask
 import java.io.File
 import java.util.Properties
@@ -51,6 +52,11 @@ extensions.configure<ApplicationExtension> {
     }
 
     buildTypes {
+        debug {
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -86,10 +92,22 @@ extensions.configure<KotlinAndroidProjectExtension> {
     }
 }
 
+val propsPath = signingPropsPath
+
+val verifyDebugSigning = tasks.register<VerifyDebugSigningTask>("verifyDebugSigning") {
+    group = "verification"
+    description = "Fails closed if C:\\Dev\\lifeos-keys\\signing.properties is missing for debug assemble/install."
+    this.signingPropsPath.set(propsPath)
+}
+
 val verifyReleaseSigning = tasks.register<VerifyReleaseSigningTask>("verifyReleaseSigning") {
     group = "verification"
     description = "Fails closed if C:\\Dev\\lifeos-keys\\signing.properties is missing for release builds."
-    this.signingPropsPath.set(signingPropsPath)
+    this.signingPropsPath.set(propsPath)
+}
+
+tasks.matching { it.name == "assembleDebug" || it.name == "installDebug" }.configureEach {
+    dependsOn(verifyDebugSigning)
 }
 
 val archiveReleaseMapping = tasks.register<ArchiveReleaseMappingTask>("archiveReleaseMapping") {

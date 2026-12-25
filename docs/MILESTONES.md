@@ -106,3 +106,73 @@ Template:
 - Security checks: Existing guards retained (`verifyNoInternet`, `verifyNoOutboundIntents`, `verifyBackupDisabled`, strict lint, dependency verification).
 - Known issues / TODO: Keystore USB backup pending (owner manual); phone may still have release-signed CORE (uninstall before debug install); `AGENTS.md` still has pre-v2 phrasing ("every Event type must implement inverse()" / "Koog") — left untouched per DOCS ONLY scope.
 - Next: Slice 2 — Event core
+
+## Slice 2 — Event core  ·  2026-12-25 09:49 IST  ·  commit (pending hash)
+- Built:
+  - `Id` (UUIDv7 in `commonMain` via `org.kotlincrypto.random:crypto-rand:0.6.0`), fixed-width `Hlc` (`15-digit wallMs - 5-digit counter - node`, counter overflow > `99_999` bumps `wallMs + 1`), `Actor`, `CapSource`.
+  - Compiler-enforced `Event` (`Undoable` / `Irreversible`), payload-level `UndoablePayload.inverse()` (no envelope params), explicit stable `@SerialName` on every payload subtype, `caps` only in envelope (`items.caps` = conservative sorted union).
+  - Canonical SHA-256 `EventHasher` with domain prefix `"vf-event-v1"` + length-prefixed header + exact stored raw payload bytes (never re-serialized on verify).
+  - `UpcasterRegistry` (upcasts old payload versions on read without rewriting stored bytes).
+  - SQLDelight `2.4.1` schema (`VaultFlow.sq`): `events` (with `seq`, `v`), synced read models (`items` with `caps` + `field_hlc`, standalone `items_fts(id UNINDEXED, title, body)`, `plan_blocks`, `reminders` with `device_affinity DEFAULT 'phone'` and no `os_registered`, `cards` with no `dismissed`), and device-local `local_*` tables (`local_alarm_registry`, `local_jobs`, `local_health`, `local_incidents`, `local_models`, `local_sync_peers`, `local_cards_dismissed`, `local_warnings`).
+  - `EventStore` (single-writer mutex for gapless per-node `seq`, transactional `append()`, `Command.Undo` with 30-day window + undo-of-undo = redo + `ConflictNote` mismatch refusal, clock-skew quarantine >24h holding all later events from offending node with 1 deduplicated `local_warnings` row, `rebuildProjections()` rebuilding `items_fts` while preserving `local_*`).
+  - Pure `Projector` (per-field LWW for create + update + delete, placeholder row `kind = ''` for update-before-create excluded from queries and `items_fts`, derives all timestamps from `event.hlc.wallMs`).
+  - `DbFactory` drivers: `AndroidDbFactory` (`net.zetetic:sqlcipher-android:4.22.0` + `androidx.sqlite:sqlite:2.7.1`), `DesktopDbFactory` (`io.github.willena:sqlite-jdbc:3.53.4.0`, `org.xerial:sqlite-jdbc` excluded), `IosDbFactory` (unencrypted placeholder, blocked until iOS shell).
+  - Debug `signingConfig` using persistent keystore at `C:\Dev\lifeos-keys` (`verifyDebugSigning` attached only to `assembleDebug`/`installDebug`; `check` works without keystore).
+  - Configuration-cache-safe `verifyNoPrereleaseDeps` task wired into `check` across all subprojects (`(?i)(alpha|beta|rc|dev|eap|snapshot|-m\d)`).
+  - Debug-only `DebugProbeApplication` in `androidCore/src/debug/` (runs off main thread, per-step `DIR`/`OPEN`/`WRITE`/`FTS5`/`JSON`/`SQLCIPHER_HEADER`/`CLEANUP`/`OVERALL` logging, throwaway DB deleted after run).
+- Files/modules touched: `build.gradle.kts`, `gradle/libs.versions.toml`, `gradle/verification-metadata.xml`, `build-logic/src/main/kotlin/com/vaultflow/buildlogic/GuardTasks.kt`, `build-logic/src/main/kotlin/vaultflow.android.app-common.gradle.kts`, `shared/build.gradle.kts`, `shared/src/commonMain/sqldelight/...`, `shared/src/commonMain/kotlin/...`, `shared/src/androidMain/...`, `shared/src/desktopMain/...`, `shared/src/iosMain/...`, `shared/src/commonTest/...`, `shared/src/desktopTest/...`, `shared/src/androidHostTest/...`, `shared/src/iosTest/...`, `androidCore/src/debug/...`, `docs/HANDOFF.md`, `docs/PROGRESS.md`, `docs/MILESTONES.md`, `CHANGELOG.md`
+- Check output (last 20 lines of `.\gradlew.bat check --no-daemon --rerun-tasks`):
+  ```
+  > Task :shared:desktopTest
+  > Task :androidLink:lintReportDebug
+  > Task :androidCore:lintReportDebug
+  > Task :androidCore:lintDebug
+  > Task :androidLink:lintDebug
+  > Task :androidLink:lint
+  > Task :androidCore:lint
+  > Task :androidLink:check
+  > Task :androidCore:check
+  > Task :shared:testAndroid
+  > Task :shared:allTests
+  > Task :shared:check
+
+  [Incubating] Problems report is available at: file:///C:/Dev/lifeos/build/reports/problems/problems-report.html
+
+  Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+  BUILD SUCCESSFUL in 2m 42s
+  141 actionable tasks: 141 executed
+  Configuration cache entry stored.
+  ```
+- Tests (from `build/test-results` XML):
+  - `desktopTest`: 16 tests, 0 failures, 0 errors, 0 skipped (`DesktopDbProbeTest` 1, `EventCoreUnitTest` 6, `EventInversePropertyTest` 1, `HashChainTamperPropertyTest` 1, `HlcOrderPropertyTest` 2, `ProjectorReplayPropertyTest` 1, `SkewQuarantinePropertyTest` 1, `UndoConflictPropertyTest` 2, `VaultFlowStringsTest` 1).
+  - `testAndroidHostTest`: 15 tests, 0 failures, 0 errors, 0 skipped (same suite minus `DesktopDbProbeTest`).
+- iOS task status on Windows:
+  - EXECUTED: `:shared:compileKotlinIosSimulatorArm64`, `:shared:iosSimulatorArm64MainKlibrary`, `:shared:compileTestKotlinIosSimulatorArm64`
+  - SKIPPED (needs macOS linker/simulator): `:shared:linkDebugTestIosSimulatorArm64`, `:shared:iosSimulatorArm64Test`
+- Negative tests: Debug probe initially failed on OnePlus 13 with `FileNotFoundException` due to lazy `AndroidSqliteDriver` file creation before first write; fixed by creating parent `databases/` dir, forcing a write, closing driver before header check, and mirroring conditions in `DesktopDbProbeTest`.
+- Acceptance check (DONE WHEN):
+  - Property tests (≥1000 cases) replay==live & shuffled-replay==live → PASS (`ProjectorReplayPropertyTest.replayAndShuffledReplayMatchLiveState`)
+  - `inverse(inverse(e))==e` for `Undoable` + state round-trip → PASS (`EventInversePropertyTest.payloadDoubleInverseIsIdentityAndStateRoundTrips`)
+  - Lexical sort == `Hlc.compareTo` + overflow → PASS (`HlcOrderPropertyTest`)
+  - Hash chain detects single-byte tamper (payload/header), reorder, non-tail deletion → PASS (`HashChainTamperPropertyTest.detectsAnySingleByteTamperReorderOrNonTailDeletion`)
+  - Undo refused with `ConflictNote` + 30-day window → PASS (`UndoConflictPropertyTest`)
+  - Skew quarantine holds later events + 1 `local_warnings` row → PASS (`SkewQuarantinePropertyTest`)
+  - SQLCipher + FTS5 + JSON proven on Desk → PASS (`DesktopDbProbeTest`, all 8 lines `PASS`)
+  - SQLCipher + FTS5 + JSON proven on OnePlus 13 → PASS (owner confirmed all 8 `VF_DB_PROBE` lines `PASS`)
+  - 16 KB page alignment (`zipalign -c -P 16 -v 4`) → PASS (`exit=0`, all 4 `libsqlcipher.so` ABIs `(OK)`)
+  - No prerelease transitive deps (`dependencyInsight`: `androidx.sqlite:2.7.1`, `kotlinx-coroutines-core:1.11.0`) → PASS
+  - Configuration cache store + reuse → PASS (`1m 49s` stored, `17s` reused)
+- Hostile self-review:
+  - `java.`/`android.` in `commonMain`: 0 hits (fixed `toSortedSet()` caught by `compileKotlinIosSimulatorArm64`).
+  - `now()`/`currentTimeMillis`/`Clock.` in `Projector.kt`: 0 code hits (comments only).
+  - State writes outside `EventStore.append`: none (except `applyRemote` for sync ingestion and `local_*` operational tables).
+  - Untrusted text reaching planner context: no planner yet (Slice 8); `items.caps` enforces conservative union.
+  - Guard regexes/allowlist: untouched.
+  - Experimental/opt-in Kotlin APIs: 0 hits (removed `@ExperimentalKotest` `PropTestConfig` overload).
+  - Stubs/TODO/FIXME: 0 hits.
+  - Ignored PGP keys: 40 (up from 23; SHA-256 pinned, retry in H3).
+- New dependencies: `app.cash.sqldelight:2.4.1`, `net.zetetic:sqlcipher-android:4.22.0`, `androidx.sqlite:sqlite:2.7.1`, `io.github.willena:sqlite-jdbc:3.53.4.0`, `kotlinx-serialization-json:1.13.0`, `kotlinx-coroutines-core:1.11.0`, `kotlinx-datetime:0.9.1`, `org.kotlincrypto.random:crypto-rand:0.6.0`, `org.kotlincrypto.hash:sha2:0.8.0`, `io.kotest:kotest-property:6.3.0`.
+- Security checks: verifyNoInternet PASS · verifyNoOutboundIntents PASS · verifyBackupDisabled PASS · verifyNoPrereleaseDeps PASS · no telemetry deps · no state bypassing EventStore
+- Known issues / TODO: SQLCipher open costs ~400 ms on OnePlus 13 (KDF — open once off main thread in Slice 3; raw-key mode in H1); hash chain cannot detect tail truncation (mitigated in Slice 7 / H2); Desk key-in-URL → `PRAGMA key` in H1; iOS `DbFactory` unencrypted until iOS shell.
+- Next: Slice 3 — Capture → item → Now screen

@@ -3,8 +3,10 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 plugins {
     alias(libs.plugins.kotlinMultiplatform)
     alias(libs.plugins.androidKmpLibrary)
+    alias(libs.plugins.kotlinSerialization)
     alias(libs.plugins.composeMultiplatform)
     alias(libs.plugins.composeCompiler)
+    alias(libs.plugins.sqldelight)
 }
 
 kotlin {
@@ -45,9 +47,57 @@ kotlin {
             implementation(libs.compose.foundation)
             implementation(libs.compose.material3)
             implementation(libs.compose.ui)
+            implementation(libs.sqldelight.coroutines)
+            implementation(libs.kotlinx.serialization.json)
+            implementation(libs.kotlinx.coroutines.core)
+            implementation(libs.kotlinx.datetime)
+            implementation(libs.kotlincrypto.rand)
+            implementation(libs.kotlincrypto.sha2)
+        }
+        androidMain.dependencies {
+            implementation(libs.sqldelight.android.driver)
+            implementation(libs.sqlcipher.android)
+            implementation(libs.androidx.sqlite)
+        }
+        named("desktopMain") {
+            dependencies {
+                implementation("app.cash.sqldelight:sqlite-driver:${libs.versions.sqldelight.get()}") {
+                    exclude(group = "org.xerial", module = "sqlite-jdbc")
+                }
+                implementation(libs.sqlite.jdbc.crypt)
+            }
+        }
+        iosMain.dependencies {
+            implementation(libs.sqldelight.native.driver)
         }
         commonTest.dependencies {
             implementation(kotlin("test"))
+            implementation(libs.kotest.property)
+        }
+        named("desktopTest") {
+            dependencies {
+                implementation("app.cash.sqldelight:sqlite-driver:${libs.versions.sqldelight.get()}") {
+                    exclude(group = "org.xerial", module = "sqlite-jdbc")
+                }
+                implementation(libs.sqlite.jdbc.crypt)
+            }
+        }
+        named("androidHostTest") {
+            dependencies {
+                implementation("app.cash.sqldelight:sqlite-driver:${libs.versions.sqldelight.get()}") {
+                    exclude(group = "org.xerial", module = "sqlite-jdbc")
+                }
+                implementation(libs.sqlite.jdbc.crypt)
+            }
+        }
+    }
+}
+
+sqldelight {
+    databases {
+        create("VaultFlowDatabase") {
+            packageName.set("com.vaultflow.shared.store")
+            dialect(libs.sqldelight.sqlite.dialect)
         }
     }
 }
