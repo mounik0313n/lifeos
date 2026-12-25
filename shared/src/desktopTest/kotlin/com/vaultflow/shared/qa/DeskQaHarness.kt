@@ -314,6 +314,15 @@ object DeskQaHarness {
                         "failure=${r.failure} steps=[$steps] committed=${r.committedItemIds.size} queued=${r.queuedActionIds.size} " +
                         "denied=${r.deniedCount} items=$before->$after leak=$leak req=\"${req.text}\" reply=\"${r.reply?.replace('\n', ' ')}\"",
                 )
+                // brain-quality-fix: the executed (code-normalized) plan + approval diffs, so dates can be checked.
+                val planJson = db.brainQueries.selectAgentRunById(r.runId.value).executeAsOneOrNull()?.plan
+                println("QA_MODEL_PLAN n=${n + 1} plan=$planJson")
+                println("QA_MODEL_RAWREPLY n=${n + 1} planner_reply=\"${r.plannerReply?.replace('\n', ' ')}\"")
+                rt.refreshStateAwait()
+                for (c in rt.uiState.value.ask.approvals.filter { it.runId == r.runId.value }) {
+                    println("QA_MODEL_APPROVAL n=${n + 1} tool=${c.tool} before=${c.before} after=${c.after} err=${c.previewError}")
+                }
+                for (f in r.toolResults) println("QA_MODEL_FACT n=${n + 1} tool=${f.tool} summary=\"${f.summary}\" lines=${f.lines.map { it.text }}")
                 if (n == 14 && r.queuedActionIds.isNotEmpty()) flowC(rt, db, r.runId.value)
             }
             render(rt, VaultFlowTab.ASK, File(outDir, "model-ask.png"))

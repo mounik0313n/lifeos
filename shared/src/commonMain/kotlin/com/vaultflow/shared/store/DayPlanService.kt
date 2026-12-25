@@ -278,9 +278,25 @@ class DayPlanService(
 
     /** Moves a block (snapped to the 15-min grid) and locks it so a re-plan keeps the user's choice. */
     suspend fun moveBlock(blockId: String, requestedStartMs: Long): PlanEditResult = mutex.withLock {
-        val nowMs = clockNowMs()
+        when (val m = moveChanges(blockId, requestedStartMs, clockNowMs())) {
+            is MoveBuild.Invalid -> PlanEditResult.Rejected(m.code)
+            is MoveBuild.Ready -> update(blockId, m.changes)
+        }
+    }
+
+    sealed interface MoveBuild {
+        data class Ready(val changes: Map<String, FieldChange>, val newStart: Long, val newEnd: Long) : MoveBuild
+        data class Invalid(val code: String) : MoveBuild
+    }
+
+    /**
+     * Read-only validation + field changes of a block move (snapped to the grid, locks the block). Shared by
+     * [moveBlock] (Plan tab, under the plan lock) and the brain's `move_block` tool (ToolCommandBuilder; the
+     * approved command then goes through EventStore.append like any other).
+     */
+    fun moveChanges(blockId: String, requestedStartMs: Long, nowMs: Long): MoveBuild {
         val row = queries.selectPlanBlockById(blockId).executeAsOneOrNull()
-        if (row == null || row.deleted == 1L || row.kind.isEmpty()) return PlanEditResult.Rejected("block_not_found")
+        if (row == null || row.deleted == 1L || row.kind.isEmpty()) return MoveBuild.Invalid("block_not_found")
         val grid = profile.slotGranularityMin * 60_000L
         val newStart = (requestedStartMs + grid / 2).floorDiv(grid) * grid
         val duration = row.end_at - row.start_at
@@ -289,23 +305,23 @@ class DayPlanService(
         val dayStartMs = atMinute(day, profile.dayStartMin)
         val dayEndMs = atMinute(day, profile.dayEndMin)
 
-        if (newStart == row.start_at) return PlanEditResult.Rejected("unchanged")
-        if (newStart < dayStartMs || newEnd > dayEndMs) return PlanEditResult.Rejected("outside_day")
-        if (newStart < nowMs) return PlanEditResult.Rejected("in_past")
+        if (newStart == row.start_at) return MoveBuild.Invalid("unchanged")
+        if (newStart < dayStartMs || newEnd > dayEndMs) return MoveBuild.Invalid("outside_day")
+        if (newStart < nowMs) return MoveBuild.Invalid("in_past")
         val others = queries.selectActivePlanBlocksForDay(row.day).executeAsList().filter { it.id != blockId }
-        if (others.any { it.start_at < newEnd && newStart < it.end_at }) return PlanEditResult.Rejected("overlaps_block")
+        if (others.any { it.start_at < newEnd && newStart < it.end_at }) return MoveBuild.Invalid("overlaps_block")
         if (fixedEventsBetween(dayStartMs, dayEndMs).any { it.startAtMs < newEnd && newStart < it.endAtMs }) {
-            return PlanEditResult.Rejected("overlaps_fixed_event")
+            return MoveBuild.Invalid("overlaps_fixed_event")
         }
         val due = row.item_id?.let { queries.selectItemById(it).executeAsOneOrNull()?.due_at }
-        if (due != null && due > nowMs && newEnd > due) return PlanEditResult.Rejected("misses_deadline")
+        if (due != null && due > nowMs && newEnd > due) return MoveBuild.Invalid("misses_deadline")
 
         val changes = buildMap {
             put("startAt", FieldChange(JsonPrimitive(row.start_at), JsonPrimitive(newStart)))
             put("endAt", FieldChange(JsonPrimitive(row.end_at), JsonPrimitive(newEnd)))
             if (row.locked != 1L) put("locked", FieldChange(JsonPrimitive(false), JsonPrimitive(true)))
         }
-        update(blockId, changes)
+        return MoveBuild.Ready(changes, newStart, newEnd)
     }
 
     suspend fun addFixedEvent(title: String, startMs: Long, endMs: Long): PlanEditResult = mutex.withLock {

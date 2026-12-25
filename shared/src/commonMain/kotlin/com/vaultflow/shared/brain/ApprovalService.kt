@@ -77,7 +77,7 @@ class ApprovalService(
         return queries.selectPendingActions().executeAsList().filter { it.expires_at > nowMs }.map { row ->
             val args = decodeArgs(row.args)
             val caps = EventCodec.decodeCaps(row.caps)
-            val preview = builder.build(row.tool, args, caps, nowMs)
+            val preview = builder.build(row.tool, args, caps, nowMs, if (caps.any { !it.isUser }) args.keys else emptySet())
             val trace = traces.getOrPut(row.run_id) { decodeTrace(row.run_id) }
             PendingApproval(
                 actionId = row.id,
@@ -202,7 +202,7 @@ class ApprovalService(
         val steps = prepared.map { (row, tagged, _) ->
             SagaStep(row.plan_step) {
                 val caps = tagged.values.flatMap { it.caps }.distinct().sorted().ifEmpty { listOf(CapSource.USER) }
-                builder.build(row.tool, tagged.mapValues { it.value.value }, caps, clockNowMs())
+                builder.build(row.tool, tagged.mapValues { it.value.value }, caps, clockNowMs(), tagged.filterValues { it.hasUntrusted() }.keys)
             }
         }
         return when (val result = saga.run(sagaId, Actor.USER, steps)) {

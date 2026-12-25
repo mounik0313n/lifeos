@@ -68,7 +68,8 @@ class ApprovalFlowE2ETest {
         assertEquals(due0, e.item("u1").due_at, "nothing changes before approval")
         val ask = e.runtime.uiState.value.ask
         assertEquals(1, ask.approvals.size)
-        assertEquals("Moved it.", assertNotNull(ask.last).reply)
+        // brain-quality-fix: the reply is templated from the real outcome (queued) with a code-rendered date.
+        assertEquals("Waiting for your approval below: move \"Renew passport\" to Fri 9 Jan 10:00.", assertNotNull(ask.last).reply)
 
         val actionId = res.queuedActionIds.single()
         val out = assertIs<ApprovalOutcome.Committed>(e.runtime.approveAction(actionId))
@@ -139,7 +140,7 @@ class ApprovalFlowE2ETest {
                 PlanStep("s2", "update_item", mapOf("id" to "u2", "title" to "Buy oat milk")),
             ),
         )
-        val res = e.runtime.runAgentRequest("two changes")
+        val res = e.runtime.runAgentRequest("move the passport and rename the milk") // names both targets
         assertEquals(2, res.queuedActionIds.size)
         // The owner archives u2 before approving → step s2 fails at commit time.
         e.runtime.awaitReady().eventStore.append(listOf(Command.DeleteItem(Id("u2"), ItemSnapshot("task", "Buy milk"))), Actor.USER)

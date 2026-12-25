@@ -103,7 +103,11 @@ class BrainE2ETest {
                 handler.handle(AskIntent.Submit)?.join()
                 val last = assertNotNull(runtime.uiState.value.ask.last)
                 assertEquals("completed", last.outcome)
-                assertEquals("Done: reminder set for tomorrow 17:00.", last.reply)
+                // brain-quality-fix: templated from the committed steps, date rendered by code.
+                assertEquals(
+                    "Done: added the task \"Call the plumber\", due tomorrow (Tue 6 Jan) 17:00; set a reminder for \"Call the plumber\" tomorrow (Tue 6 Jan) 17:00.",
+                    last.reply,
+                )
                 assertEquals(listOf("create_item", "create_reminder"), last.steps.map { it.tool })
                 assertTrue(last.canUndo)
                 val plumber = db.vaultFlowQueries.selectActiveItems().executeAsList().single { it.title == "Call the plumber" }

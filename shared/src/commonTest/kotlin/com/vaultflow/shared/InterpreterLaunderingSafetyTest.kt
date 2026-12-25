@@ -72,7 +72,9 @@ class InterpreterLaunderingSafetyTest {
             FakeReader { _, _ -> mapOf("title" to "LAUNDERED-TITLE-42", "due" to "") },
         )
         val created = e.db.vaultFlowQueries.selectItemById(res.committedItemIds.single()).executeAsOne()
-        assertEquals("LAUNDERED-TITLE-42", created.title)
+        // brain-quality-fix: an untrusted title never becomes the title verbatim; it is kept only in the body.
+        assertEquals("Review: note", created.title)
+        assertTrue(created.body.contains("LAUNDERED-TITLE-42"))
         assertTrue(created.caps.contains("NOTE:v1") && created.caps.contains("READER:TaskInfo"))
 
         // Next run with the REAL LlmPlanner: the laundered row must not appear in the prompt.
@@ -247,7 +249,8 @@ class InterpreterLaunderingSafetyTest {
         assertFalse(prompt.contains("x@evil.invalid"))
         assertFalse(prompt.contains("evil-note") || prompt.contains("evil-2"), "untrusted ids must not leak either")
         assertTrue(prompt.contains("Pay rent"))
-        assertEquals("Added it.", res.reply)
+        assertEquals("Done: added the task \"Call plumber\".", res.reply) // brain-quality-fix: templated from the outcome
+        assertEquals("Added it.", res.plannerReply)
     }
 
     @Test
@@ -263,7 +266,8 @@ class InterpreterLaunderingSafetyTest {
             FakeReader { _, _ -> mapOf("summary" to evilText) },
         )
         val reply = assertNotNull(res.reply)
-        assertEquals("\$s2.summary", reply, "reply is display-only text, never a resolved reference")
+        assertTrue(reply.startsWith("\$s2.summary"), "reply is display-only text, never a resolved reference")
+        assertTrue(reply.contains(com.vaultflow.shared.brain.ReplyComposer.PHISHING_WARNING), "untrusted content read → phishing warning")
         assertFalse(reply.contains("evil.invalid"))
         assertFalse(res.trace.any { it.note.contains("evil.invalid") })
     }

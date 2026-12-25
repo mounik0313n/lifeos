@@ -43,6 +43,10 @@ object ToolRegistry {
         ToolSpec("update_item", Effect.MUTATE, targetArgKeys = setOf("id", "item", "itemId", "target")),
         ToolSpec("reschedule", Effect.MUTATE, targetArgKeys = setOf("id", "item", "itemId", "target")),
         ToolSpec("archive_item", Effect.DELETE, targetArgKeys = setOf("id", "item", "itemId", "target")),
+        // QA fix (brain-quality-fix.md): thin tools over EXISTING commands/events, same §5 gates.
+        ToolSpec("create_habit", Effect.CREATE),                                          // GoalsCommand.CreateHabit
+        ToolSpec("move_block", Effect.MUTATE, targetArgKeys = setOf("id", "block")),      // Command.UpdatePlanBlock
+        ToolSpec("cancel_reminder", Effect.DELETE, targetArgKeys = setOf("item", "id")),  // Command.CancelReminder (tombstone)
         ToolSpec("open_workspace", Effect.EXTERNAL_LOCAL),
         ToolSpec("run_script", Effect.EXTERNAL_LOCAL),
         ToolSpec("ask_user", Effect.READ),

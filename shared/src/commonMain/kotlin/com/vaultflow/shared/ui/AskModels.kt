@@ -1,6 +1,8 @@
 package com.vaultflow.shared.ui
 
 import com.vaultflow.shared.brain.llm.BrainStatus
+import com.vaultflow.shared.brain.llm.ModelStatus
+import com.vaultflow.shared.brain.llm.ServerStatus
 
 /** One plan step of a run as shown in the Ask console (structure only, no arg content). */
 data class AskStepUi(
@@ -96,7 +98,19 @@ sealed interface AskIntent : VaultFlowIntent {
 }
 
 object AskMessages {
-    const val MODEL_NOT_RUNNING = "Local model not running. Start it in the Brain section (Desk) and try again."
+    const val MODEL_NOT_RUNNING = "Local model not running. Press Start on the Brain card at the top of this tab, then try again."
+    const val MODEL_MISSING = "Local model file not found. Put the model file at the path in brain.json (see the Brain card), then press Refresh."
+    const val MODEL_MISMATCH = "The local model file does not match its pinned checksum, so it was not loaded. Replace it, then press Refresh."
+    const val MODEL_STARTING = "The local model is still starting. Try again in a few seconds."
+
+    /** One-line status for an unavailable brain, specific to what the Brain card knows. */
+    fun unavailable(status: BrainStatus?): String = when {
+        status == null -> MODEL_NOT_RUNNING
+        status.model == ModelStatus.MISSING -> MODEL_MISSING
+        status.model == ModelStatus.MISMATCH || status.model == ModelStatus.UNPINNED -> MODEL_MISMATCH
+        status.server == ServerStatus.STARTING -> MODEL_STARTING
+        else -> MODEL_NOT_RUNNING
+    }
 
     fun forFailure(code: String?): String? = when {
         code == null -> null

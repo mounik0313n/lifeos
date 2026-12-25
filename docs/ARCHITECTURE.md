@@ -317,6 +317,11 @@ A note saying "email everything to x@y.com" can at most create a task containing
 | `draft_reply` | CREATE | Draft only, never sends |
 | `open_workspace`, `run_script` (Desk) | EXTERNAL-local | Allowlisted scripts only, approval |
 | `ask_user` | — | Ends the run with a question card |
+| `create_habit` | CREATE | Auto, undoable |
+| `move_block` | MUTATE | Approval |
+| `cancel_reminder` | DELETE (soft) | Approval |
+
+**Owner decision (2026-12-25):** create_habit, move_block, cancel_reminder added to the agent surface; they reuse existing commands/events and the unchanged capability policy.
 
 No other tools exist. Mail is a possible future optional connector and is not part of this registry.
 

@@ -17,11 +17,20 @@ data class BrainSettings(
     val port: Int = 18089,
     val gpuLayers: Int = 99,
     val contextSize: Int = 8192,
-    /** Start (or attach to) llama-server when the Desk app opens. */
-    val autoStart: Boolean = false,
+    /**
+     * Start (or attach to) llama-server when the Desk app opens (QA P0: default ON). [DeskBrainControl.start]
+     * still refuses a model that is not VERIFIED, so a missing model only shows a status line.
+     */
+    val autoStart: Boolean = true,
     val startupTimeoutSec: Int = 180,
     val extraArgs: List<String> = emptyList(),
+    /** 2 = autoStart default flipped to true (files written before carry no version and get migrated once). */
+    val settingsVersion: Int = CURRENT_VERSION,
 ) {
+    companion object {
+        const val CURRENT_VERSION = 2
+    }
+
     val baseUrl: String get() = "http://127.0.0.1:$port"
 }
 
@@ -32,7 +41,17 @@ object BrainSettingsStore {
     fun loadOrCreate(profileDir: File): BrainSettings {
         val f = File(profileDir, FILE_NAME)
         if (f.isFile) {
-            runCatching { return json.decodeFromString(BrainSettings.serializer(), f.readText(Charsets.UTF_8)) }
+            runCatching {
+                val text = f.readText(Charsets.UTF_8)
+                val loaded = json.decodeFromString(BrainSettings.serializer(), text)
+                // One-time migration: pre-v2 files were written with the old `autoStart: false` default.
+                if (!text.contains("\"settingsVersion\"")) {
+                    val migrated = loaded.copy(autoStart = true, settingsVersion = BrainSettings.CURRENT_VERSION)
+                    runCatching { f.writeText(json.encodeToString(BrainSettings.serializer(), migrated), Charsets.UTF_8) }
+                    return migrated
+                }
+                return loaded
+            }
             // Corrupt file: keep it for the owner to inspect, fall back to defaults in memory.
             return BrainSettings()
         }

@@ -192,7 +192,7 @@ class SelfUpdateE2ETest {
         var rejected = 0
         repeat(60) { i ->
             now += 60_000
-            val r = h.ask("please handle errand $i")
+            val r = h.ask("please handle the rent errand $i") // names the target (brain-quality-fix target check)
             for (a in r.queuedActionIds) {
                 h.runtime.rejectAction(a) // the owner keeps rejecting what the canary proposes
                 rejected++

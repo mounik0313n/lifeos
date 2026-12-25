@@ -8,7 +8,13 @@ import com.vaultflow.shared.model.CapSource
 import com.vaultflow.shared.model.Id
 import com.vaultflow.shared.model.IstTime
 import com.vaultflow.shared.events.EventCodec
+import com.vaultflow.shared.engines.HabitSchedule
+import com.vaultflow.shared.events.HabitSnapshot
+import com.vaultflow.shared.events.STATUS_ACTIVE
 import com.vaultflow.shared.store.BrainToolCommand
+import com.vaultflow.shared.store.DayPlanService
+import com.vaultflow.shared.store.GoalsCommand
+import com.vaultflow.shared.store.GoalsService
 import com.vaultflow.shared.store.Command
 import com.vaultflow.shared.store.PlanDraftService
 import com.vaultflow.shared.store.Items
@@ -59,6 +65,8 @@ sealed interface EffectBuild {
         val outputs: Map<String, String> = emptyMap(),
         /** Slice 8d: the allowlisted EXTERNAL-local entry an approval would run (no commands until it ran). */
         val external: ExternalEntry? = null,
+        /** QA fix: owner-facing description for the templated reply (times via [FriendlyTime], never model text). */
+        val describe: String = "",
     ) : EffectBuild
 
     data class Invalid(val code: String) : EffectBuild
@@ -84,19 +92,130 @@ class ToolCommandBuilder(
         args: Map<String, String>,
         caps: List<CapSource>,
         nowMs: Long,
+        /** QA fix: arg keys whose value carries untrusted caps (a NOTE / NOTIF / Reader value). */
+        untrustedArgs: Set<String> = emptySet(),
     ): EffectBuild = when (tool) {
-        "create_item" -> createItem(args, caps, nowMs)
+        "create_item" -> createItem(args, caps, nowMs, untrustedArgs, untrustedArgs.isNotEmpty() || caps.any { !it.isUser })
         "create_reminder" -> createReminder(args, caps, nowMs)
         "log_checkin" -> logCheckin(args, caps, nowMs)
-        "update_item" -> updateItem(args, caps)
+        "update_item" -> updateItem(args, caps, nowMs)
         "reschedule" -> reschedule(args, caps, nowMs)
         "archive_item" -> archiveItem(args, caps)
         // ---- Slice 8d brain tools ----
         "propose_plan" -> proposePlan(args, caps, nowMs)
         "draft_reply" -> draftReply(args, caps, nowMs)
         "run_script", "open_workspace" -> externalLocal(tool, args)
+        // ---- QA fix tools (existing commands only) ----
+        "create_habit" -> createHabit(args, caps, nowMs)
+        "move_block" -> moveBlock(args, caps, nowMs)
+        "cancel_reminder" -> cancelReminder(args, caps, nowMs)
         else -> EffectBuild.Invalid("no_executor:$tool")
     }
+
+    private fun createHabit(args: Map<String, String>, caps: List<CapSource>, nowMs: Long): EffectBuild {
+        val title = args["title"]?.trim().orEmpty()
+        if (title.isEmpty()) return EffectBuild.Invalid("missing title")
+        val schedule = HabitSchedule.normalize(args["schedule"]?.trim().orEmpty().ifEmpty { "daily" })
+            ?: return EffectBuild.Invalid("bad_schedule")
+        val minutes = args["minutes"]?.trim()?.ifEmpty { null }?.toIntOrNull() ?: 15
+        if (minutes !in GoalsService.HABIT_MIN_RANGE) return EffectBuild.Invalid("bad_duration")
+        val target = args["target"]?.trim().orEmpty().take(MAX_TARGET)
+        val id = Id.uuidv7(nowMs)
+        val snap = HabitSnapshot(title.take(MAX_TITLE), schedule, target, minutes, STATUS_ACTIVE)
+        return EffectBuild.Ready(
+            commands = listOf(GoalsCommand.CreateHabit(id, snap, caps)),
+            createdId = id.value,
+            before = listOf("(no habit)"),
+            after = listOf("habit: ${snap.title} ($schedule${if (target.isNotEmpty()) ", $target" else ""}, $minutes min)"),
+            describe = "created the habit ${quote(snap.title, caps)} ($schedule${if (target.isNotEmpty()) ", $target" else ""})",
+        )
+    }
+
+    private fun moveBlock(args: Map<String, String>, caps: List<CapSource>, nowMs: Long): EffectBuild {
+        val dayPlan = planDrafts?.dayPlanService ?: return EffectBuild.Invalid("no_executor:move_block")
+        val blockId = (args["id"] ?: args["block"])?.trim().orEmpty()
+        val block = queries.selectPlanBlockById(blockId).executeAsOneOrNull()?.takeIf { it.deleted == 0L && it.kind.isNotEmpty() }
+            ?: return EffectBuild.Invalid("block_not_found")
+        val at = ArgTime.parse(args["at"], nowMs, dateParser) ?: return EffectBuild.Invalid("invalid time")
+        // A bare time ("evening") keeps the block's own day: only the time of day comes from the phrase.
+        val t = IstTime.toLocalDateTime(at).time
+        val start = IstTime.toEpochMs(LocalDateTime(LocalDate.parse(block.day), t))
+        var m = dayPlan.moveChanges(blockId, start, nowMs)
+        var passedNote = ""
+        // QA round 2 (#4): the asked-for time has passed → offer the next free slot today (still needs approval).
+        if (m is DayPlanService.MoveBuild.Invalid && m.code == "in_past") {
+            val grid = 15 * 60_000L
+            var cand = ((nowMs + grid - 1) / grid) * grid
+            var found: DayPlanService.MoveBuild.Ready? = null
+            for (i in 0 until 96) {
+                val r = dayPlan.moveChanges(blockId, cand, nowMs)
+                if (r is DayPlanService.MoveBuild.Ready) { found = r; break }
+                if (r is DayPlanService.MoveBuild.Invalid && (r.code == "outside_day" || r.code == "misses_deadline")) break
+                cand += grid
+            }
+            if (found != null) {
+                m = found
+                passedNote = " (${hhmm(start)} has already passed; this is the next free slot)"
+            } else {
+                m = DayPlanService.MoveBuild.Invalid("in_past_no_slot")
+            }
+        }
+        return when (m) {
+            is DayPlanService.MoveBuild.Invalid -> EffectBuild.Invalid(m.code)
+            is DayPlanService.MoveBuild.Ready -> {
+                val title = blockTitle(block.item_id, block.kind)
+                val slot = "${hhmm(m.newStart)}-${hhmm(m.newEnd)}"
+                EffectBuild.Ready(
+                    commands = listOf(Command.UpdatePlanBlock(blockId, m.changes, caps)),
+                    before = listOf("$title: ${hhmm(block.start_at)}-${hhmm(block.end_at)}"),
+                    after = listOf("$title: $slot (locked)"),
+                    describe = "move the ${quote(title, caps)} block to $slot ${FriendlyTime.format(m.newStart, nowMs).substringBefore(' ')}$passedNote",
+                )
+            }
+        }
+    }
+
+    private fun cancelReminder(args: Map<String, String>, caps: List<CapSource>, nowMs: Long): EffectBuild {
+        val id = (args["item"] ?: args["id"])?.trim().orEmpty()
+        if (id.isEmpty()) return EffectBuild.Invalid("missing or unknown target id")
+        val direct = queries.selectReminderById(id).executeAsOneOrNull()?.takeIf { it.cancelled == 0L }
+        val rems = if (direct != null) {
+            listOf(direct)
+        } else {
+            activeItem(id) ?: return EffectBuild.Invalid("missing or unknown target id")
+            queries.selectActiveReminders().executeAsList().filter { it.item_id == id && it.fire_at > 0L }
+        }
+        val live = rems.filter { it.fire_at >= nowMs || !it.rrule.isNullOrBlank() }
+        if (live.isEmpty()) return EffectBuild.Invalid("no_active_reminder")
+        val title = live.first().item_id?.let { activeItem(it)?.title } ?: "reminder"
+        return EffectBuild.Ready(
+            commands = live.map { r ->
+                Command.CancelReminder(
+                    Id(r.id),
+                    ReminderSnapshot(r.item_id, r.fire_at, r.rrule, r.channel, r.device_affinity, r.last_fired),
+                    caps,
+                )
+            },
+            before = live.map { "reminder ${fmt(it.fire_at)}" },
+            after = listOf("(cancelled, undoable)"),
+            describe = "cancel the reminder for ${quote(title, caps)} at " + live.joinToString(", ") { FriendlyTime.format(it.fire_at, nowMs) },
+        )
+    }
+
+    private fun blockTitle(sourceId: String?, kind: String): String {
+        val src = sourceId ?: return "block"
+        return if (kind == DayPlanService.KIND_HABIT) {
+            goalsQueries?.selectHabitById(src)?.executeAsOneOrNull()?.title ?: "habit"
+        } else {
+            queries.selectItemById(src).executeAsOneOrNull()?.title ?: "task"
+        }
+    }
+
+    private fun hhmm(ms: Long): String = IstTime.toLocalDateTime(ms).let { "${it.hour.toString().padStart(2, '0')}:${it.minute.toString().padStart(2, '0')}" }
+
+    /** A title is quoted to the owner only when it is USER provenance; untrusted text never reaches the reply. */
+    private fun quote(title: String, caps: List<CapSource>): String =
+        if (caps.all { it.isUser }) "\"${title.take(60)}\"" else "(from external content)"
 
     private fun proposePlan(args: Map<String, String>, caps: List<CapSource>, nowMs: Long): EffectBuild {
         val drafts = planDrafts ?: return EffectBuild.Invalid("no_executor:propose_plan")
@@ -114,6 +233,8 @@ class ToolCommandBuilder(
                             "${d.snapshot.supersededBlockIds.size} moved off, ${d.snapshot.notToday.size} not today",
                     ),
                     outputs = mapOf("blocks" to d.snapshot.blocks.size.toString()),
+                    describe = "drafted a ${d.snapshot.scope} plan for ${if (d.snapshot.day == IstTime.toLocalDateTime(nowMs).date.toString()) "today" else d.snapshot.day} " +
+                        "with ${d.snapshot.blocks.size} blocks; accept it in the Plan tab",
                 )
             }
         }
@@ -140,6 +261,7 @@ class ToolCommandBuilder(
             createdId = id.value,
             before = listOf("(no draft)"),
             after = listOf("draft: ${snapshot.title} (not sent)"),
+            describe = "saved a reply draft (not sent)",
         )
     }
 
@@ -150,40 +272,102 @@ class ToolCommandBuilder(
             commands = emptyList(),
             before = listOf("(not run)"),
             after = listOf("run: ${entry.command.joinToString(" ")}", "in: ${entry.workingDir}", "timeout: ${entry.timeoutSec}s"),
+            describe = "run \"${entry.id}\"",
             external = entry,
         )
     }
 
-    private fun createItem(args: Map<String, String>, caps: List<CapSource>, nowMs: Long): EffectBuild {
-        val title = args["title"]?.trim().orEmpty()
-        if (title.isEmpty()) return EffectBuild.Invalid("missing title")
+    private fun createItem(
+        args: Map<String, String>,
+        caps: List<CapSource>,
+        nowMs: Long,
+        untrustedArgs: Set<String> = emptySet(),
+        anyUntrusted: Boolean = false,
+    ): EffectBuild {
+        val rawTitle = args["title"]?.trim().orEmpty()
+        if (rawTitle.isEmpty()) return EffectBuild.Invalid("missing title")
+        // QA fix #5 (injection hygiene): an untrusted title (Reader output of a note / notification) never becomes the
+        // title verbatim. The title is neutral ("Review: note") and the untrusted text goes only into the body.
+        val titleUntrusted = "title" in untrustedArgs
+        val title = if (titleUntrusted) "Review: " + sourceLabel(caps) else rawTitle
+        val bodyText = if (titleUntrusted) listOf(rawTitle, args["body"].orEmpty()).filter { it.isNotBlank() }.joinToString("\n") else args["body"].orEmpty()
         val kind = args["kind"]?.trim()?.lowercase().orEmpty().ifEmpty { "task" }
         if (kind.length > 16 || !kind.all { it in 'a'..'z' || it == '_' }) return EffectBuild.Invalid("bad kind")
         val dueRaw = args["due"]?.trim().orEmpty()
         val dueAt = if (dueRaw.isEmpty()) null else ArgTime.parse(dueRaw, nowMs, dateParser)
         // An unresolvable due (e.g. empty Reader field) is dropped, not fatal: the item is still useful.
+        val minutes = args["minutes"]?.trim()?.toIntOrNull()?.takeIf { it in 5..600 }
+        // QA #3/#7: the same open item (same title, same due) already exists → reuse it instead of a duplicate.
+        if (!anyUntrusted && dueAt != null) { // only an exact (title, due) twin; plain copies stay allowed
+            val dup = queries.selectActiveItems().executeAsList().firstOrNull {
+                it.status == "open" && it.kind == kind && it.title.trim().equals(title, ignoreCase = true) && it.due_at == dueAt
+            }
+            if (dup != null) {
+                return EffectBuild.Ready(
+                    commands = emptyList(),
+                    createdId = dup.id,
+                    before = listOf("${dup.kind}: ${dup.title}"),
+                    after = listOf("(already exists)"),
+                    describe = "you already have the $kind ${quote(dup.title, caps)}",
+                )
+            }
+        }
         val itemId = Id.uuidv7(nowMs)
         val snapshot = ItemSnapshot(
             kind = kind,
             title = title.take(MAX_TITLE),
-            body = args["body"].orEmpty().take(MAX_BODY),
+            body = bodyText.take(MAX_BODY),
             dueAt = dueAt,
+            estimateMin = minutes,
         )
+        val due = dueAt?.let { ", due ${FriendlyTime.format(it, nowMs)}" }.orEmpty()
         return EffectBuild.Ready(
             commands = listOf(Command.CreateItem(itemId, snapshot, caps)),
             createdId = itemId.value,
             before = listOf("(new $kind)"),
             after = listOfNotNull("title: ${snapshot.title}", dueAt?.let { "due: ${fmt(it)}" }),
+            describe = (if (titleUntrusted || anyUntrusted) "added a $kind to review (from external content)" else "added the $kind ${quote(snapshot.title, caps)}") + due,
         )
     }
+
+    private fun sourceLabel(caps: List<CapSource>): String {
+        val src = caps.firstOrNull { it.tag.startsWith("NOTIF:") } ?: caps.firstOrNull { it.tag.startsWith("NOTE:") } ?: caps.firstOrNull { !it.isUser }
+        return when {
+            src == null -> "external content"
+            src.tag.startsWith("NOTIF:") -> "notification"
+            src.tag.startsWith("NOTE:") -> "note"
+            src.tag.startsWith("OCR") -> "scanned text"
+            else -> "external content"
+        }
+    }
+
+    private val DUPLICATE_REMINDER_WINDOW_MS = 60_000L
 
     private fun createReminder(args: Map<String, String>, caps: List<CapSource>, nowMs: Long): EffectBuild {
         val at = ArgTime.parse(args["at"], nowMs, dateParser) ?: return EffectBuild.Invalid("invalid reminder timestamp")
         if (at <= nowMs) return EffectBuild.Invalid("reminder in the past")
         val itemId = args["item"]?.trim()?.ifEmpty { null }
         if (itemId != null && activeItem(itemId) == null) return EffectBuild.Invalid("unknown item")
+        // QA #3 ("kal 5 baje" twice): an active reminder on the same item within 60 s of the requested time is the
+        // same reminder → reuse its id, emit nothing.
+        if (itemId != null) {
+            val twin = queries.selectActiveReminders().executeAsList()
+                .firstOrNull { it.item_id == itemId && kotlin.math.abs(it.fire_at - at) <= DUPLICATE_REMINDER_WINDOW_MS }
+            if (twin != null) {
+                return EffectBuild.Ready(
+                    commands = emptyList(),
+                    createdId = twin.id,
+                    before = listOf("reminder ${FriendlyTime.format(twin.fire_at, nowMs)}"),
+                    after = listOf("(already exists)"),
+                    describe = "you already have this reminder (${FriendlyTime.format(twin.fire_at, nowMs).removePrefix("by ")})",
+                )
+            }
+        }
         val remId = Id.uuidv7(nowMs)
+        val itemTitle = itemId?.let { activeItem(it) }
         return EffectBuild.Ready(
+            describe = "set a reminder " + (itemTitle?.let { "for ${quote(it.title, caps + EventCodec.decodeCaps(it.caps))} " }.orEmpty()) +
+                FriendlyTime.format(at, nowMs).let { if (it.startsWith("by ")) "on ${it.removePrefix("by ")}" else it },
             commands = listOf(
                 Command.ScheduleReminder(
                     reminderId = remId,
@@ -207,11 +391,21 @@ class ToolCommandBuilder(
             commands = listOf(Command.RecordCheckin(Id.uuidv7(nowMs), kind, value, nowMs, caps)),
             before = listOf("(no check-in)"),
             after = listOf("energy: $value"),
+            describe = "logged energy $value of 5",
         )
     }
 
-    private fun updateItem(args: Map<String, String>, caps: List<CapSource>): EffectBuild {
+    private fun updateItem(args: Map<String, String>, caps: List<CapSource>, nowMs: Long): EffectBuild {
         val row = target(args) ?: return EffectBuild.Invalid("missing or unknown target id")
+        // QA #4: update_item never encodes a time in the text ("Gym workout today 7pm" → "Gym workout evening").
+        for (k in listOf("title", "body")) {
+            val nv = args[k]?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+            val old = if (k == "title") row.title else row.body
+            if (nv != old && dateParser.parse(nv, nowMs)?.matchedText?.let { it.isNotBlank() && !old.contains(it, ignoreCase = true) } == true) {
+                return EffectBuild.Invalid("time_in_text")
+            }
+            if (nv != old && PRIORITY_WORDS.containsMatchIn(nv) && !PRIORITY_WORDS.containsMatchIn(old)) return EffectBuild.Invalid("time_in_text")
+        }
         val changes = linkedMapOf<String, FieldChange>()
         args["title"]?.trim()?.takeIf { it.isNotEmpty() && it != row.title }?.let {
             changes["title"] = FieldChange(JsonPrimitive(row.title), JsonPrimitive(it.take(MAX_TITLE)))
@@ -229,10 +423,17 @@ class ToolCommandBuilder(
             if (p != row.priority) changes["priority"] = FieldChange(JsonPrimitive(row.priority), JsonPrimitive(p))
         }
         if (changes.isEmpty()) return EffectBuild.Invalid("no changes")
+        val rowCaps = EventCodec.decodeCaps(row.caps)
+        val what = when {
+            changes.keys == setOf("status") && show(changes["status"]?.after) == "done" -> "mark ${quote(row.title, rowCaps)} done"
+            changes.keys == setOf("status") -> "reopen ${quote(row.title, rowCaps)}"
+            else -> "update ${quote(row.title, rowCaps)} (" + changes.keys.joinToString(", ") + ")"
+        }
         return EffectBuild.Ready(
             commands = listOf(Command.UpdateItem(Id(row.id), changes, caps)),
             before = changes.map { (k, c) -> "$k: ${show(c.before)}" },
             after = changes.map { (k, c) -> "$k: ${show(c.after)}" },
+            describe = what,
         )
     }
 
@@ -245,10 +446,12 @@ class ToolCommandBuilder(
             commands = listOf(Command.UpdateItem(Id(row.id), mapOf("dueAt" to FieldChange(before, JsonPrimitive(due))), caps)),
             before = listOf("${row.title} due: ${row.due_at?.let(::fmt) ?: "none"}"),
             after = listOf("${row.title} due: ${fmt(due)}"),
+            describe = "move ${quote(row.title, EventCodec.decodeCaps(row.caps))} to ${FriendlyTime.format(due, nowMs).removePrefix("by ")}",
         )
     }
 
     private fun archiveItem(args: Map<String, String>, caps: List<CapSource>): EffectBuild {
+        val describeRow = target(args)
         val row = target(args) ?: return EffectBuild.Invalid("missing or unknown target id")
         val snapshot = ItemSnapshot(
             kind = row.kind,
@@ -268,6 +471,7 @@ class ToolCommandBuilder(
             commands = listOf(Command.DeleteItem(Id(row.id), snapshot, caps)),
             before = listOf("${row.kind}: ${row.title}"),
             after = listOf("(archived, undoable)"),
+            describe = "archive ${quote(describeRow?.title ?: row.title, EventCodec.decodeCaps(row.caps))}",
         )
     }
 
@@ -287,7 +491,11 @@ class ToolCommandBuilder(
         return PlannerPromptBuilder.isoMinute(dt) + " IST"
     }
 
+    private val goalsQueries = planDrafts?.goalsQueriesForBrain
+
     companion object {
+        private val PRIORITY_WORDS = Regex("""\b(urgent|asap|high priority|low priority|priority|p[0-3])\b""", RegexOption.IGNORE_CASE)
+        const val MAX_TARGET = 60
         const val MAX_TITLE = 200
         const val MAX_BODY = 2000
         const val KIND_DRAFT = "draft"

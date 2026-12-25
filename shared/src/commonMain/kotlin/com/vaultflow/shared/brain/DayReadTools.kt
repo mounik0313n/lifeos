@@ -96,8 +96,24 @@ class DayReadTools(
         val dueHabits = habitRows.filter { HabitSchedule.matches(it.schedule, day) }
         for (h in dueHabits) line("habit: ${h.title}" + if (h.id in doneOnDay) " (done)" else "", capsOf(h.caps))
 
+        // QA #19 ("how much free time do I have today?"): deterministic free minutes in the planning day
+        // (DayProfile 06:30-22:30) minus plan blocks and fixed events, from now on when the day is today.
+        val profile = com.vaultflow.shared.engines.DayProfile()
+        val winStart = maxOf(atMinute(day, profile.dayStartMin), if (day == today) nowMs else Long.MIN_VALUE)
+        val winEnd = atMinute(day, profile.dayEndMin)
+        val busy = (blocks.map { it.start_at to it.end_at } +
+            queries.selectActiveFixedEventsBetween(fromMs, toMs).executeAsList().map { it.start_at to it.end_at })
+            .map { (a, b) -> maxOf(a, winStart) to minOf(b, winEnd) }.filter { it.first < it.second }.sortedBy { it.first }
+        var busyMs = 0L
+        var cursor = winStart
+        for ((a, b) in busy) {
+            val s0 = maxOf(a, cursor)
+            if (b > s0) { busyMs += b - s0; cursor = b }
+        }
+        val freeMin = ((winEnd - winStart - busyMs).coerceAtLeast(0L) / 60_000L)
         val summary = "$dayStr: $blockCount plan blocks, ${due.size} tasks due, " +
-            "${reminders.size} reminders, ${dueHabits.size} habits (${dueHabits.count { it.id in doneOnDay }} done)"
+            "${reminders.size} reminders, ${dueHabits.size} habits (${dueHabits.count { it.id in doneOnDay }} done), " +
+            "free ${freeMin / 60}h ${freeMin % 60}m" + (if (day == today) " left until 22:30" else "")
         val outCaps = caps.ifEmpty { mutableSetOf(CapSource.USER) }
         val value = mapOf(
             "day" to dayStr,
@@ -106,6 +122,7 @@ class DayReadTools(
             "reminders" to reminders.size.toString(),
             "habits" to dueHabits.size.toString(),
             "summary" to summary,
+            "free_minutes" to freeMin.toString(),
         )
         return ReadToolOutput(TaggedValue(value, outCaps), ToolResult(stepId, "list_day", summary, lines))
     }

@@ -46,10 +46,13 @@ class PlanDraftService(
     database: VaultFlowDatabase,
     private val eventStore: EventStore,
     private val clockNowMs: () -> Long,
-    private val dayPlanService: DayPlanService,
+    internal val dayPlanService: DayPlanService,
 ) {
     private val queries = database.vaultFlowQueries
     private val goalsQueries = database.goalsQueries
+
+    /** QA fix: habit titles for the brain's `move_block` descriptions (read-only). */
+    internal val goalsQueriesForBrain get() = goalsQueries
     private val draftQueries = database.brainToolsQueries
     private val brainQueries = database.brainQueries
 

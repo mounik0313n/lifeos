@@ -30,6 +30,17 @@ data class ToolSignature(
  * Arg order is fixed (the grammar emits args in this order) and every tool's first arg is required.
  */
 object ToolSignatures {
+    /** QA fix: time args may be the owner's own words; code resolves them with DateParser (IST). */
+    const val WHEN_DOC = "YYYY-MM-DDTHH:MM, or the owner's own words for when (e.g. in 30 minutes, kal 5 baje, next monday 10am)"
+
+    /** Time-valued args per tool, normalized in code ([PlanTimeNormalizer]). */
+    val TIME_ARGS: Map<String, String> = mapOf(
+        "create_item" to "due",
+        "create_reminder" to "at",
+        "reschedule" to "due",
+        "move_block" to "at",
+    )
+
     val ITEM_KINDS = listOf("task", "note", "idea")
     val ITEM_STATUSES = listOf("open", "done")
     val ENERGY_VALUES = listOf("1", "2", "3", "4", "5")
@@ -74,7 +85,8 @@ object ToolSignatures {
                 ToolArg("kind", true, "item kind", enumValues = ITEM_KINDS),
                 ToolArg("title", true, "short title"),
                 ToolArg("body", false, "details"),
-                ToolArg("due", false, "due time YYYY-MM-DDTHH:MM (IST)"),
+                ToolArg("due", false, WHEN_DOC),
+                ToolArg("minutes", false, "estimated minutes", numeric = true),
             ),
             outputs = listOf("id"),
         ),
@@ -82,7 +94,7 @@ object ToolSignatures {
             "create_reminder",
             "CREATE. Schedules a reminder (undoable).",
             listOf(
-                ToolArg("at", true, "fire time YYYY-MM-DDTHH:MM (IST)"),
+                ToolArg("at", true, WHEN_DOC),
                 ToolArg("item", false, "item id or \$sN.id"),
             ),
             outputs = listOf("id"),
@@ -97,7 +109,7 @@ object ToolSignatures {
         ),
         ToolSignature(
             "update_item",
-            "MUTATE (needs approval). Changes fields of an existing item.",
+            "MUTATE (needs approval). Changes wording, status (done/open) or priority. Never for times.",
             listOf(
                 ToolArg("id", true, "item id from CONTEXT or \$sN.id"),
                 ToolArg("title", false, "new title"),
@@ -108,16 +120,40 @@ object ToolSignatures {
         ),
         ToolSignature(
             "reschedule",
-            "MUTATE (needs approval). Moves an item's due time.",
+            "MUTATE (needs approval). Moves an item's due date/time. The only tool for postpone/move/shift.",
             listOf(
                 ToolArg("id", true, "item id from CONTEXT or \$sN.id"),
-                ToolArg("due", true, "new due time YYYY-MM-DDTHH:MM (IST)"),
+                ToolArg("due", true, WHEN_DOC),
             ),
         ),
         ToolSignature(
             "archive_item",
             "DELETE, soft (needs approval). Archives an item; undoable.",
             listOf(ToolArg("id", true, "item id from CONTEXT or \$sN.id")),
+        ),
+        ToolSignature(
+            "cancel_reminder",
+            "DELETE, soft (needs approval). Cancels the active reminders of an item; undoable.",
+            listOf(ToolArg("item", true, "item id from CONTEXT or \$sN.id")),
+        ),
+        ToolSignature(
+            "create_habit",
+            "CREATE. Adds a recurring habit (undoable). Use for 'every day/night', 'habit', 'daily'.",
+            listOf(
+                ToolArg("title", true, "short habit title"),
+                ToolArg("schedule", false, "daily|weekdays|mon,wed,fri"),
+                ToolArg("target", false, "e.g. 20 pages"),
+                ToolArg("minutes", false, "minutes per day", numeric = true),
+            ),
+            outputs = listOf("id"),
+        ),
+        ToolSignature(
+            "move_block",
+            "MUTATE (needs approval). Moves a block of TODAY'S PLAN to a new start time.",
+            listOf(
+                ToolArg("id", true, "block id from TODAY'S PLAN"),
+                ToolArg("at", true, WHEN_DOC),
+            ),
         ),
         // ---- Slice 8d brain tools ----
         ToolSignature(

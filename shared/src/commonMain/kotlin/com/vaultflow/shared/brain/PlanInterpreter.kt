@@ -86,6 +86,8 @@ data class AgentRunResult(
     val question: AskQuestion? = null,
     /** Slice 8d: plan drafts created by `propose_plan`. */
     val draftIds: List<String> = emptyList(),
+    /** QA fix: the planner's own (pre-gate) reply; [reply] is the templated, outcome-true version shown to the owner. */
+    val plannerReply: String? = null,
 ) {
     val plannerUnavailable: Boolean get() = outcome == OUTCOME_PLANNER_UNAVAILABLE
 
@@ -137,14 +139,19 @@ class PlanInterpreter(
         val items = itemRows.map { row ->
             val text = if (row.body.isNotBlank()) "${row.title} ${row.body}" else row.title
             val detail = buildList {
-                row.due_at?.let { add("due " + PlannerPromptBuilder.isoMinute(IstTime.toLocalDateTime(it))) }
+                row.due_at?.let { add("due " + PlannerPromptBuilder.isoMinute(IstTime.toLocalDateTime(it)) + " (" + FriendlyTime.relative(it, nowMs) + ")") }
                 if (row.status != "open") add(row.status)
             }.joinToString(", ")
             ContextRow(id = row.id, text = text, caps = itemCaps.getValue(row.id), kind = row.kind, detail = detail)
         }
         // Slice 5a read models: goals / projects / habits (each row carries its own caps).
         val goals = goalsQueries.selectVisibleGoals().executeAsList().filter { it.status == STATUS_ACTIVE }.map { g ->
-            val detail = listOf(g.area, g.metric, g.target, g.period).filter { it.isNotBlank() }.joinToString(", ")
+            // QA #16: "health, workouts, 12, month" read as a "12-month plan"; spell the target out.
+            val target = listOf(g.target, g.metric).filter { it.isNotBlank() }.joinToString(" ")
+            val detail = listOfNotNull(
+                g.area.takeIf { it.isNotBlank() },
+                target.takeIf { it.isNotBlank() }?.let { t -> "target $t" + (g.period.takeIf { it.isNotBlank() }?.let { " per $it" } ?: "") },
+            ).joinToString(", ")
             ContextRow(id = g.id, text = g.title, caps = EventCodec.decodeCaps(g.caps).toSet(), kind = "goal", detail = detail)
         }
         val projects = goalsQueries.selectVisibleProjects().executeAsList().filter { it.status == STATUS_ACTIVE }.map { p ->
@@ -231,18 +238,22 @@ class PlanInterpreter(
         val draftIds = mutableListOf<String>()
         var question: AskQuestion? = null
         var deniedCount = 0
+        val outcomes = mutableListOf<StepOutcome>()
+        var untrustedSeen = false
 
         for (step in plan.steps) {
             val tool = ToolRegistry.TOOLS.getValue(step.tool)
-            val resolvedArgs = when (val r = resolveArgs(step.args, stepOutputs)) {
+            var resolvedArgs = when (val r = resolveArgs(step.args, stepOutputs)) {
                 is Resolved.Ok -> r.args
                 is Resolved.Unresolved -> {
                     trace.add(StepTrace(step.id, step.tool, "gate_reject", "HIGH", emptyList(), "unresolved reference ${r.ref}"))
+                    if (ToolRegistry.TOOLS[step.tool]?.effect != Effect.READ) outcomes += StepOutcome(step.tool, "gate_reject", code = "unresolved reference")
                     continue
                 }
             }
             val mergedCaps = resolvedArgs.values.flatMap { it.caps }.toSet().ifEmpty { setOf(CapSource.USER) }
             val capTags = mergedCaps.map { it.tag }.sorted()
+            if (ReplyComposer.untrusted(mergedCaps)) untrustedSeen = true
 
             if (step.tool == "ask_user") {
                 // Slice 8d: the question is shown verbatim to the owner, so it must be USER provenance only
@@ -264,11 +275,49 @@ class PlanInterpreter(
                 val output = executeRead(step, resolvedArgs, reader)
                 stepOutputs[step.id] = output.value
                 output.display?.let(toolResults::add)
+                if (ReplyComposer.untrusted(output.value.caps)) untrustedSeen = true
                 trace.add(StepTrace(step.id, step.tool, "read", "NONE", output.value.caps.map { it.tag }.sorted()))
+                outcomes += StepOutcome(step.tool, "read")
                 continue
             }
 
-            val plainArgs = resolvedArgs.mapValues { it.value.value }
+            // QA round 2 (#15): a MUTATE/DELETE target must be the thing the owner named. Mismatch → re-target to the
+            // single USER item whose title matches the request, or ask which one, or refuse. Never queue a wrong edit.
+            if (tool.effect == Effect.MUTATE || tool.effect == Effect.DELETE) {
+                val key = tool.targetArgKeys.firstOrNull { it in resolvedArgs }
+                val target = key?.let { resolvedArgs.getValue(it) }
+                if (key != null && target != null) {
+                    when (val v = checkTarget(step.tool, target.value, request, startMs)) {
+                        TargetMatcher.Verdict.Ok, TargetMatcher.Verdict.Unchecked -> Unit
+                        is TargetMatcher.Verdict.Retarget -> {
+                            resolvedArgs = resolvedArgs + (key to TaggedValue(v.id, target.caps))
+                        }
+                        is TargetMatcher.Verdict.Ambiguous -> {
+                            question = AskQuestion(
+                                runId.value,
+                                request.take(MAX_REQUEST_CHARS),
+                                "Which one did you mean?",
+                                v.candidates.map { it.second.take(MAX_OPTION_CHARS) }.distinct().take(MAX_OPTIONS),
+                            )
+                            trace.add(StepTrace(step.id, step.tool, "read", "NONE", capTags, "asked_user:target_ambiguous"))
+                            outcomes += StepOutcome(step.tool, "asked", code = "target_ambiguous")
+                            break
+                        }
+                        TargetMatcher.Verdict.NoMatch -> {
+                            trace.add(StepTrace(step.id, step.tool, "gate_reject", "HIGH", capTags, "target_mismatch"))
+                            outcomes += StepOutcome(step.tool, "gate_reject", code = "target_mismatch")
+                            continue
+                        }
+                    }
+                }
+            }
+            // QA fix: every date/time arg (literal or a Reader value) is resolved by code (ArgTime → DateParser) to an
+            // absolute IST stamp BEFORE gating/queueing, so an approval later never re-resolves "in 30 minutes".
+            val timeKey = ToolSignatures.TIME_ARGS[step.tool]
+            val plainArgs = resolvedArgs.mapValues { (k, v) ->
+                if (k == timeKey) PlanTimeNormalizer.normalizeValue(v.value, clockNowMs()) ?: v.value else v.value
+            }
+            val untrustedArgs = resolvedArgs.filterValues { it.hasUntrusted() }.keys
             // Slice 8d: EXTERNAL-local is decided by the policy FIRST (Deny on untrusted caps / unknown id) against
             // the user's real allowlist, before any lookup of what the id would run.
             val allowlist = if (tool.effect == Effect.EXTERNAL_LOCAL) external.allowlist(tool.name) else ToolRegistry.ALLOWLISTED_SCRIPTS
@@ -278,25 +327,29 @@ class PlanInterpreter(
             val build = if (tool.effect == Effect.EXTERNAL_LOCAL && policyDecision is PolicyDecision.Deny) {
                 null
             } else {
-                builder.build(tool.name, plainArgs, mergedCaps.sorted(), clockNowMs())
+                builder.build(tool.name, plainArgs, mergedCaps.sorted(), clockNowMs(), untrustedArgs)
             }
             if (build is EffectBuild.Invalid) {
                 trace.add(StepTrace(step.id, step.tool, "gate_reject", "HIGH", capTags, build.code))
+                outcomes += StepOutcome(step.tool, "gate_reject", code = build.code)
                 continue
             }
+            val describe = (build as? EffectBuild.Ready)?.describe.orEmpty()
 
             when (policyDecision) {
                 is PolicyDecision.Allow -> {
                     if (build is EffectBuild.Ready) {
-                        val outcomes = eventStore.append(build.commands, Actor("brain:interpreter"), sagaId = runId)
-                        val eventIds = outcomes.filterIsInstance<AppendOutcome.Applied>().map { it.event.id.value }
+                        // A Ready with no commands = "already exists" (QA dedupe): nothing is appended, the id is reused.
+                        val appended = if (build.commands.isEmpty()) emptyList() else eventStore.append(build.commands, Actor("brain:interpreter"), sagaId = runId)
+                        val eventIds = appended.filterIsInstance<AppendOutcome.Applied>().map { it.event.id.value }
                         build.createdId?.let { id ->
-                            if (tool.name == "create_item" || tool.name == "draft_reply") committedItems.add(id)
+                            if ((tool.name == "create_item" || tool.name == "draft_reply") && build.commands.isNotEmpty()) committedItems.add(id)
                             if (tool.name == "propose_plan") draftIds.add(id)
                             stepOutputs[step.id] = TaggedValue(mapOf("id" to id, "value" to id) + build.outputs, mergedCaps)
                         }
                         build.scheduledReminder?.let(reminders::add)
-                        trace.add(StepTrace(step.id, step.tool, "allow", risk, capTags, eventIds = eventIds))
+                        trace.add(StepTrace(step.id, step.tool, "allow", risk, capTags, if (build.commands.isEmpty()) "already_exists" else "", eventIds = eventIds))
+                        outcomes += StepOutcome(step.tool, "allow", describe, code = if (build.commands.isEmpty()) "already_exists" else "")
                     } else {
                         trace.add(StepTrace(step.id, step.tool, "allow", risk, capTags, "no_executor"))
                     }
@@ -323,6 +376,7 @@ class PlanInterpreter(
                     )
                     queuedActions.add(actionId.value)
                     trace.add(StepTrace(step.id, step.tool, "ask", risk, capTags, policyDecision.reason))
+                    outcomes += StepOutcome(step.tool, "ask", describe)
                 }
                 is PolicyDecision.Deny -> {
                     deniedCount++
@@ -337,6 +391,7 @@ class PlanInterpreter(
                         actor = Actor("skill:$skill@$skillVer"),
                     )
                     trace.add(StepTrace(step.id, step.tool, "deny", "CRITICAL", capTags, policyDecision.reason))
+                    outcomes += StepOutcome(step.tool, "deny", code = policyDecision.reason)
                 }
             }
         }
@@ -355,7 +410,8 @@ class PlanInterpreter(
             committedItemIds = committedItems,
             queuedActionIds = queuedActions,
             deniedCount = deniedCount,
-            reply = plan.reply,
+            reply = ReplyComposer.compose(plan.reply, outcomes, untrustedSeen, clockNowMs()),
+            plannerReply = plan.reply,
             latencyMs = latency,
             scheduledReminders = reminders,
             toolResults = toolResults,
@@ -377,6 +433,32 @@ class PlanInterpreter(
             }
         }
         return expired
+    }
+
+    /**
+     * Title of the step's target (item, or a plan block's source) and the USER-provenance candidates it may be swapped
+     * for. Untrusted rows are never candidates (their titles would reach the owner's question card).
+     */
+    private fun checkTarget(tool: String, targetId: String, request: String, nowMs: Long): TargetMatcher.Verdict {
+        fun userOnly(raw: String) = CapSource.isTrustedOnly(EventCodec.decodeCaps(raw))
+        if (tool == "move_block") {
+            val day = DayPlanService.istDay(nowMs)
+            val blocks = queries.selectActivePlanBlocksForDay(day).executeAsList()
+            fun titleOf(itemId: String?, kind: String): Pair<String, Boolean>? {
+                val src = itemId ?: return null
+                return if (kind == DayPlanService.KIND_HABIT) {
+                    goalsQueries.selectHabitById(src).executeAsOneOrNull()?.let { it.title to userOnly(it.caps) }
+                } else {
+                    queries.selectItemById(src).executeAsOneOrNull()?.let { it.title to userOnly(it.caps) }
+                }
+            }
+            val target = blocks.firstOrNull { it.id == targetId }?.let { titleOf(it.item_id, it.kind)?.first }
+            val cands = blocks.mapNotNull { b -> titleOf(b.item_id, b.kind)?.takeIf { it.second }?.let { b.id to it.first } }
+            return TargetMatcher.verdict(request, target, cands)
+        }
+        val row = queries.selectItemById(targetId).executeAsOneOrNull()
+        val cands = queries.selectActiveItems().executeAsList().filter { userOnly(it.caps) }.map { it.id to it.title }
+        return TargetMatcher.verdict(request, row?.title, cands)
     }
 
     private sealed interface Resolved {
@@ -426,7 +508,29 @@ class PlanInterpreter(
         "get_stats" -> readTools.getStats(step.id, args["range"]?.value, args["metric"]?.value).let { o ->
             ReadOut(o.value.copy(caps = o.value.caps + args.values.flatMap { it.caps }), o.display)
         }
+        "search_vault" -> ReadOut(executeLegacyRead(step, args, reader), searchDisplay(step.id, args["query"]?.value.orEmpty()))
         else -> ReadOut(executeLegacyRead(step, args, reader))
+    }
+
+    /**
+     * QA round 2 (#6): the owner sees the top hits under the reply. USER rows show title + a one-line snippet;
+     * untrusted rows only a "[from note]" / "[from notification]" label, never their text. Display only: never fed
+     * back to the planner.
+     */
+    private suspend fun searchDisplay(stepId: String, query: String): ToolResult? {
+        val r = retriever ?: return null
+        val hits = r.search(query, RetrievalCaller.skill("search_vault")).hits.take(3)
+        if (hits.isEmpty()) return null
+        val lines = hits.map { h ->
+            if (CapSource.isTrustedOnly(h.caps)) {
+                val snip = h.row.body.replace('\n', ' ').trim().take(100)
+                ToolResultLine(h.row.title.take(80) + if (snip.isNotEmpty()) " — $snip" else "", trusted = true)
+            } else {
+                val src = if (h.caps.any { it.tag.startsWith("NOTIF:") }) "notification" else "note"
+                ToolResultLine("[from $src]", trusted = false)
+            }
+        }
+        return ToolResult(stepId, "search_vault", "Top ${lines.size} match" + (if (lines.size == 1) "" else "es"), lines)
     }
 
     private suspend fun executeLegacyRead(

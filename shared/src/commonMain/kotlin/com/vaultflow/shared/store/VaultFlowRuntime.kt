@@ -681,7 +681,8 @@ class VaultFlowRuntime(
             for ((id, at) in result.scheduledReminders) onReminderScheduled?.invoke(id, at)
             val model = stateMutex.withLock { askReadModel }
             val ui = withContext(ioDispatcher) { model?.result(result, model.planJsonOf(result.runId.value)) }
-            _uiState.update { it.copy(ask = it.ask.copy(last = ui, message = AskMessages.forFailure(result.failure))) }
+            val msg = if (result.plannerUnavailable) AskMessages.unavailable(brain?.control?.status?.value) else AskMessages.forFailure(result.failure)
+            _uiState.update { it.copy(ask = it.ask.copy(last = ui, message = msg)) }
             publishQuestion(result) // brain tools
             result
         } finally {

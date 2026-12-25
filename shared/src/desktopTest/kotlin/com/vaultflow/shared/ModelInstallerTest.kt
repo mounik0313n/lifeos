@@ -109,4 +109,23 @@ class ModelInstallerTest {
             dir.deleteRecursively()
         }
     }
+
+    /** brain-quality-fix (QA P0): Ask works on launch; old files that pinned `autoStart:false` are migrated once. */
+    @Test
+    fun autoStartIsOnByDefaultAndOldFilesMigrateOnce() {
+        val dir = createTempDirectory("vf-brain-auto-").toFile()
+        try {
+            assertTrue(BrainSettings().autoStart)
+            File(dir, BrainSettingsStore.FILE_NAME).writeText("""{"port":19001,"autoStart":false}""")
+            val s = BrainSettingsStore.loadOrCreate(dir)
+            assertTrue(s.autoStart)
+            assertEquals(19001, s.port)
+            assertTrue(File(dir, BrainSettingsStore.FILE_NAME).readText().contains("settingsVersion"))
+            // An owner who turns it off after the migration keeps it off.
+            File(dir, BrainSettingsStore.FILE_NAME).writeText("""{"port":19001,"autoStart":false,"settingsVersion":2}""")
+            assertEquals(false, BrainSettingsStore.loadOrCreate(dir).autoStart)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }
