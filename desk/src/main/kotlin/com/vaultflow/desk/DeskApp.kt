@@ -40,7 +40,9 @@ import com.vaultflow.shared.ui.SensitiveOpenGate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import com.vaultflow.shared.ui.VaultFlowApp
+import com.vaultflow.shared.ui.VaultFlowIntent
 import com.vaultflow.shared.ui.VaultFlowIntentHandler
+import com.vaultflow.shared.ui.VaultFlowTab
 
 private enum class DeskTab { APP, WORK, VOICE, SCRIPTS, SYNC, SECURITY }
 
@@ -90,6 +92,10 @@ internal fun ApplicationScope.DeskApp(
             controller.closeCommandBar()
             mainVisible = true
         }
+    }
+    // H2: safe mode opens on the Repair (Health) screen.
+    LaunchedEffect(state.guardian.safeMode) {
+        if (state.guardian.safeMode) intentHandler.handle(VaultFlowIntent.SelectTab(VaultFlowTab.HEALTH))
     }
 
     if (trayAvailable) {
@@ -147,6 +153,9 @@ internal fun ApplicationScope.DeskApp(
                             }
                         }
                         TextButton(onClick = { security.lock.lockNow() }) { Text("Lock") }
+                        if (state.guardian.safeMode) {
+                            Text("SAFE MODE", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold, modifier = Modifier.padding(12.dp))
+                        }
                     }
                 }
             }

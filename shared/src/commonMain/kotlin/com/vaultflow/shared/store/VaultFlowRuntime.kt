@@ -22,6 +22,11 @@ import com.vaultflow.shared.retrieval.VectorIndex
 import com.vaultflow.shared.ui.ClarifyUiModel
 import com.vaultflow.shared.ui.VaultMessages
 import com.vaultflow.shared.ui.VaultResultUiModel
+import com.vaultflow.shared.guardian.GuardianCorePorts
+import com.vaultflow.shared.guardian.GuardianEngine
+import com.vaultflow.shared.ui.DeadLetterUi
+import com.vaultflow.shared.ui.GuardianUiState
+import com.vaultflow.shared.ui.QuarantineUi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonPrimitive
@@ -86,7 +91,9 @@ import com.vaultflow.shared.brain.NoExternalActions
 import com.vaultflow.shared.ui.AskQuestionUi
 import com.vaultflow.shared.ui.PlanDraftBlockUi
 import com.vaultflow.shared.ui.PlanDraftUi
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -144,6 +151,8 @@ data class CaptureHandle(
     val itemId: Id,
     val createdEventId: Id? = null,
     val isQueued: Boolean = false,
+    /** H2: persisting threw; the capture is in the device-local dead letter (Retry in the UI). */
+    val deadLettered: Boolean = false,
 )
 
 /**
@@ -177,8 +186,13 @@ class VaultFlowRuntime(
     private val selfUpdate: SelfUpdateWiring? = null,
     /** Slice 8d: Desk EXTERNAL-local allowlist + runner. Android: none (every id denied). */
     private val externalActions: ExternalActions = NoExternalActions,
+    /** H2 / audit #9: sleep-inclusive monotonic ms for the local clock-jump guard. Null = guard off (tests). */
+    private val monotonicMs: (() -> Long)? = null,
+    /** Audit #13 test seam: runs between a refresh's DB reads and its publish. */
+    private val refreshPublishHook: (suspend () -> Unit)? = null,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    // H2: no unhandled coroutine exception may escape the runtime scope (codes only, never content).
+    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher + CoroutineExceptionHandler { _, t -> recordUncaught(t) })
     private val readyDeferred = CompletableDeferred<DbState.Ready>()
     private val stateMutex = Mutex()
     private val pendingQueue = mutableListOf<PendingCapture>()
@@ -216,6 +230,7 @@ class VaultFlowRuntime(
                     clockNowMs = clockNowMs,
                     ioDispatcher = ioDispatcher,
                     onLocalAppend = ::onLocalAppendForSync, // Slice 7b (in-app sync block)
+                    clockGuard = monotonicMs?.let { LocalClockGuard(it) }, // audit #9
                 )
                 val parts9a = buildRetrievalParts(db) // Slice 9a
                 val handler = CaptureHandler(
@@ -332,15 +347,28 @@ class VaultFlowRuntime(
 
         val deferred = CompletableDeferred<Id?>()
         stateMutex.withLock { inFlightCaptures[itemId.value] = deferred }
-        return try {
+        val result = try {
             beforePersistHook?.invoke()
-            val result = handlerOrNull.capture(
+            handlerOrNull.capture(
                 raw = trimmed,
                 source = source,
                 captureId = captureId,
                 itemId = itemId,
                 caps = caps,
             )
+        } catch (e: CancellationException) {
+            stateMutex.withLock { inFlightCaptures.remove(itemId.value) }
+            deferred.complete(null)
+            throw e
+        } catch (t: Throwable) {
+            // H2 dead letter: never lost, never thrown into the UI scope.
+            stateMutex.withLock { inFlightCaptures.remove(itemId.value) }
+            deferred.complete(null)
+            recordDeadLetter(pending, t)
+            refreshStateAwait()
+            return CaptureHandle(captureId = captureId, itemId = itemId, deadLettered = true)
+        }
+        return run {
             stateMutex.withLock {
                 persistedEventIdsByItem[itemId.value] = result.createdEventId
                 inFlightCaptures.remove(itemId.value)
@@ -358,10 +386,6 @@ class VaultFlowRuntime(
                 createdEventId = result.createdEventId,
                 isQueued = false,
             )
-        } catch (t: Throwable) {
-            stateMutex.withLock { inFlightCaptures.remove(itemId.value) }
-            deferred.complete(null)
-            throw t
         }
     }
 
@@ -374,13 +398,14 @@ class VaultFlowRuntime(
         }
         if (!shouldEnter) return@withContext
 
+        val failedThisPass = mutableSetOf<String>() // H2: each capture is tried at most once per pass
         try {
             while (true) {
                 val next: Pair<PendingCapture, CompletableDeferred<Id?>>? = stateMutex.withLock {
                     while (pendingQueue.isNotEmpty() && pendingQueue.first().cancelled) {
                         pendingQueue.removeAt(0)
                     }
-                    if (pendingQueue.isEmpty()) {
+                    if (pendingQueue.isEmpty() || pendingQueue.first().itemId.value in failedThisPass) {
                         // Clear flushing atomically with the empty-queue check so no enqueue can race.
                         flushing = false
                         null
@@ -415,18 +440,30 @@ class VaultFlowRuntime(
                         inFlightCaptures.remove(p.itemId.value)
                     }
                     deferred.complete(res.createdEventId)
+                    if (hasDeadLetter(p.itemId)) clearDeadLetter(p.itemId) // H2: landed on auto-retry
                     if (res.scheduledReminderId != null && res.scheduledFireAt != null) {
                         onReminderScheduled?.invoke(res.scheduledReminderId.value, res.scheduledFireAt)
                     }
                     scheduleIndexing() // Slice 9a
-                } catch (t: Throwable) {
-                    // Re-queue on transient failure so captures are never silently dropped.
+                } catch (e: CancellationException) {
                     stateMutex.withLock {
                         if (!p.cancelled) pendingQueue.add(0, p)
                         inFlightCaptures.remove(p.itemId.value)
                     }
                     deferred.complete(null)
-                    throw t
+                    throw e
+                } catch (t: Throwable) {
+                    // H2 dead letter (was: re-queue at the head + throw, which stalled the queue behind a
+                    // poison capture and threw into an unhandled launch). Never dropped: it is recorded as a
+                    // dead letter (Retry UI, survives restart) AND re-queued at the tail so the next flush retries
+                    // it automatically; this pass moves on to the captures behind it.
+                    stateMutex.withLock {
+                        inFlightCaptures.remove(p.itemId.value)
+                        if (!p.cancelled) pendingQueue.add(p)
+                    }
+                    deferred.complete(null)
+                    failedThisPass += p.itemId.value
+                    if (!p.cancelled) recordDeadLetter(p, t)
                 }
             }
         } finally {
@@ -630,8 +667,9 @@ class VaultFlowRuntime(
      * `uiState.ask.message` says "Local model not running". Requests are serialized (one LLM slot).
      */
     suspend fun runAgentRequest(request: String): AgentRunResult = brainMutex.withLock {
-        val base = brain?.planner ?: UnconfiguredPlanner()
-        val reader = brain?.reader ?: UnconfiguredReader()
+        val live = brain?.takeUnless { brainDegraded } // H2: Guardian degraded the chat model → offline mode
+        val base = live?.planner ?: UnconfiguredPlanner()
+        val reader = live?.reader ?: UnconfiguredReader()
         val (planner, skillVer) = selfUpdatePlanner(base, request.trim()) // Slice 9c: active / canary prompt + attribution
         _uiState.update { it.copy(ask = it.ask.copy(running = true, message = null)) }
         val result = try {
@@ -936,6 +974,7 @@ class VaultFlowRuntime(
     private fun activeEmbedder(): Embedder? {
         val w = retrieval ?: return null
         val e = w.embedder ?: return null
+        if (semanticDegraded) return null // H2: Guardian degraded the embedder
         val c = w.control ?: return e
         return if (c.status.value.state == EmbedderState.READY) e else null
     }
@@ -1342,6 +1381,213 @@ class VaultFlowRuntime(
     }
 
     // ---- end Slice 9b memory/night/backup ----
+    // ---- H2 guardian ----
+    // Capture dead letter (work that throws is never lost), clock-skew quarantine Accept / Discard and
+    // "Trust clock" (audit #9), Guardian ports / attach / UI publish, semantic degrade, uncaught-exception code.
+    // Writes here are device-local (`local_*`) or go through EventStore; codes only, never content in logs.
+
+    /** Only used when the DB itself refused the dead letter (e.g. DB broken): kept in memory, never logged. */
+    private val memoryDeadLetters = mutableListOf<PendingCapture>()
+    private var guardianEngine: GuardianEngine? = null
+    private var leaveSafeModeHook: (() -> Unit)? = null
+    private var semanticDegraded = false
+
+    /** Last exception that reached the runtime scope's handler (class name only). */
+    var lastUncaughtCode: String? = null
+        private set
+
+    private fun recordUncaught(t: Throwable) {
+        lastUncaughtCode = "uncaught:${t::class.simpleName}"
+    }
+
+    private suspend fun hasDeadLetter(itemId: Id): Boolean =
+        stateMutex.withLock { memoryDeadLetters.any { it.itemId == itemId } } ||
+            (stateMutex.withLock { readyState }?.database?.guardianQueries?.selectDeadLetters()?.executeAsList()?.any { it.item_id == itemId.value } ?: false)
+
+    private suspend fun clearDeadLetter(itemId: Id) {
+        stateMutex.withLock { readyState }?.database?.guardianQueries?.deleteDeadLetter(itemId.value)
+        stateMutex.withLock { memoryDeadLetters.removeAll { it.itemId == itemId } }
+    }
+
+    private suspend fun recordDeadLetter(p: PendingCapture, t: Throwable) {
+        val code = "persist_failed:${t::class.simpleName}"
+        val db = stateMutex.withLock { readyState }?.database
+        val stored = db != null && try {
+            db.guardianQueries.upsertDeadLetter(
+                item_id = p.itemId.value,
+                capture_id = p.captureId.value,
+                raw = p.raw,
+                source = p.source,
+                caps = EventCodec.encodeCaps(p.caps),
+                captured_at = p.capturedAtMs,
+                last_err = code,
+                failed_at = clockNowMs(),
+            )
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            false
+        }
+        if (!stored) stateMutex.withLock { if (memoryDeadLetters.none { it.itemId == p.itemId }) memoryDeadLetters += p }
+    }
+
+    /**
+     * "1 capture failed — Retry": re-runs every dead-lettered capture through the normal capture path with
+     * its original ids (one transaction each, so a retry never duplicates a capture that already landed).
+     * Returns how many are still failing.
+     */
+    suspend fun retryDeadLetters(): Int = withContext(ioDispatcher) {
+        val r = awaitReady()
+        val handler = stateMutex.withLock { checkNotNull(captureHandler) }
+        val g = r.database.guardianQueries
+        val stored = g.selectDeadLetters().executeAsList().map {
+            PendingCapture(Id(it.capture_id), Id(it.item_id), it.raw, it.raw, "task", null, false, it.source, EventCodec.decodeCaps(it.caps), it.captured_at)
+        }
+        val inMemory = stateMutex.withLock { memoryDeadLetters.toList() }
+        var failing = 0
+        var landed = 0
+        for (p in (stored + inMemory).distinctBy { it.itemId }) {
+            if (stateMutex.withLock { inFlightCaptures.containsKey(p.itemId.value) }) { failing++; continue } // flush owns it now
+            val alreadyLanded = g.selectEventsForEntity(EventStore.ENTITY_ITEM, p.itemId.value).executeAsList().isNotEmpty()
+            val ok = alreadyLanded || try {
+                beforePersistHook?.invoke()
+                val res = handler.capture(raw = p.raw, source = p.source, captureId = p.captureId, itemId = p.itemId, caps = p.caps)
+                if (res.scheduledReminderId != null && res.scheduledFireAt != null) {
+                    onReminderScheduled?.invoke(res.scheduledReminderId.value, res.scheduledFireAt)
+                }
+                landed++
+                true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                recordDeadLetter(p, t)
+                false
+            }
+            if (ok) {
+                g.deleteDeadLetter(p.itemId.value)
+                stateMutex.withLock {
+                    memoryDeadLetters.removeAll { it.itemId == p.itemId }
+                    pendingQueue.removeAll { it.itemId == p.itemId } // landed via Retry: the auto re-queue must not capture it twice
+                }
+            } else {
+                failing++
+            }
+        }
+        if (landed > 0) scheduleIndexing()
+        refreshStateAwait()
+        failing
+    }
+
+    /** Audit #9 resolve path: apply the held events of [node] anyway (owner confirmed). */
+    suspend fun acceptQuarantine(node: String): QuarantineResolution = withContext(ioDispatcher) {
+        val out = awaitReady().eventStore.acceptQuarantined(node)
+        refreshStateAwait()
+        out
+    }
+
+    /** Audit #9 resolve path: drop the held copies and re-check on the next sync. */
+    suspend fun discardQuarantine(node: String): QuarantineResolution = withContext(ioDispatcher) {
+        val out = awaitReady().eventStore.discardQuarantined(node)
+        refreshStateAwait()
+        out
+    }
+
+    /** Audit #9: owner says the system clock is right; the clock-jump guard re-anchors to it. */
+    suspend fun trustLocalClock() = withContext(ioDispatcher) {
+        awaitReady().eventStore.trustLocalClock()
+        refreshStateAwait()
+    }
+
+    /** Composition root hands its Guardian over so UI intents (Run checks, Repair) reach it. */
+    fun attachGuardian(engine: GuardianEngine, onLeaveSafeMode: (() -> Unit)? = null) {
+        guardianEngine = engine
+        leaveSafeModeHook = onLeaveSafeMode
+        _uiState.update { it.copy(guardian = engine.state.value) }
+    }
+
+    /** Guardian's StateFlow → the shared UI state (called by the engine's `onState`). */
+    fun publishGuardian(state: GuardianUiState) {
+        _uiState.update { it.copy(guardian = state) }
+    }
+
+    suspend fun guardianRunChecks(deep: Boolean) {
+        val engine = guardianEngine ?: return
+        engine.runCycle(if (deep) "manual_deep" else "manual", deep = deep, probesNow = true)
+        refreshStateAwait()
+    }
+
+    suspend fun guardianRepair(incidentId: String) {
+        val engine = guardianEngine ?: return
+        engine.repair(incidentId)
+        refreshStateAwait()
+    }
+
+    fun noteGuardian(message: String) {
+        guardianEngine?.note(message) ?: _uiState.update { it.copy(guardian = it.guardian.copy(message = message)) }
+    }
+
+    fun leaveSafeModeNextStart() {
+        leaveSafeModeHook?.invoke()
+        guardianEngine?.note("Normal start on next launch. Quit and reopen VaultFlow.")
+    }
+
+    private var brainDegraded = false
+
+    /** Brain offline mode: Ask answers "Local model not running" at once instead of waiting on timeouts. */
+    fun setBrainDegraded(degraded: Boolean) {
+        brainDegraded = degraded
+    }
+
+    /** Retrieval falls back to keyword + graph while the embedder is degraded. */
+    fun setSemanticDegraded(degraded: Boolean) {
+        semanticDegraded = degraded
+        refreshState()
+    }
+
+    /** The only runtime surface Guardian may use: existing safe paths. */
+    fun guardianPorts(): GuardianCorePorts = object : GuardianCorePorts {
+        override val deviceAffinity: String = this@VaultFlowRuntime.deviceAffinity
+
+        override suspend fun database(): VaultFlowDatabase = awaitReady().database
+
+        override suspend fun retryDeadLetters(): Int = this@VaultFlowRuntime.retryDeadLetters()
+
+        override suspend fun expireStaleApprovals(): Int = this@VaultFlowRuntime.expireStaleApprovals()
+
+        override suspend fun rebuildFts() {
+            awaitReady().eventStore.rebuildFts()
+            refreshStateAwait()
+        }
+
+        override suspend fun rebuildProjections() {
+            awaitReady().eventStore.rebuildProjections()
+            refreshStateAwait()
+        }
+
+        override fun setSemanticDegraded(degraded: Boolean) = this@VaultFlowRuntime.setSemanticDegraded(degraded)
+
+        override fun backupStatus(): String? {
+            val b = night?.backup ?: return null
+            val ok = runCatching { b.list() }.getOrDefault(emptyList()).firstOrNull { it.drillStatus == "ok" }
+            return if (ok == null) "no_verified_backup" else "verified:${ok.id}"
+        }
+    }
+
+    private suspend fun readH2State(ready: DbState.Ready?): Pair<List<DeadLetterUi>, List<QuarantineUi>> {
+        val nowMs = clockNowMs()
+        val g = ready?.database?.guardianQueries
+        val stored = g?.selectDeadLetters()?.executeAsList().orEmpty().map {
+            DeadLetterUi(it.item_id, it.raw.take(60), it.attempts.toInt(), it.last_err)
+        }
+        val mem = stateMutex.withLock { memoryDeadLetters.toList() }.map { DeadLetterUi(it.itemId.value, it.raw.take(60), 1, "db_unavailable") }
+        val quarantine = g?.summarizeQuarantine()?.executeAsList().orEmpty().map {
+            QuarantineUi(it.node, it.held.toInt(), (it.max_wall - nowMs).coerceAtLeast(0L) / 60_000L)
+        }
+        return (stored + mem).distinctBy { it.itemId } to quarantine
+    }
+
+    // ---- end H2 guardian ----
 
     // ---- Slice 9c self-update ----
     private var selfUpdateSvc: SelfUpdateService? = null
@@ -1499,7 +1745,26 @@ class VaultFlowRuntime(
         scope.launch { refreshStateAwait() }
     }
 
+    private val refreshMutex = Mutex()
+    private var refreshTicket = 0L
+    private var refreshDoneTicket = 0L
+
+    /**
+     * Audit #13: single-flight, coalescing refresh. Overlapping callers never publish out of order: runs are
+     * serialized, and a caller whose request is already covered by a run that STARTED after it returns at once.
+     * The latest read always publishes last.
+     */
     suspend fun refreshStateAwait() = withContext(ioDispatcher) {
+        val ticket = stateMutex.withLock { ++refreshTicket }
+        refreshMutex.withLock {
+            if (refreshDoneTicket >= ticket) return@withLock
+            val covers = stateMutex.withLock { refreshTicket }
+            refreshStateOnce()
+            refreshDoneTicket = covers
+        }
+    }
+
+    private suspend fun refreshStateOnce() {
         val nowMs = clockNowMs()
         val (ready, pendingCopy) = stateMutex.withLock {
             readyState to pendingQueue.filter { !it.cancelled }.toList()
@@ -1564,6 +1829,8 @@ class VaultFlowRuntime(
         val askHistory = askModel?.history()
         val goalsView = goalsServiceOrNull()?.view(nowMs) // Slice 5a
         val (nightUi, pack) = nightUiState(_uiState.value.night) // Slice 9b
+        val h2 = readH2State(ready) // H2
+        refreshPublishHook?.invoke() // audit #13 test seam
 
         _uiState.update { state ->
             state.copy(
@@ -1591,6 +1858,8 @@ class VaultFlowRuntime(
                 goals = goalsView?.toUi()?.copy(message = state.goals.message) ?: state.goals,
                 night = nightUi.copy(running = state.night.running, message = state.night.message, undo = state.night.undo, revealedIdentity = state.night.revealedIdentity), // Slice 9b
                 morningPack = pack,
+                deadLetters = h2.first, // H2
+                quarantine = h2.second, // H2 / audit #9
             )
         }
         refreshVaultState() // Slice 9a

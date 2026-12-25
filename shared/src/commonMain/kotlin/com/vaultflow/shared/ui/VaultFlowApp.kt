@@ -92,7 +92,11 @@ fun VaultFlowApp(
                 CaptureBar(state, focusRequester, onIntent)
                 Spacer(Modifier.height(12.dp))
                 if (state.warnings.isNotEmpty()) {
-                    WarningsStrip(state.warnings)
+                    WarningsStrip(state.warnings, state.guardian.incidents, onIntent)
+                    Spacer(Modifier.height(8.dp))
+                }
+                if (state.selectedTab != VaultFlowTab.HEALTH && (state.deadLetters.isNotEmpty() || state.quarantine.isNotEmpty())) {
+                    H2Banners(state, onIntent) // H2: capture failed — Retry · clock-skew Accept / Discard
                     Spacer(Modifier.height(8.dp))
                 }
                 if (state.cards.isNotEmpty()) {
@@ -113,6 +117,8 @@ fun VaultFlowApp(
                     GoalsTab(state.goals, onIntent) // Slice 5a
                 } else if (state.selectedTab == VaultFlowTab.VAULT) {
                     VaultTab(state.vault, state.goals.projects, onIntent) // Slice 9a
+                } else if (state.selectedTab == VaultFlowTab.HEALTH) {
+                    GuardianTab(state, onIntent) // H2
                 } else if (displayed.isEmpty()) {
                     Text(
                         text = if (state.selectedTab == VaultFlowTab.NOW) {
@@ -202,6 +208,15 @@ private fun HeaderRow(state: VaultFlowUiState, onIntent: (VaultFlowIntent) -> Un
             TextButton(onClick = { onIntent(VaultFlowIntent.SelectTab(VaultFlowTab.NIGHT)) }) { // Slice 9b
                 Text("Night", fontWeight = if (state.selectedTab == VaultFlowTab.NIGHT) FontWeight.Bold else FontWeight.Normal)
             }
+            if (state.guardian.available) { // H2: only where Guardian runs (Desk in this build)
+                val bad = state.guardian.incidents.size
+                TextButton(onClick = { onIntent(VaultFlowIntent.SelectTab(VaultFlowTab.HEALTH)) }) {
+                    Text(
+                        text = if (bad == 0) "Health" else "Health ($bad)",
+                        fontWeight = if (state.selectedTab == VaultFlowTab.HEALTH) FontWeight.Bold else FontWeight.Normal,
+                    )
+                }
+            }
         }
     }
 }
@@ -239,17 +254,31 @@ private fun CaptureBar(
 }
 
 @Composable
-private fun WarningsStrip(warnings: List<WarningUiModel>) {
+private fun WarningsStrip(warnings: List<WarningUiModel>, incidents: List<IncidentUi>, onIntent: (VaultFlowIntent) -> Unit) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(10.dp)) {
             for (w in warnings) {
-                Text(
-                    text = "Warning [${w.kind}]: ${w.messageCode}",
-                    style = MaterialTheme.typography.labelMedium,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val guardianText = if (w.kind == "guardian") incidents.firstOrNull { it.componentId == w.scope }?.summary else null
+                    Text(
+                        text = guardianText ?: "Warning [${w.kind}]: ${w.messageCode}",
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    // H2: every warning card that has a resolve path gets its button.
+                    when (w.kind) {
+                        "local_clock_jump" -> TextButton(onClick = { onIntent(GuardianIntent.TrustClock) }) { Text("Trust clock") }
+                        "guardian" -> TextButton(onClick = { onIntent(VaultFlowIntent.SelectTab(VaultFlowTab.HEALTH)) }) { Text("Fix") }
+                        "skew_quarantine" -> {
+                            TextButton(onClick = { onIntent(GuardianIntent.AcceptQuarantine(w.scope)) }) { Text("Accept") }
+                            TextButton(onClick = { onIntent(GuardianIntent.DiscardQuarantine(w.scope)) }) { Text("Discard") }
+                        }
+                        else -> Unit
+                    }
+                }
             }
         }
     }

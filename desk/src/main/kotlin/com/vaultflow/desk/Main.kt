@@ -14,6 +14,13 @@ import com.vaultflow.shared.brain.desk.ModelManifest
 import com.vaultflow.shared.brain.desk.ProcessExternalActions
 import com.vaultflow.desk.sync.DeskSyncService
 import com.vaultflow.desk.sync.DeskSyncSettingsStore
+import com.vaultflow.shared.brain.BrainWiring
+import com.vaultflow.shared.brain.embed.EmbedderState
+import com.vaultflow.shared.brain.llm.ServerStatus
+import com.vaultflow.shared.guardian.ProbeRunner
+import com.vaultflow.shared.guardian.ServiceWatch
+import com.vaultflow.shared.guardian.WatchedBrainControl
+import com.vaultflow.shared.guardian.WatchedEmbedderControl
 import com.vaultflow.shared.store.DesktopDbFactory
 import com.vaultflow.shared.store.VaultFlowDatabase
 import com.vaultflow.shared.store.VaultFlowRuntime
@@ -21,6 +28,7 @@ import kotlin.system.exitProcess
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -40,12 +48,25 @@ import kotlinx.coroutines.launch
  * Slice 7b: [DeskSyncService] (LAN sync listener bound to ONE owner-chosen site-local IPv4 interface,
  * OFF until enabled in the Sync tab; QR / code pairing; 15 min / 5 s-after-write / syncNow triggers) is
  * attached to the runtime as its SyncTrigger; Night Mind calls `runtime.syncNow("night_start")`.
+ * H2: [DeskStartGuard] (2 unfinished starts → safe mode: core only + Repair screen) and [DeskGuardian]
+ * (heartbeats, invariants, sandbox probes, heal ladder; on start + every 5 min). The runtime gets a
+ * sleep-inclusive monotonic clock for the audit #9 clock-jump guard.
  * `--selftest` runs [DeskSelfTest] instead (always with `--profile <temp dir>`).
  */
 fun main(args: Array<String>) {
     if ("--selftest" in args) exitProcess(DeskSelfTest.run(args))
 
     val profileDir = DeskProfile.resolve(args)
+    // ---- H2 guardian: safe-mode start counter (before anything that could crash) ----
+    val startGuard = DeskStartGuard(profileDir)
+    val safeMode = startGuard.beginStart()
+    if (GUARDIAN_CRASH_FLAG in args) error("forced start crash (selftest)") // H2 selftest: a real crashed start
+    if (GUARDIAN_MODE_FLAG in args) {
+        println("VF_GUARDIAN_MODE=${if (safeMode) "safe" else "normal"}")
+        exitProcess(0)
+    }
+    if (safeMode) println("VF_GUARDIAN: safe mode (failed starts in a row)")
+    // ---- end H2 ----
     val nodeId = DeskProfile.loadOrCreateNodeId(profileDir)
     val clock = { System.currentTimeMillis() }
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -73,6 +94,8 @@ fun main(args: Array<String>) {
         manifest = ModelManifest.bundled(),
         brainQueries = { checkNotNull(runtimeRef[0]).awaitReady().database.brainQueries },
     ).also { c -> Runtime.getRuntime().addShutdownHook(Thread { c.shutdown() }) }
+    val chatWatch = ServiceWatch(onOwnerStart = { runtimeRef[0]?.setBrainDegraded(false) })
+    val embedWatch = ServiceWatch(onOwnerStart = { runtimeRef[0]?.setSemanticDegraded(false) })
     val runtime = VaultFlowRuntime(
         nodeId = nodeId,
         ioDispatcher = Dispatchers.IO,
@@ -82,19 +105,23 @@ fun main(args: Array<String>) {
         deviceAffinity = DESK_AFFINITY,
         onReminderScheduled = reminders::onScheduled,
         onReminderCancelled = reminders::onCancelled,
-        brain = brainControl.wiring(external = externalActions),
-        retrieval = RetrievalWiring(embedderControl.embedder, embedderControl),
-        night = deskNightWiring(profileDir, brainControl, { checkNotNull(dbRef[0]) }, dbKey = security::databaseKey), // Slice 9b (NightDesk.kt)
-        selfUpdate = DeskSelfUpdate.wiring(), // Slice 9c: eval-gate sandbox + hourly stage advance
+        // H2 safe mode: core only (no brain, no semantic retrieval, no Night Mind).
+        brain = if (safeMode) null else brainControl.wiring(external = externalActions).let { BrainWiring(it.planner, it.reader, WatchedBrainControl(brainControl, chatWatch), it.skill) },
+        retrieval = if (safeMode) null else RetrievalWiring(embedderControl.embedder, WatchedEmbedderControl(embedderControl, embedWatch)),
+        night = if (safeMode) null else deskNightWiring(profileDir, brainControl, { checkNotNull(dbRef[0]) }, dbKey = security::databaseKey), // Slice 9b (NightDesk.kt)
+        selfUpdate = if (safeMode) null else DeskSelfUpdate.wiring(), // Slice 9c: eval-gate sandbox + hourly stage advance; H2 safe mode: off
         externalActions = externalActions,
+        monotonicMs = DeskGuardian.monotonicMs(), // audit #9
     ).also {
         runtimeRef[0] = it
         it.start()
     }
-    appScope.launch { brainControl.initialize() }
-    appScope.launch { embedderControl.initialize() }
-    // Slice 10: offline voice (whisper.cpp subprocess + Windows SAPI; <profile>/voice.json).
-    val voice = DeskVoice(profileDir, runtime, appScope, clock).also { it.start() }
+    if (!safeMode) {
+        appScope.launch { brainControl.initialize() }
+        appScope.launch { embedderControl.initialize() }
+    }
+    // Slice 10: offline voice (whisper.cpp subprocess + Windows SAPI; <profile>/voice.json). H2 safe mode: off.
+    val voice = if (safeMode) null else DeskVoice(profileDir, runtime, appScope, clock).also { it.start() }
     val controller = DeskController(
         runtime = runtime,
         reminders = reminders,
@@ -104,6 +131,7 @@ fun main(args: Array<String>) {
         scope = appScope,
         clockNowMs = clock,
         voice = voice,
+        safeMode = safeMode,
     )
     controller.start()
     val sync = DeskSyncService(
@@ -117,11 +145,45 @@ fun main(args: Array<String>) {
 
     security.installActivityListener()
     security.startIdleTicker(appScope)
+    // ---- H2 guardian ----
+    val guardian = DeskGuardian.build(
+        runtime = runtime,
+        reminders = reminders,
+        sensorLastTickMs = { controller.lastTickAtMs },
+        restartSensor = { controller.restartSensor() },
+        clock = clock,
+        safeMode = safeMode,
+        chat = if (safeMode) null else DeskServiceHooks(
+            watch = chatWatch,
+            healthy = { brainControl.executor.health() },
+            restart = { brainControl.start().server == ServerStatus.READY },
+            degrade = { runtime.setBrainDegraded(true) },
+            recover = { runtime.setBrainDegraded(false) },
+            roundTrip = { ProbeRunner.llmRoundTrip(brainControl.executor) { chatWatch.wanted && brainControl.executor.health() } },
+        ),
+        embed = if (safeMode) null else DeskServiceHooks(
+            watch = embedWatch,
+            healthy = { embedderControl.embedder.health() },
+            restart = { embedderControl.start().state == EmbedderState.READY },
+            degrade = { runtime.setSemanticDegraded(true) },
+            recover = { runtime.setSemanticDegraded(false) },
+        ),
+    )
+    runtime.attachGuardian(guardian, onLeaveSafeMode = { startGuard.markCleanStart() })
+    guardian.start(appScope)
+    appScope.launch {
+        // Clean start = DB open + reminders armed + first Guardian cycle done. Safe mode stays until the owner leaves it.
+        runtime.awaitReady()
+        val first = guardian.state.first { it.lastRunAtMs != null }
+        println("VF_GUARDIAN: first_cycle ms=${first.lastDurationMs} components=${first.components.size} open_incidents=${first.incidents.size} safe_mode=$safeMode")
+        if (!safeMode) startGuard.markCleanStart()
+    }
+    // ---- end H2 ----
 
     application {
         DeskApp(runtime, controller, notices, voice, sync, appScope, security, onQuit = {
             sync.shutdown()
-            voice.shutdown()
+            voice?.shutdown()
             controller.shutdown()
             brainControl.shutdown()
             embedderControl.shutdown()
@@ -129,3 +191,7 @@ fun main(args: Array<String>) {
         })
     }
 }
+
+/** H2 selftest flags: a start that crashes right after the counter, and one that only reports the mode. */
+internal const val GUARDIAN_CRASH_FLAG = "--guardian-crash-start"
+internal const val GUARDIAN_MODE_FLAG = "--guardian-print-mode"

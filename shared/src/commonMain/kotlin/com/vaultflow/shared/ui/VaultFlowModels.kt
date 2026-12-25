@@ -13,6 +13,7 @@ enum class VaultFlowTab {
     GOALS, // Slice 5a
     VAULT, // Slice 9a
     NIGHT, // Slice 9b
+    HEALTH, // H2 Guardian / Repair (shown only where Guardian runs)
 }
 
 data class ItemUiModel(
@@ -132,6 +133,10 @@ data class VaultFlowUiState(
     /** Slice 9b: today's Morning Pack, null when none or dismissed for the day. */
     val morningPack: MorningPackUiModel? = null,
     val brainUpdates: BrainUpdatesUiState = BrainUpdatesUiState(), // Slice 9c
+    // H2: failed captures (Retry), clock-skew quarantines (Accept / Discard), Guardian / Repair screen.
+    val deadLetters: List<DeadLetterUi> = emptyList(),
+    val quarantine: List<QuarantineUi> = emptyList(),
+    val guardian: GuardianUiState = GuardianUiState(),
 )
 
 sealed interface VaultFlowIntent {

@@ -3,6 +3,7 @@ package com.vaultflow.shared.ui
 import com.vaultflow.shared.model.CapSource
 import com.vaultflow.shared.store.CaptureHandle
 import com.vaultflow.shared.store.VaultFlowRuntime
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -87,6 +88,32 @@ class VaultFlowIntentHandler(
             is NightIntent -> handleNightIntent(runtime, scope, intent) // Slice 9b
             is UpdatesIntent -> handleUpdatesIntent(runtime, scope, intent) // Slice 9c
             is BrainToolsIntent -> handleBrainToolsIntent(runtime, scope, intent) // Slice 8d
+            is GuardianIntent -> handleGuardianIntent(intent) // H2
+        }
+    }
+
+    private fun handleGuardianIntent(intent: GuardianIntent): Job? = when (intent) {
+        GuardianIntent.RunChecks -> guarded { runtime.guardianRunChecks(deep = false) }
+        GuardianIntent.RunDeepChecks -> guarded { runtime.guardianRunChecks(deep = true) }
+        is GuardianIntent.Repair -> guarded { runtime.guardianRepair(intent.incidentId) }
+        GuardianIntent.RetryDeadLetters -> guarded { runtime.retryDeadLetters() }
+        is GuardianIntent.AcceptQuarantine -> guarded { runtime.acceptQuarantine(intent.node) }
+        is GuardianIntent.DiscardQuarantine -> guarded { runtime.discardQuarantine(intent.node) }
+        GuardianIntent.TrustClock -> guarded { runtime.trustLocalClock() }
+        GuardianIntent.LeaveSafeModeNextStart -> {
+            runtime.leaveSafeModeNextStart()
+            null
+        }
+    }
+
+    /** H2: a failing repair action is reported on the Health screen (class name only), never thrown into the UI scope. */
+    private fun guarded(block: suspend () -> Unit): Job = scope.launch {
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            runtime.noteGuardian("action_failed:${t::class.simpleName}")
         }
     }
 
@@ -97,6 +124,8 @@ class VaultFlowIntentHandler(
         runtime.updateUi { it.copy(captureInput = "") }
         return scope.launch {
             val handle = runtime.submitCapture(raw = raw, source = intent.source, caps = listOf(CapSource.USER))
+            // H2: a dead-lettered capture shows the "capture failed — Retry" banner instead of an Undo prompt.
+            if (handle.deadLettered) return@launch
             onCaptureLatency(intent.source, handle.itemId.value, (nanoTime() - startNs) / 1_000_000.0)
             runtime.updateUi {
                 it.copy(

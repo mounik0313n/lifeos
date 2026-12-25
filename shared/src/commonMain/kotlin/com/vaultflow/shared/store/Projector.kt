@@ -210,6 +210,18 @@ class Projector(
     /** Slice 8d: current `status` of a plan draft (null if unknown), for undo conflict checks. */
     fun getPlanDraftStatus(draftId: String): String? = drafts.currentStatus(draftId)
 
+    /**
+     * H2 Guardian heal rung "rebuild derived": re-derives the standalone `items_fts` index from `items`
+     * with exactly the rule [applyItemUpdate] uses (placeholders and deleted rows are never indexed).
+     * Touches no event and no other read model.
+     */
+    fun rebuildFtsFromItems() {
+        queries.deleteAllItemsFts()
+        for (row in queries.selectAllNonPlaceholderItems().executeAsList()) {
+            if (row.deleted == 0L) queries.insertItemFts(id = row.id, title = row.title, body = row.body)
+        }
+    }
+
     fun getGoalsFieldValue(payload: FieldUpdatePayload, entityId: String, field: String): JsonElement? =
         goals.currentFieldValue(payload, entityId, field)
 

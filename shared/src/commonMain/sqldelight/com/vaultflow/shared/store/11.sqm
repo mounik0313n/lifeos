@@ -1,0 +1,38 @@
+-- H2 Guardian + audit fixes (#9 quarantine resolve, capture dead letter). Additive only (CREATE ... IF NOT EXISTS).
+-- Device-local tables: NOT event-sourced, NOT synced, NOT wiped by rebuildProjections().
+-- Numbered 11 (8 = Slice 8d, 9 = Slice 9c, 10 = Desk sync). Schema version -> 12. Additive + idempotent (IF NOT EXISTS).
+CREATE TABLE IF NOT EXISTS local_capture_dead_letter (
+    item_id TEXT PRIMARY KEY NOT NULL,
+    capture_id TEXT NOT NULL,
+    raw TEXT NOT NULL,
+    source TEXT NOT NULL,
+    caps TEXT NOT NULL,
+    captured_at INTEGER NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 1,
+    last_err TEXT NOT NULL,
+    failed_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS local_quarantine (
+    event_id TEXT PRIMARY KEY NOT NULL,
+    node TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    wall_ms INTEGER NOT NULL,
+    record TEXT NOT NULL,
+    held_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS local_quarantine_node ON local_quarantine(node, seq);
+
+CREATE TABLE IF NOT EXISTS local_chain_anchors (
+    node TEXT PRIMARY KEY NOT NULL,
+    seq INTEGER NOT NULL,
+    hash TEXT NOT NULL,
+    at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS local_guardian_state (
+    key TEXT PRIMARY KEY NOT NULL,
+    value TEXT NOT NULL,
+    at INTEGER NOT NULL
+);

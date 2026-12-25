@@ -79,6 +79,8 @@ class EventStore(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.Default,
     /** Slice 7b: called after a local append committed at least one event (sync write trigger). */
     private val onLocalAppend: (() -> Unit)? = null,
+    /** Audit #9 local clock-jump guard (null = off: tests drive wall-clock-only fake time). */
+    private val clockGuard: LocalClockGuard? = null,
 ) {
     private val queries = database.vaultFlowQueries
     val projector = Projector(
@@ -86,6 +88,7 @@ class EventStore(
         database.memoryQueries, database.brainToolsQueries, database.selfUpdateQueries,
     )
     private val writerMutex = Mutex()
+    private var clockJumpWarned = false
 
     suspend fun append(
         commands: List<Command>,
@@ -106,115 +109,130 @@ class EventStore(
 
     suspend fun applyRemote(record: RawEventRecord): RemoteApplyOutcome = writerMutex.withLock {
         withContext(ioDispatcher) {
-            var result: RemoteApplyOutcome? = null
-            database.transaction {
-                // 0. Reject own-node spoofing
-                if (record.node == node) {
-                    result = RemoteApplyOutcome.Rejected(
-                        node = record.node,
-                        eventId = record.id,
-                        reason = "own-node spoof rejected (local node=$node)",
-                    )
-                    return@transaction
-                }
-
-                // 1. Idempotency
-                if (queries.selectEventById(record.id).executeAsOneOrNull() != null) {
-                    result = RemoteApplyOutcome.Duplicate(record.id)
-                    return@transaction
-                }
-
-                // 2. If this remote node is already quarantined, HOLD all later events (not stored/applied).
-                val activeQuarantine = queries.selectActiveWarningByKindAndScope(
-                    kind = WARN_SKEW_QUARANTINE,
-                    scope = record.node,
-                ).executeAsOneOrNull()
-                if (activeQuarantine != null) {
-                    result = RemoteApplyOutcome.Held(
-                        node = record.node,
-                        eventId = record.id,
-                        reason = "node quarantined for clock skew",
-                    )
-                    return@transaction
-                }
-
-                // 3. Clock-skew check (> now + 24h)
-                val nowMs = clockNowMs()
-                val remoteHlc = Hlc.parse(record.hlc)
-                if (remoteHlc.isSkewed(nowMs)) {
-                    queries.insertWarningIfAbsent(
-                        id = Id.uuidv7(nowMs).value,
-                        kind = WARN_SKEW_QUARANTINE,
-                        scope = record.node,
-                        severity = "warn",
-                        message_code = "clock_skew_gt_24h",
-                        created_at = nowMs,
-                    )
-                    result = RemoteApplyOutcome.Quarantined(
-                        node = record.node,
-                        reason = "event ${record.id} wallMs=${remoteHlc.wallMs} > now+24h ($nowMs)",
-                    )
-                    return@transaction
-                }
-
-                // 4. Chain continuity: seq == lastSeq(node) + 1 and prev_hash == lastHash(node)
-                val lastForRemote = queries.selectLastEventForNode(record.node).executeAsOneOrNull()
-                val expectedSeq = (lastForRemote?.seq ?: -1L) + 1L
-                val expectedPrevHash = lastForRemote?.hash
-                if (record.seq != expectedSeq) {
-                    result = RemoteApplyOutcome.Held(
-                        node = record.node,
-                        eventId = record.id,
-                        reason = "seq gap for ${record.node}: expected $expectedSeq got ${record.seq}",
-                    )
-                    return@transaction
-                }
-                if (record.prevHash != expectedPrevHash) {
-                    result = RemoteApplyOutcome.Held(
-                        node = record.node,
-                        eventId = record.id,
-                        reason = "prev_hash mismatch for ${record.node} at seq ${record.seq}",
-                    )
-                    return@transaction
-                }
-
-                // 5. Verify hash of raw stored bytes (never re-serializes payload)
-                val computed = EventHasher.compute(record)
-                if (computed != record.hash) {
-                    result = RemoteApplyOutcome.Rejected(
-                        node = record.node,
-                        eventId = record.id,
-                        reason = "hash mismatch for ${record.id}",
-                    )
-                    return@transaction
-                }
-
-                // 6. Insert raw event & project
-                queries.insertEvent(
-                    id = record.id,
-                    hlc = record.hlc,
-                    node = record.node,
-                    seq = record.seq,
-                    v = record.v.toLong(),
-                    type = record.type,
-                    entity = record.entity,
-                    entity_id = record.entityId,
-                    payload = record.payloadBytes,
-                    actor = record.actor,
-                    caps = record.caps,
-                    undo_of = record.undoOf,
-                    saga_id = record.sagaId,
-                    hash = record.hash,
-                    prev_hash = record.prevHash,
-                )
-                val event = decodeEvent(record)
-                projector.apply(event)
-                result = RemoteApplyOutcome.Applied(event)
-            }
-            checkNotNull(result)
+            database.transactionWithResult { applyRemoteInTx(record, checkSkew = true) }
         }
     }
 
+    /**
+     * One remote event, inside the caller's transaction. [checkSkew] is false only for
+     * [acceptQuarantined] (the owner explicitly accepted that node's held events).
+     */
+    private fun applyRemoteInTx(record: RawEventRecord, checkSkew: Boolean): RemoteApplyOutcome {
+        // 0. Reject own-node spoofing
+        if (record.node == node) {
+            return RemoteApplyOutcome.Rejected(
+                node = record.node,
+                eventId = record.id,
+                reason = "own-node spoof rejected (local node=$node)",
+            )
+        }
+
+        // 1. Idempotency
+        if (queries.selectEventById(record.id).executeAsOneOrNull() != null) {
+            return RemoteApplyOutcome.Duplicate(record.id)
+        }
+
+        val nowMs = clockNowMs()
+        if (checkSkew) {
+            // 2. If this remote node is already quarantined, HOLD all later events (not applied; a device-local
+            //    copy is kept so the owner can Accept / Discard from the UI — audit #9 resolve path).
+            val activeQuarantine = queries.selectActiveWarningByKindAndScope(
+                kind = WARN_SKEW_QUARANTINE,
+                scope = record.node,
+            ).executeAsOneOrNull()
+            if (activeQuarantine != null) {
+                holdCopy(record, nowMs)
+                return RemoteApplyOutcome.Held(
+                    node = record.node,
+                    eventId = record.id,
+                    reason = "node quarantined for clock skew",
+                )
+            }
+
+            // 3. Clock-skew check (> now + 24h)
+            val remoteHlc = Hlc.parse(record.hlc)
+            if (remoteHlc.isSkewed(nowMs)) {
+                queries.insertWarningIfAbsent(
+                    id = Id.uuidv7(nowMs).value,
+                    kind = WARN_SKEW_QUARANTINE,
+                    scope = record.node,
+                    severity = "warn",
+                    message_code = "clock_skew_gt_24h",
+                    created_at = nowMs,
+                )
+                holdCopy(record, nowMs)
+                return RemoteApplyOutcome.Quarantined(
+                    node = record.node,
+                    reason = "event ${record.id} wallMs=${remoteHlc.wallMs} > now+24h ($nowMs)",
+                )
+            }
+        }
+
+        // 4. Chain continuity: seq == lastSeq(node) + 1 and prev_hash == lastHash(node)
+        val lastForRemote = queries.selectLastEventForNode(record.node).executeAsOneOrNull()
+        val expectedSeq = (lastForRemote?.seq ?: -1L) + 1L
+        val expectedPrevHash = lastForRemote?.hash
+        if (record.seq != expectedSeq) {
+            return RemoteApplyOutcome.Held(
+                node = record.node,
+                eventId = record.id,
+                reason = "seq gap for ${record.node}: expected $expectedSeq got ${record.seq}",
+            )
+        }
+        if (record.prevHash != expectedPrevHash) {
+            return RemoteApplyOutcome.Held(
+                node = record.node,
+                eventId = record.id,
+                reason = "prev_hash mismatch for ${record.node} at seq ${record.seq}",
+            )
+        }
+
+        // 5. Verify hash of raw stored bytes (never re-serializes payload)
+        val computed = EventHasher.compute(record)
+        if (computed != record.hash) {
+            return RemoteApplyOutcome.Rejected(
+                node = record.node,
+                eventId = record.id,
+                reason = "hash mismatch for ${record.id}",
+            )
+        }
+
+        // 6. Insert raw event & project
+        queries.insertEvent(
+            id = record.id,
+            hlc = record.hlc,
+            node = record.node,
+            seq = record.seq,
+            v = record.v.toLong(),
+            type = record.type,
+            entity = record.entity,
+            entity_id = record.entityId,
+            payload = record.payloadBytes,
+            actor = record.actor,
+            caps = record.caps,
+            undo_of = record.undoOf,
+            saga_id = record.sagaId,
+            hash = record.hash,
+            prev_hash = record.prevHash,
+        )
+        val event = decodeEvent(record)
+        projector.apply(event)
+        return RemoteApplyOutcome.Applied(event)
+    }
+
+    private fun holdCopy(record: RawEventRecord, nowMs: Long) {
+        val wall = runCatching { Hlc.parse(record.hlc).wallMs }.getOrDefault(0L)
+        database.guardianQueries.insertQuarantinedIfAbsent(
+            event_id = record.id,
+            node = record.node,
+            seq = record.seq,
+            wall_ms = wall,
+            record = QuarantineCodec.encode(record),
+            held_at = nowMs,
+        )
+    }
+
+    /** Lifts the quarantine only (legacy entry point; the held copies stay until Accept / Discard). */
     suspend fun resolveQuarantine(remoteNode: String) = writerMutex.withLock {
         withContext(ioDispatcher) {
             val nowMs = clockNowMs()
@@ -226,6 +244,61 @@ class EventStore(
         }
     }
 
+    /**
+     * Owner chose **Accept** on the clock-skew card: apply the held copies of [remoteNode]'s events in
+     * `seq` order (chain + hash still verified; only the > now + 24 h check is skipped), then lift the
+     * quarantine. Those future-dated changes then win LWW until real time catches up — the card says so.
+     */
+    suspend fun acceptQuarantined(remoteNode: String): QuarantineResolution = writerMutex.withLock {
+        withContext(ioDispatcher) {
+            database.transactionWithResult {
+                val g = database.guardianQueries
+                val held = g.selectQuarantinedForNode(remoteNode).executeAsList()
+                var applied = 0
+                var failed = 0
+                for (row in held) {
+                    val rec = QuarantineCodec.decode(row.record)
+                    when (if (rec == null) null else applyRemoteInTx(rec, checkSkew = false)) {
+                        is RemoteApplyOutcome.Applied, is RemoteApplyOutcome.Duplicate -> applied++
+                        else -> failed++
+                    }
+                }
+                g.deleteQuarantinedForNode(remoteNode)
+                queries.resolveWarningByKindAndScope(clockNowMs(), WARN_SKEW_QUARANTINE, remoteNode)
+                QuarantineResolution(remoteNode, applied = applied, dropped = failed)
+            }
+        }
+    }
+
+    /**
+     * Owner chose **Discard**: drop the held copies and lift the quarantine. Nothing is applied; if the
+     * peer resends events that are still > now + 24 h ahead they are quarantined again (never applied).
+     */
+    suspend fun discardQuarantined(remoteNode: String): QuarantineResolution = writerMutex.withLock {
+        withContext(ioDispatcher) {
+            database.transactionWithResult {
+                val g = database.guardianQueries
+                val n = g.selectQuarantinedForNode(remoteNode).executeAsList().size
+                g.deleteQuarantinedForNode(remoteNode)
+                queries.resolveWarningByKindAndScope(clockNowMs(), WARN_SKEW_QUARANTINE, remoteNode)
+                QuarantineResolution(remoteNode, applied = 0, dropped = n)
+            }
+        }
+    }
+
+    /** Owner tapped "Trust clock" on a `local_clock_jump` warning (audit #9). */
+    suspend fun trustLocalClock() = writerMutex.withLock {
+        withContext(ioDispatcher) {
+            clockGuard?.trustWallClock()
+            clockJumpWarned = false
+            queries.resolveWarningByKindAndScope(clockNowMs(), WARN_LOCAL_CLOCK_JUMP, node)
+        }
+    }
+
+    /** Guardian heal path: re-derives `items_fts` from `items` (same rule as the Projector). */
+    suspend fun rebuildFts() = writerMutex.withLock {
+        withContext(ioDispatcher) { database.transaction { projector.rebuildFtsFromItems() } }
+    }
     suspend fun rebuildProjections() = writerMutex.withLock {
         withContext(ioDispatcher) {
             database.transaction {
@@ -573,7 +646,7 @@ class EventStore(
     ): AppendOutcome.Applied {
         val lastForNode = queries.selectLastEventForNode(node).executeAsOneOrNull()
         val prevMaxHlc = queries.selectMaxHlc().executeAsOneOrNull()?.let { Hlc.parse(it) }
-        val hlc = Hlc.next(prevMaxHlc, nowMs, node)
+        val hlc = Hlc.next(prevMaxHlc, guardedNow(nowMs, prevMaxHlc?.wallMs), node)
         val seq = (lastForNode?.seq ?: -1L) + 1L
         val prevHash = lastForNode?.hash
         val eventId = Id.uuidv7(hlc.wallMs)
@@ -654,6 +727,27 @@ class EventStore(
         return AppendOutcome.Applied(event)
     }
 
+    /** Audit #9: the wall time the next HLC may use (see [LocalClockGuard] for the exact rule). */
+    private fun guardedNow(nowMs: Long, persistedMaxWallMs: Long?): Long {
+        val g = clockGuard ?: return nowMs
+        val r = g.read(nowMs, persistedMaxWallMs)
+        if (r.clamped && !clockJumpWarned) {
+            queries.insertWarningIfAbsent(
+                id = Id.uuidv7(r.effectiveMs).value,
+                kind = WARN_LOCAL_CLOCK_JUMP,
+                scope = node,
+                severity = "warn",
+                message_code = "local_clock_jump_ahead_min=${r.aheadByMs / 60_000L}",
+                created_at = r.effectiveMs,
+            )
+            clockJumpWarned = true
+        } else if (!r.clamped && clockJumpWarned) {
+            queries.resolveWarningByKindAndScope(r.effectiveMs, WARN_LOCAL_CLOCK_JUMP, node)
+            clockJumpWarned = false
+        }
+        return r.effectiveMs
+    }
+
     private fun decodeEvent(record: RawEventRecord): Event {
         val (effectiveV, payload) = upcasters.upcastToLatest(record.type, record.v, record.payloadBytes)
         val caps = EventCodec.decodeCaps(record.caps)
@@ -727,6 +821,7 @@ class EventStore(
         const val UNDO_WINDOW_MS: Long = 30L * 24L * 60L * 60L * 1000L
         const val WARN_SKEW_QUARANTINE = "skew_quarantine"
         const val WARN_UNDO_CONFLICT = "undo_conflict"
+        const val WARN_LOCAL_CLOCK_JUMP = "local_clock_jump"
 
         const val ENTITY_ITEM = "item"
         const val ENTITY_REMINDER = "reminder"
@@ -739,5 +834,45 @@ class EventStore(
         const val ENTITY_FIXED_EVENT = "fixed_event"
         const val ENTITY_CHECKIN = "checkin"
         const val ENTITY_SIGNAL = "signal"
+    }
+}
+
+/** Result of Accept / Discard on a clock-skew quarantine card. */
+data class QuarantineResolution(val node: String, val applied: Int, val dropped: Int)
+
+/**
+ * Lossless text form of a held remote record for `local_quarantine` (payload bytes as hex, so the
+ * exact stored bytes still hash-verify on Accept). Lives only inside the encrypted DB; never logged.
+ */
+object QuarantineCodec {
+    @kotlinx.serialization.Serializable
+    private data class Dto(
+        val id: String, val hlc: String, val node: String, val seq: Long, val v: Int, val type: String,
+        val entity: String, val entityId: String, val payloadHex: String, val actor: String, val caps: String?,
+        val undoOf: String?, val sagaId: String?, val hash: String, val prevHash: String?,
+    )
+
+    fun encode(r: RawEventRecord): String = EventCodec.json.encodeToString(
+        Dto.serializer(),
+        Dto(r.id, r.hlc, r.node, r.seq, r.v, r.type, r.entity, r.entityId, hex(r.payloadBytes), r.actor, r.caps, r.undoOf, r.sagaId, r.hash, r.prevHash),
+    )
+
+    fun decode(text: String): RawEventRecord? = runCatching {
+        val d = EventCodec.json.decodeFromString(Dto.serializer(), text)
+        RawEventRecord(d.id, d.hlc, d.node, d.seq, d.v, d.type, d.entity, d.entityId, unhex(d.payloadHex), d.actor, d.caps, d.undoOf, d.sagaId, d.hash, d.prevHash)
+    }.getOrNull()
+
+    private const val HEX = "0123456789abcdef"
+
+    private fun hex(b: ByteArray): String = buildString(b.size * 2) {
+        for (x in b) {
+            val i = x.toInt() and 0xFF
+            append(HEX[i ushr 4]).append(HEX[i and 0x0F])
+        }
+    }
+
+    private fun unhex(s: String): ByteArray {
+        require(s.length % 2 == 0) { "odd hex" }
+        return ByteArray(s.length / 2) { i -> ((HEX.indexOf(s[2 * i]) shl 4) or HEX.indexOf(s[2 * i + 1])).toByte() }
     }
 }

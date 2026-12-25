@@ -1,0 +1,161 @@
+-- H2 Guardian (ARCHITECTURE §14) + audit fixes #9 (quarantine resolve) and capture dead letter.
+-- Every table here is DEVICE-LOCAL: NOT event-sourced, NOT synced, NOT wiped by rebuildProjections().
+-- `local_health` and `local_incidents` already exist (VaultFlow.sq, §2.2); only queries live here.
+
+-- Captures whose persist threw. Raw text stays ONLY here (inside the encrypted DB), never in logs.
+CREATE TABLE local_capture_dead_letter (
+    item_id TEXT PRIMARY KEY NOT NULL,
+    capture_id TEXT NOT NULL,
+    raw TEXT NOT NULL,
+    source TEXT NOT NULL,
+    caps TEXT NOT NULL,
+    captured_at INTEGER NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 1,
+    last_err TEXT NOT NULL,
+    failed_at INTEGER NOT NULL
+);
+
+-- Remote events held because their node is quarantined for clock skew (> now + 24 h).
+-- Kept so the owner can Accept (apply them anyway) or Discard (drop the copies and re-check on resend).
+CREATE TABLE local_quarantine (
+    event_id TEXT PRIMARY KEY NOT NULL,
+    node TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    wall_ms INTEGER NOT NULL,
+    record TEXT NOT NULL,
+    held_at INTEGER NOT NULL
+);
+
+CREATE INDEX local_quarantine_node ON local_quarantine(node, seq);
+
+-- Independent head anchor per node (detects tail truncation / rewrite the hash chain alone cannot).
+CREATE TABLE local_chain_anchors (
+    node TEXT PRIMARY KEY NOT NULL,
+    seq INTEGER NOT NULL,
+    hash TEXT NOT NULL,
+    at INTEGER NOT NULL
+);
+
+-- Small key/value store for Guardian bookkeeping (last deep check, cycle counter).
+CREATE TABLE local_guardian_state (
+    key TEXT PRIMARY KEY NOT NULL,
+    value TEXT NOT NULL,
+    at INTEGER NOT NULL
+);
+
+-- QUERIES: local_health
+upsertHealthOk:
+INSERT INTO local_health(component, last_ok, last_err, metric_json, at) VALUES (:component, :at, NULL, :metric_json, :at)
+ON CONFLICT(component) DO UPDATE SET last_ok = excluded.last_ok, metric_json = excluded.metric_json, at = excluded.at;
+
+upsertHealthErr:
+INSERT INTO local_health(component, last_ok, last_err, metric_json, at) VALUES (:component, NULL, :last_err, :metric_json, :at)
+ON CONFLICT(component) DO UPDATE SET last_err = excluded.last_err, metric_json = excluded.metric_json, at = excluded.at;
+
+selectAllHealth:
+SELECT * FROM local_health ORDER BY component ASC;
+
+selectHealth:
+SELECT * FROM local_health WHERE component = ?;
+
+-- QUERIES: local_incidents
+insertIncident:
+INSERT INTO local_incidents(id, fingerprint, component, severity, step, tried, status, opened, closed)
+VALUES (?, ?, ?, ?, 0, '[]', 'open', ?, NULL);
+
+updateIncidentProgress:
+UPDATE local_incidents SET step = :step, tried = :tried, status = :status, severity = :severity WHERE id = :id;
+
+closeIncident:
+UPDATE local_incidents SET status = 'closed', closed = :closed WHERE id = :id;
+
+selectOpenIncidents:
+SELECT * FROM local_incidents WHERE closed IS NULL ORDER BY opened ASC, id ASC;
+
+selectOpenIncidentForComponent:
+SELECT * FROM local_incidents WHERE component = ? AND closed IS NULL ORDER BY opened ASC LIMIT 1;
+
+selectIncidentById:
+SELECT * FROM local_incidents WHERE id = ?;
+
+selectRecentIncidents:
+SELECT * FROM local_incidents ORDER BY opened DESC, id DESC LIMIT ?;
+
+-- QUERIES: local_capture_dead_letter
+upsertDeadLetter:
+INSERT INTO local_capture_dead_letter(item_id, capture_id, raw, source, caps, captured_at, attempts, last_err, failed_at)
+VALUES (:item_id, :capture_id, :raw, :source, :caps, :captured_at, 1, :last_err, :failed_at)
+ON CONFLICT(item_id) DO UPDATE SET attempts = attempts + 1, last_err = excluded.last_err, failed_at = excluded.failed_at;
+
+selectDeadLetters:
+SELECT * FROM local_capture_dead_letter ORDER BY captured_at ASC, item_id ASC;
+
+deleteDeadLetter:
+DELETE FROM local_capture_dead_letter WHERE item_id = ?;
+
+countDeadLetters:
+SELECT COUNT(*) FROM local_capture_dead_letter;
+
+-- QUERIES: local_quarantine
+insertQuarantinedIfAbsent:
+INSERT OR IGNORE INTO local_quarantine(event_id, node, seq, wall_ms, record, held_at) VALUES (?, ?, ?, ?, ?, ?);
+
+selectQuarantinedForNode:
+SELECT * FROM local_quarantine WHERE node = ? ORDER BY seq ASC;
+
+deleteQuarantinedForNode:
+DELETE FROM local_quarantine WHERE node = ?;
+
+summarizeQuarantine:
+SELECT node, COUNT(*) AS held, MAX(wall_ms) AS max_wall, MIN(held_at) AS first_held FROM local_quarantine GROUP BY node ORDER BY node ASC;
+
+-- QUERIES: local_chain_anchors
+upsertChainAnchor:
+INSERT OR REPLACE INTO local_chain_anchors(node, seq, hash, at) VALUES (?, ?, ?, ?);
+
+selectChainAnchor:
+SELECT * FROM local_chain_anchors WHERE node = ?;
+
+-- QUERIES: local_guardian_state
+putGuardianState:
+INSERT OR REPLACE INTO local_guardian_state(key, value, at) VALUES (?, ?, ?);
+
+selectGuardianState:
+SELECT * FROM local_guardian_state WHERE key = ?;
+
+-- QUERIES: invariants (read-only on the live vault)
+countFtsRows:
+SELECT COUNT(*) FROM items_fts;
+
+countIndexableItems:
+SELECT COUNT(*) FROM items WHERE kind != '' AND deleted = 0;
+
+countItemRows:
+SELECT COUNT(*) FROM items;
+
+countDistinctItemEntities:
+SELECT COUNT(DISTINCT entity_id) FROM events WHERE entity = 'item';
+
+selectEventNodes:
+SELECT DISTINCT node FROM events ORDER BY node ASC;
+
+selectEventTailForNode:
+SELECT * FROM events WHERE node = ? ORDER BY seq DESC LIMIT ?;
+
+selectEventAtNodeSeq:
+SELECT * FROM events WHERE node = ? AND seq = ?;
+
+selectEventsForEntity:
+SELECT * FROM events WHERE entity = ? AND entity_id = ? ORDER BY hlc ASC, id ASC;
+
+countStuckActions:
+SELECT COUNT(*) FROM action_queue WHERE status = 'needs_approval' AND expires_at <= ?;
+
+selectOldestActiveWarningOfKind:
+SELECT * FROM local_warnings WHERE kind = ? AND resolved_at IS NULL ORDER BY created_at ASC LIMIT 1;
+
+selectItemIdAtOffset:
+SELECT id FROM items WHERE kind != '' ORDER BY id ASC LIMIT 1 OFFSET ?;
+
+selectAllItemRows:
+SELECT * FROM items ORDER BY id ASC;

@@ -39,6 +39,15 @@ internal class DeskReminders(
 ) {
     private val engineDeferred = CompletableDeferred<ReminderEngine>()
 
+    /** H2 Guardian: the in-process timers (DESK_SCHEDULER component compares them with the registry). */
+    @Volatile var scheduler: CoroutineAlarmScheduler? = null
+        private set
+
+    /** H2 Guardian restart rung (same path as app start). */
+    suspend fun rearmAll() {
+        engineDeferred.await().rearmAll(clockNowMs())
+    }
+
     /** VaultFlowRuntime callback: a capture scheduled a reminder (affinity already `desk`). */
     fun onScheduled(reminderId: String, fireAtMs: Long) {
         scope.launch { engineDeferred.await().armSingle(reminderId, fireAtMs, alarmClock = true) }
@@ -68,6 +77,7 @@ internal class DeskReminders(
             },
             maxSleepMs = maxSleepMs,
         )
+        this.scheduler = scheduler
         engine = ReminderEngine(
             database = ready.database,
             eventStore = ready.eventStore,

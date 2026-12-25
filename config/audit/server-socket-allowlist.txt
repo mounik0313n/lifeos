@@ -4,3 +4,4 @@
 # ("0.0.0.0", "::", anyLocalAddress, InetSocketAddress(port)) always fail.
 # Format: <repo-relative path> # <1-line justification>
 # (empty: DesktopTcpSyncServer uses ServerSocket(port, backlog, bindAddress) with an explicit address)
+desk/src/main/kotlin/com/vaultflow/desk/GuardianSelfTest.kt # H2 --selftest only: LoopbackFake HttpServer bound to explicit 127.0.0.1 on an ephemeral port, stand-in for llama-server/embedder /health; closed after the phase

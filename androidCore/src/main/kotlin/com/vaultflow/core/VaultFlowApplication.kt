@@ -2,6 +2,7 @@ package com.vaultflow.core
 
 import android.app.Application
 import android.content.Context
+import android.os.SystemClock
 import android.os.UserManager
 import androidx.core.content.edit
 import com.vaultflow.shared.engines.DirectBootReconciler
@@ -66,6 +67,7 @@ open class VaultFlowApplication : Application() {
                 }
             },
             onReminderCancelled = { reminderId -> appScope.launch { awaitReminderEngine().disarm(reminderId) } },
+            monotonicMs = { SystemClock.elapsedRealtime() }, // H2 / audit #9 clock-jump guard (counts deep sleep)
         )
         runtime.start()
 

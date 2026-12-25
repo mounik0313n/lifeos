@@ -19,6 +19,9 @@ import com.vaultflow.shared.engines.WorkTimelineView
 import com.vaultflow.shared.store.VaultFlowRuntime
 import com.vaultflow.shared.ui.AskMessages
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -60,6 +63,8 @@ internal class DeskController(
     private val clockNowMs: () -> Long,
     /** Slice 10 Desk voice (null in selftests that do not need it). */
     private val voice: DeskVoice? = null,
+    /** H2 safe mode: core only — no work sensor loop, no global hotkey. */
+    private val safeMode: Boolean = false,
 ) {
     val focus = FocusSession(clockNowMs)
 
@@ -76,6 +81,11 @@ internal class DeskController(
     @Volatile private var drift: DriftNudgeEngine? = null
     @Volatile private var timeline: WorkTimelineService? = null
     private var hotkey: GlobalHotkey? = null
+
+    // H2 Guardian: sensor heartbeat (every loop pass, sampled or not) + restartable loop.
+    @Volatile var lastTickAtMs: Long? = null
+        private set
+    @Volatile private var sensorJob: Job? = null
 
     val commands = DeskCommandHandler(
         runtime = runtime,
@@ -103,7 +113,7 @@ internal class DeskController(
         if (settings.errors.isNotEmpty()) {
             notices.post(DeskNotice("Settings", settings.errors.first(), DeskNotice.Kind.WARNING))
         }
-        registerHotkey()
+        if (!safeMode) registerHotkey()
         scope.launch {
             val ready = runtime.awaitReady()
             reminders.start(ready) { runtime.refreshState() }
@@ -125,13 +135,22 @@ internal class DeskController(
             runCatching { runtime.ensureTodayPlanned() }
             _state.value = _state.value.copy(ready = true)
             refreshWork()
-            sensorLoop()
+            if (!safeMode) sensorJob = scope.launch { sensorLoop() }
         }
+    }
+
+    /** Guardian restart rung: cancel the (stuck) loop and start a fresh one. */
+    suspend fun restartSensor(): Boolean {
+        if (safeMode || runner == null) return false
+        sensorJob?.cancelAndJoin()
+        sensorJob = scope.launch { sensorLoop() }
+        return true
     }
 
     private suspend fun sensorLoop() {
         val r = checkNotNull(runner)
-        while (scope.isActive) {
+        while (currentCoroutineContext().isActive) {
+            lastTickAtMs = clockNowMs()
             val result = runCatching { r.tick() }
             result.onSuccess { tick ->
                 tick.nudge?.let { n ->

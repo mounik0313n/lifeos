@@ -9,7 +9,9 @@ import kotlin.test.assertTrue
  * Guard (Slice 7b, ARCHITECTURE §19): every listening socket in Desk + shared desktopMain/commonMain
  * main sources must be created with an EXPLICIT bind address. Forbidden: `ServerSocket()` /
  * `ServerSocket(port)` / `ServerSocket(port, backlog)` (wildcard), `InetSocketAddress(port)` (wildcard),
- * literal `0.0.0.0`, and NIO / HTTP server sockets (none are needed).
+ * literal `0.0.0.0`, and NIO / HTTP server sockets. Files listed in H4's
+ * `config/audit/server-socket-allowlist.txt` (each with a justification) are exempt ONLY from the NIO/HTTP
+ * structural rule; wildcard binds still fail there (same contract as H4's verifyServerSocketsBound).
  */
 class ListenerBindGuardTest {
     private val roots = listOf(
@@ -21,10 +23,13 @@ class ListenerBindGuardTest {
     @Test
     fun noServerSocketWithoutExplicitBindAddress() {
         val sources = roots.map(::File).filter { it.isDirectory }
+        val exempt = File("../config/audit/server-socket-allowlist.txt").readLines()
+            .map { it.substringBefore('#').trim() }.filter { it.isNotEmpty() }
+            .map { File("..", it).canonicalFile }.toSet()
         assertEquals(roots.size, sources.size, "guard roots must exist (cwd=${File(".").absolutePath})")
         val violations = sources.flatMap { root ->
             root.walkTopDown().filter { it.isFile && it.extension == "kt" }.flatMap { f ->
-                ListenerBindGuard.violations(f.readText(Charsets.UTF_8)).map { "${f.path}: $it" }
+                ListenerBindGuard.violations(f.readText(Charsets.UTF_8), structuralExempt = f.canonicalFile in exempt).map { "${f.path}: $it" }
             }.toList()
         }
         assertTrue(violations.isEmpty(), "listening sockets without explicit bind address:\n" + violations.joinToString("\n"))
@@ -47,6 +52,10 @@ class ListenerBindGuardTest {
         )
         for (b in bad) assertTrue(ListenerBindGuard.violations(b).isNotEmpty(), "guard must flag: $b")
         assertTrue(ListenerBindGuard.violations("ServerSocket(port, 8, bindAddress)").isEmpty())
+        // Allowlisted files skip only the structural HTTP/NIO rule; a wildcard bind is still flagged.
+        assertTrue(ListenerBindGuard.violations("val h = HttpServer.create(addr, 0)", structuralExempt = true).isEmpty())
+        assertTrue(ListenerBindGuard.violations("HttpServer.create(InetSocketAddress(port), 0)", structuralExempt = true).isNotEmpty())
+        assertTrue(ListenerBindGuard.violations("val s = ServerSocket(47811)", structuralExempt = true).isNotEmpty())
     }
 }
 
@@ -66,7 +75,7 @@ internal object ListenerBindGuard {
         src.substring(m.range.last + 1, (i - 1).coerceAtLeast(m.range.last + 1))
     }.toList()
 
-    fun violations(src: String): List<String> {
+    fun violations(src: String, structuralExempt: Boolean = false): List<String> {
         val out = mutableListOf<String>()
         for (args in serverSocketCalls(src)) {
             val parts = splitTopLevel(args)
@@ -77,7 +86,7 @@ internal object ListenerBindGuard {
         if (src.contains("0.0.0.0") && !src.lineSequence().all { !it.contains("0.0.0.0") || it.trimStart().startsWith("*") || it.trimStart().startsWith("//") }) {
             out += "literal wildcard address 0.0.0.0"
         }
-        if (Regex("""\b(ServerSocketChannel|AsynchronousServerSocketChannel|HttpServer)\b""").containsMatchIn(src)) out += "NIO/HTTP server socket"
+        if (!structuralExempt && Regex("""\b(ServerSocketChannel|AsynchronousServerSocketChannel|HttpServer)\b""").containsMatchIn(src)) out += "NIO/HTTP server socket"
         return out
     }
 

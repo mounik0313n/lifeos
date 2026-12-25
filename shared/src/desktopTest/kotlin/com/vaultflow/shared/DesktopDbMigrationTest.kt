@@ -500,12 +500,12 @@ class DesktopDbMigrationTest {
             db1.vaultFlowQueries.upsertSyncPeer("n_oldpeer", "ab".repeat(32), null, 4L, 1L)
             val eventsBefore = store1.readAllRawEvents()
             for (t in listOf("local_sync_identity", "local_sync_peer_secrets")) d1.execute(null, "DROP TABLE $t", 0)
-            d1.execute(null, "PRAGMA user_version = ${VaultFlowDatabase.Schema.version - 1}", 0)
+            d1.execute(null, "PRAGMA user_version = 10", 0) // 9c applied, Desk sync (10.sqm) not yet
             d1.close()
 
             val d2 = factory.createDriver(name)
             try {
-                assertEquals(VaultFlowDatabase.Schema.version, userVersion(d2))
+                assertEquals(EXPECTED_SCHEMA_VERSION, userVersion(d2))
                 val db = VaultFlowDatabase(d2)
                 assertEquals("Survives sync migration", db.vaultFlowQueries.selectItemById("keep-sync").executeAsOne().title)
                 assertEquals(4L, db.vaultFlowQueries.selectSyncPeerByNode("n_oldpeer").executeAsOne().last_ack_seq)
@@ -518,6 +518,49 @@ class DesktopDbMigrationTest {
                 store2.rebuildProjections()
                 assertEquals(listOf("n_newpeer"), ring.pairedPeers().map { it.node }, "sync tables survive rebuildProjections()")
                 assertEquals(pub, ring.staticPublicHex())
+            } finally {
+                d2.close()
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun v11DatabaseMigratesToLatestKeepingAllRowsAndAddsGuardianTables() = runBlockingTest {
+        val dir = createTempDirectory("vf-desk-migrate-h2-").toFile()
+        try {
+            val factory = DesktopDbFactory(dir)
+            val name = "migrate-h2.db"
+            val d1 = factory.createDriver(name)
+            val store1 = EventStore(VaultFlowDatabase(d1), node = "desk01", clockNowMs = { 1_798_000_000_000L })
+            store1.append(listOf(Command.CreateItem(Id("keep-h2"), ItemSnapshot(kind = "task", title = "Survives H2"))), Actor.USER)
+            VaultFlowDatabase(d1).guardianQueries.upsertHealthOk("EVENT_STORE", 1L, "{}") // local_health predates H2
+            val eventsBefore = store1.readAllRawEvents()
+            for (t in H2_TABLES) d1.execute(null, "DROP TABLE $t", 0)
+            d1.execute(null, "PRAGMA user_version = 11", 0) // Desk sync (10.sqm) applied, H2 (11.sqm) not yet
+            d1.close()
+
+            val d2 = factory.createDriver(name)
+            try {
+                assertEquals(EXPECTED_SCHEMA_VERSION, userVersion(d2))
+                val db = VaultFlowDatabase(d2)
+                assertEquals("Survives H2", db.vaultFlowQueries.selectItemById("keep-h2").executeAsOne().title)
+                val store2 = EventStore(db, node = "desk01", clockNowMs = { 1_798_000_100_000L })
+                assertEquals(eventsBefore, store2.readAllRawEvents())
+                assertEquals(1, db.guardianQueries.selectAllHealth().executeAsList().size)
+                val g = db.guardianQueries
+                g.upsertDeadLetter(item_id = "dl-1", capture_id = "c-1", raw = "synthetic", source = "desk", caps = "[]", captured_at = 1L, last_err = "persist_failed:X", failed_at = 2L)
+                g.insertQuarantinedIfAbsent("ev-q", "peer", 1L, 9L, "{}", 3L)
+                g.upsertChainAnchor("desk01", 1L, "h", 4L)
+                g.putGuardianState("last_deep_at", "5", 5L)
+                g.insertIncident("inc-1", "fp", "EVENT_STORE", "error", 6L)
+                // Device-local Guardian tables survive a projection rebuild.
+                store2.rebuildProjections()
+                assertEquals(1L, g.countDeadLetters().executeAsOne())
+                assertEquals(1, g.selectQuarantinedForNode("peer").executeAsList().size)
+                assertEquals(1, g.selectOpenIncidents().executeAsList().size)
+                assertEquals("5", g.selectGuardianState("last_deep_at").executeAsOne().value_)
             } finally {
                 d2.close()
             }
@@ -594,7 +637,9 @@ class DesktopDbMigrationTest {
             "local_shadow_log", "local_agent_requests",
         )
 
-        /** Schema version after the latest migration (Slice 9c: 9.sqm migrates 9 -> 10). Bump with every new .sqm. */
-        const val EXPECTED_SCHEMA_VERSION = 11L // 10.sqm = Slice 7b sync
+        val H2_TABLES = listOf("local_capture_dead_letter", "local_quarantine", "local_chain_anchors", "local_guardian_state")
+
+        /** Schema version after the latest migration (H2: 11.sqm migrates 11 -> 12). Bump with every new .sqm. */
+        const val EXPECTED_SCHEMA_VERSION = 12L
     }
 }
