@@ -69,6 +69,7 @@ and life. Runs only on the owner's devices: OnePlus 13 (Android), Windows laptop
 - Gradle 9 deprecation warning from plugin (not our scripts): `KotlinNativeBundleArtifactsTypes` enum used as attribute value type in **Kotlin Gradle Plugin `2.4.21`** (fixed in KGP `2.5.0+`; error in Gradle 10).
 - Configuration cache: ENABLED by default (org.gradle.configuration-cache=true, commit 02afd21); all build-logic tasks compatible.
 - AGP analytics opted out via `%USERPROFILE%\.android\analytics.settings` (`hasOptedIn=false`); not in repo.
+- Sandboxed `.\gradlew.bat` runs fail with `FileNotFoundException: ...gradle-9.9.4-bin.zip.lck (Access is denied)` because the wrapper needs write access to `%USERPROFILE%\.gradle\wrapper\dists\`; run Gradle outside the sandbox (not a repo/build defect).
 
 ## 7. Decision log (append-only, newest last)
 - 2026-12-24 — Chose KMP over Flutter/RN: deep Android system integration, one language,
