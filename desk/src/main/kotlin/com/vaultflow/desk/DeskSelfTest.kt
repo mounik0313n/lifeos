@@ -57,27 +57,16 @@ internal object DeskSelfTest {
         if (args.indexOf("--phase").let { it >= 0 && args.getOrNull(it + 1) == "ui" }) return UiSelfTest.run(args) // UI redesign
         val profileDir = DeskProfile.resolve(args)
         val phaseIdx = args.indexOf("--phase")
-        val phase = if (phaseIdx >= 0 && phaseIdx + 1 < args.size) {
-            args[phaseIdx + 1].let {
-                when (it) {
-                    "brain" -> PHASE_BRAIN
-                    "vault" -> PHASE_VAULT // Slice 9a
-                    "security" -> PHASE_SECURITY // H1 (security/SecuritySelfTest.kt)
-                    "night" -> PHASE_NIGHT // Slice 9b
-                    "voice" -> PHASE_VOICE // Slice 10 (VoiceSelfTest.kt)
-                    "evals" -> PHASE_EVALS // Slice 9c
-                    "guardian" -> PHASE_GUARDIAN // H2
-                    "rules" -> PHASE_RULES // Slice 10 (RulesSelfTest.kt)
-                    else -> it.toIntOrNull() ?: 1
-                }
-            }
-        } else {
-            1
+        val phaseArg = if (phaseIdx >= 0 && phaseIdx + 1 < args.size) args[phaseIdx + 1] else null
+        // A typo must never silently fall back to phase 1 (and print PASS).
+        val phase = resolvePhase(phaseArg) ?: run {
+            println("DESK_SELFTEST=FAIL unknown_phase=$phaseArg known=${KNOWN_PHASE_NAMES.joinToString(",", "[", "]")}")
+            return EXIT_UNKNOWN_PHASE
         }
         if (phase == 7) return probePhase7()
         // Slice 7b: two-process LAN-sync selftest (loopback mode; sync-a / sync-b sub-profiles).
-        if (phaseIdx >= 0 && args.getOrNull(phaseIdx + 1) == "sync") return com.vaultflow.desk.sync.SyncSelfTest.runParent(profileDir)
-        if (phaseIdx >= 0 && args.getOrNull(phaseIdx + 1) == "sync-peer") return com.vaultflow.desk.sync.SyncSelfTest.runPeer(profileDir)
+        if (phase == PHASE_SYNC) return com.vaultflow.desk.sync.SyncSelfTest.runParent(profileDir)
+        if (phase == PHASE_SYNC_PEER) return com.vaultflow.desk.sync.SyncSelfTest.runPeer(profileDir)
         if (phase == PHASE_SECURITY) return SecuritySelfTest.run(profileDir, DeskProfile.defaultDir())
         val dbFile = File(profileDir, "vaultflow.db")
         val nodeId = DeskProfile.loadOrCreateNodeId(profileDir)
@@ -138,6 +127,39 @@ internal object DeskSelfTest {
     private const val PHASE_SECURITY = 105
     private const val PHASE_GUARDIAN = 106
     private const val PHASE_RULES = 107
+    private const val PHASE_SYNC = 108
+    private const val PHASE_SYNC_PEER = 109
+    private const val PHASE_UI = 110
+
+    /** Exit code for an unknown `--phase` name (distinct from a test FAIL = 1). */
+    const val EXIT_UNKNOWN_PHASE = 2
+
+    private val PHASES_BY_NAME = linkedMapOf(
+        "brain" to PHASE_BRAIN,
+        "vault" to PHASE_VAULT, // Slice 9a
+        "night" to PHASE_NIGHT, // Slice 9b
+        "voice" to PHASE_VOICE, // Slice 10 (VoiceSelfTest.kt)
+        "evals" to PHASE_EVALS, // Slice 9c
+        "security" to PHASE_SECURITY, // H1 (security/SecuritySelfTest.kt)
+        "guardian" to PHASE_GUARDIAN, // H2
+        "rules" to PHASE_RULES, // Slice 10 (RulesSelfTest.kt)
+        "sync" to PHASE_SYNC, // Slice 7b
+        "sync-peer" to PHASE_SYNC_PEER, // Slice 7b (child process of `sync`)
+        "ui" to PHASE_UI, // UI redesign (UiSelfTest.kt)
+    )
+
+    /** Every accepted non-numeric `--phase` value. */
+    val KNOWN_PHASE_NAMES: List<String> get() = PHASES_BY_NAME.keys.toList()
+
+    /**
+     * `--phase` value → phase number. No `--phase` → 1 (historic default). A number → that number.
+     * A known name → its id. Anything else → null (caller prints FAIL and exits [EXIT_UNKNOWN_PHASE]).
+     */
+    fun resolvePhase(arg: String?): Int? = when {
+        arg == null -> 1
+        arg in PHASES_BY_NAME -> PHASES_BY_NAME.getValue(arg)
+        else -> arg.toIntOrNull()
+    }
 
     private fun pass(ok: Boolean) = if (ok) "PASS" else "FAIL"
     private fun code(ok: Boolean) = if (ok) 0 else 1

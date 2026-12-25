@@ -88,7 +88,7 @@ per-slice table with evidence is in `docs/PROGRESS.md`; each slice's scope table
 - Normal start (real profile `%APPDATA%\VaultFlow`): `.\gradlew.bat :desk:run`
   - The first start after H1 rekeys the real DB in place (backup → rekey → verify → delete); watch for
     `VF_SECURITY: … migration MIGRATED` on the console. On failure it stays on the dev key (`FAILED_KEPT_DEV`).
-  - App lock is ON by default: unlock with your Windows **password** (PIN/Hello not supported). `--no-lock` for automation only.
+  - App lock is OFF by default (owner decision 2026-12-25); opt in under Security. When on, unlock with your Windows **password** (PIN/Hello not supported). `--no-lock` for automation only.
   - A second launch on the same profile prints "VaultFlow is already running" and focuses the first window.
   - Ask auto-starts llama-server on 127.0.0.1 when the pinned model verifies and VRAM is free.
   - Sync: Sync tab → pick the Wi-Fi interface → on. Windows Firewall will prompt: allow Java on **Private** networks only.
@@ -111,7 +111,8 @@ per-slice table with evidence is in `docs/PROGRESS.md`; each slice's scope table
 | `guardian` | 106 | H2 checks, sandbox probes, chaos + heal ladder, 2-crash safe mode (loopback fakes for the model) | full JDK (`jdk.httpserver`) |
 | `rules` | 107 | drift → SignalBus → rules: nudge, cooldown, budget, quiet hours, OTP drop (no recorded run yet) | — |
 | `sync` | (name only) | two-process Desk↔Desk sync over Noise/TCP on 127.0.0.1 (7b) | — |
-| `ui` | **not on main** | expected with the UI redesign. Today an unknown name falls back to phase 1 (`toIntOrNull() ?: 1`), so `--phase ui` silently runs phase 1 | — |
+| `ui` | (name only) | off-screen render of every Desk screen, light + dark, synthetic data; pass `--out <dir>` for the PNGs | — |
+| unknown name | — | prints `DESK_SELFTEST=FAIL unknown_phase=<x> known=[...]` and exits 2 (never falls back to phase 1) | — |
 
 - Full automation: `powershell -ExecutionPolicy Bypass -File scripts/test-all.ps1` (check + Desk selftests + phone
   harness when a phone is plugged in). QA harness: `powershell -ExecutionPolicy Bypass -File scripts/qa/desk-qa.ps1 -Model`.
@@ -191,7 +192,7 @@ per-slice table with evidence is in `docs/PROGRESS.md`; each slice's scope table
 - Backup recovery identity `<profile>/backup-identity.txt` is plaintext age format; no DPAPI wrap, no paper QR. If it is lost, backups cannot be decrypted.
 - llama-server: `LlamaServerManager` attaches to any healthy server already on its port, no `--api-key`; the binary is not hash-pinned (THREAT_MODEL T19–T21).
 - Sync listener is thread-per-connection with no cap (T16). Sync has never run on a real LAN interface; no NSD; a DHCP address change needs a re-pair.
-- `DeskSelfTest` maps an unknown `--phase` name to phase 1 (`toIntOrNull() ?: 1`), so a typo (or `--phase ui` before the UI redesign merges) runs phase 1 and can print PASS.
+- ~~`DeskSelfTest` maps an unknown `--phase` name to phase 1~~ — fixed 2026-12-25: an unknown name prints `DESK_SELFTEST=FAIL unknown_phase=…` and exits 2 (`DeskSelfTestPhaseTest`).
 - Schema: 12 migrations on main (`1.sqm`…`12.sqm`, schema v13): 6 = 9a, 7 = 9b, 8 = 8d, 9 = 9c, 10 = 7b sync, 11 = H2, 12 = Slice 10 ledger. SQLDelight rejects gaps, so new migrations must be renumbered at merge.
 
 ## 7. Decision log (append-only, newest last)
