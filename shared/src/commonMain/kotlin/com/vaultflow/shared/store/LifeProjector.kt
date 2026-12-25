@@ -7,6 +7,9 @@ import com.vaultflow.shared.events.DoseTakenPayload
 import com.vaultflow.shared.events.Event
 import com.vaultflow.shared.events.EventCodec
 import com.vaultflow.shared.events.FieldChange
+import com.vaultflow.shared.events.FoodLogSnapshot
+import com.vaultflow.shared.events.FoodLoggedPayload
+import com.vaultflow.shared.events.FoodRemovedPayload
 import com.vaultflow.shared.events.LifeLogAddedPayload
 import com.vaultflow.shared.events.LifeLogRemovedPayload
 import com.vaultflow.shared.events.MedicationAddedPayload
@@ -14,6 +17,9 @@ import com.vaultflow.shared.events.MedicationRemovedPayload
 import com.vaultflow.shared.events.MedicationSnapshot
 import com.vaultflow.shared.events.MedicationStoppedPayload
 import com.vaultflow.shared.events.MedicationUpdatedPayload
+import com.vaultflow.shared.events.SlotTemplateAddedPayload
+import com.vaultflow.shared.events.SlotTemplateRemovedPayload
+import com.vaultflow.shared.events.SlotTemplateSnapshot
 import com.vaultflow.shared.events.WellbeingLimitSetPayload
 import com.vaultflow.shared.model.CapSource
 import com.vaultflow.shared.model.Hlc
@@ -49,6 +55,10 @@ internal class LifeProjector(private val q: LifeQueries) {
             is CoachCardDismissedPayload -> q.dismissCard(p.cardId)
             is LifeLogAddedPayload -> q.upsertLifeLogLatestWins(id, p.snapshot.area, p.snapshot.key, p.snapshot.minutes.toLong(), p.snapshot.at, 0L, event.hlc.toFixedWidth())
             is LifeLogRemovedPayload -> q.upsertLifeLogLatestWins(id, p.snapshot.area, p.snapshot.key, p.snapshot.minutes.toLong(), p.snapshot.at, 1L, event.hlc.toFixedWidth())
+            is FoodLoggedPayload -> food(id, p.snapshot, 0L, event.hlc)
+            is FoodRemovedPayload -> food(id, p.snapshot, 1L, event.hlc)
+            is SlotTemplateAddedPayload -> slot(id, p.snapshot, 0L, event.hlc)
+            is SlotTemplateRemovedPayload -> slot(id, p.snapshot, 1L, event.hlc)
             else -> error("LifeProjector cannot project ${p.typeName}")
         }
     }
@@ -59,6 +69,8 @@ internal class LifeProjector(private val q: LifeQueries) {
         q.deleteAllLimits()
         q.deleteAllLifeCards()
         q.deleteAllLifeLogs()
+        q.deleteAllFoodLogs()
+        q.deleteAllSlotTemplates()
     }
 
     /** Current value for the undo conflict check (`current == event.after`). */
@@ -78,6 +90,12 @@ internal class LifeProjector(private val q: LifeQueries) {
             else -> null
         }
     }
+
+    private fun food(id: String, s: FoodLogSnapshot, deleted: Long, hlc: Hlc) =
+        q.upsertFoodLogLatestWins(id, s.meal, s.name, s.qty, s.kcal.toLong(), s.proteinG, s.at, deleted, hlc.toFixedWidth())
+
+    private fun slot(id: String, s: SlotTemplateSnapshot, deleted: Long, hlc: Hlc) =
+        q.upsertSlotTemplateLatestWins(id, s.area, s.label, s.days.joinToString(","), s.startMin.toLong(), s.endMin.toLong(), hlc.wallMs, deleted, hlc.toFixedWidth())
 
     fun currentLimit(category: String): Int? = q.selectLimit(category).executeAsOneOrNull()?.limit_min?.toInt()
 

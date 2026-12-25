@@ -1,7 +1,12 @@
 package com.vaultflow.shared.life
 
 import com.vaultflow.shared.engines.HabitSchedule
+import com.vaultflow.shared.engines.SlotTemplateDraft
+import com.vaultflow.shared.engines.SlotTemplates
+import com.vaultflow.shared.events.FOOD_WATER
 import com.vaultflow.shared.events.FieldChange
+import com.vaultflow.shared.events.FoodLogSnapshot
+import com.vaultflow.shared.events.SlotTemplateSnapshot
 import com.vaultflow.shared.events.GoalSnapshot
 import com.vaultflow.shared.events.HabitSnapshot
 import com.vaultflow.shared.events.LIFE_LOG_FITNESS
@@ -250,7 +255,71 @@ class LifeService(
     }
 
     fun limits(): Map<String, Int> =
-        life.selectAllLimits().executeAsList().mapNotNull { r -> r.limit_min?.let { r.category to it.toInt() } }.toMap()
+        life.selectAllLimits().executeAsList().filterNot { it.category.startsWith(LifeCommand.TARGET_PREFIX) }.mapNotNull { r -> r.limit_min?.let { r.category to it.toInt() } }.toMap()
+
+    // ---------------- food / water / targets (Wave 2) ----------------
+
+    /** Records a parsed meal (one undoable `food.logged` per item) or water glasses. Unlabeled meals use the IST hour. */
+    suspend fun logFood(intent: FoodCaptureIntent, at: Long = clockNowMs()): LifeResult = when (intent) {
+        is FoodCaptureIntent.Meal -> {
+            val meal = intent.meal.ifEmpty { FoodCapture.mealAt(at) }
+            if (intent.items.isEmpty() || intent.items.size > 12) {
+                LifeResult.Rejected("items_out_of_range")
+            } else {
+                appendAll(intent.items.map { f -> LifeCommand.AddFood(Id.uuidv7(at), FoodLogSnapshot(meal, f.name, f.qty, f.kcal, f.proteinG, at)) })
+            }
+        }
+        is FoodCaptureIntent.Water ->
+            if (intent.glasses !in 1..15) LifeResult.Rejected("glasses_out_of_range")
+            else appendCmd(LifeCommand.AddFood(Id.uuidv7(at), FoodLogSnapshot("", FOOD_WATER, intent.glasses.toDouble(), 0, 0.0, at)))
+    }
+
+    /** Daily kcal / protein / water target (null clears). Stored as an undoable `wellbeing.limit.set` under `target.*`. */
+    suspend fun setTarget(key: String, value: Int?): LifeResult {
+        val range = when (key) {
+            LifeCommand.TARGET_KCAL -> 800..6000
+            LifeCommand.TARGET_PROTEIN -> 10..400
+            LifeCommand.TARGET_WATER -> 1..20
+            else -> return LifeResult.Rejected("unknown_target")
+        }
+        if (value != null && value !in range) return LifeResult.Rejected("target_out_of_range")
+        val before = life.selectLimit(key).executeAsOneOrNull()?.limit_min?.toInt()
+        if (before == value) return LifeResult.Ok(key, emptyList())
+        return append(LifeCommand.SetWellbeingLimit(key, before, value))
+    }
+
+    fun targets(): Map<String, Int> =
+        life.selectAllLimits().executeAsList().filter { it.category.startsWith(LifeCommand.TARGET_PREFIX) }
+            .mapNotNull { r -> r.limit_min?.let { r.category to it.toInt() } }.toMap()
+
+    // ---------------- ideal-week slot templates (Wave 2) ----------------
+
+    /** "gym mon wed fri 07:00-08:00" → one undoable `slot.template.added`. */
+    suspend fun addSlotTemplate(text: String): LifeResult {
+        val d = SlotTemplates.parse(text) ?: return LifeResult.Rejected("unparsed")
+        return addSlotTemplate(d)
+    }
+
+    suspend fun addSlotTemplate(d: SlotTemplateDraft): LifeResult {
+        if (d.area !in SlotTemplates.AREAS || d.label.isBlank() || d.label.length > 40) return LifeResult.Rejected("invalid_label")
+        if (d.days.isEmpty() || d.days.any { it !in SlotTemplates.DAY_CODES }) return LifeResult.Rejected("invalid_days")
+        if (d.startMin < 0 || d.endMin > 24 * 60 || d.endMin - d.startMin !in 15..360) return LifeResult.Rejected("invalid_time")
+        val live = life.selectLiveSlotTemplates().executeAsList()
+        if (live.size >= 30) return LifeResult.Rejected("too_many_templates")
+        // The same days may not hold two overlapping slots (a soft reservation must be unambiguous).
+        val clash = live.firstOrNull { r ->
+            r.days.split(",").any { it in d.days } && r.start_min < d.endMin && d.startMin < r.end_min
+        }
+        if (clash != null) return LifeResult.Rejected("overlaps:${clash.label}")
+        val snap = SlotTemplateSnapshot(d.area, d.label.trim(), SlotTemplates.DAY_CODES.filter { it in d.days }, d.startMin, d.endMin)
+        return append(LifeCommand.AddSlotTemplate(Id.uuidv7(clockNowMs()), snap))
+    }
+
+    suspend fun removeSlotTemplate(id: String): LifeResult {
+        val r = life.selectLiveSlotTemplates().executeAsList().firstOrNull { it.id == id } ?: return LifeResult.Rejected("not_found")
+        val snap = SlotTemplateSnapshot(r.area, r.label, r.days.split(",").filter(String::isNotEmpty), r.start_min.toInt(), r.end_min.toInt())
+        return append(LifeCommand.RemoveSlotTemplate(Id(id), snap))
+    }
 
     // ---------------- cards / undo ----------------
 

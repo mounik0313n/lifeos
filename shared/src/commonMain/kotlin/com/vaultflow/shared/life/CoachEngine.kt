@@ -12,6 +12,8 @@ import com.vaultflow.shared.events.CoachCardIssuedPayload
 import com.vaultflow.shared.events.LIFE_LOG_FITNESS
 import com.vaultflow.shared.events.LIFE_LOG_SKILL
 import com.vaultflow.shared.events.EventCodec
+import com.vaultflow.shared.events.FOOD_WATER
+import com.vaultflow.shared.engines.SlotTemplates
 import com.vaultflow.shared.model.Actor
 import com.vaultflow.shared.model.CapSource
 import com.vaultflow.shared.model.IstTime
@@ -60,6 +62,15 @@ data class LifeDay(
     val screenMinByCategory: Map<String, Int>,
     val distractionInDeepMin: Int,
     val overLimit: Map<String, Pair<Int, Int>>,
+    // Wave 2: Health Connect resting HR, food (estimates), ideal-week slots.
+    val restingHr: Int? = null,
+    val kcal: Int = 0,
+    val proteinG: Double = 0.0,
+    val waterGlasses: Int = 0,
+    val foodItems: Int = 0,
+    val slotsDue: Int = 0,
+    val slotsKept: Int = 0,
+    val slotsMissed: List<String> = emptyList(),
 ) {
     val screenMin: Int get() = screenMinByCategory.values.sum()
     /** Planned deep-work minutes that were actually focused (null when nothing was planned). */
@@ -73,10 +84,16 @@ object CoachRules {
     const val DISTRACTION_IN_BLOCK = "coach_distraction_in_block"
     const val OVER_LIMIT = "coach_over_limit"
     const val WORKOUT_DUE = "coach_workout_due"
+    const val LOW_PROTEIN = "coach_low_protein"
 
     const val SIG_DISTRACTION = "coach.distraction_in_block"
     const val SIG_OVER_LIMIT = "coach.over_limit"
     const val SIG_WORKOUT_DUE = "coach.workout_due"
+    const val SIG_LOW_PROTEIN = "coach.low_protein"
+
+    /** "No protein logged by 2 PM": only for people who log food (any meal in the last 7 days). */
+    const val LOW_PROTEIN_G = 15
+    const val LOW_PROTEIN_FROM_MIN = 14 * 60
 
     const val DISTRACTION_THRESHOLD_MIN = 30
     private const val MIN = 60_000L
@@ -102,6 +119,13 @@ object CoachRules {
             Expr.Cmp("in_min", CmpOp.LE, RuleValue.Num(15.0)),
             RuleAction(nudge = NudgeSpec("You planned {title} at {start}", "Starts in {in_min} min.")),
             cooldownMs = 3 * 60 * MIN,
+        ),
+        Rule(
+            LOW_PROTEIN, "Coach: little protein logged by 2 PM",
+            RuleTrigger.OnSignal(SIG_LOW_PROTEIN),
+            Expr.Cmp("protein_g", CmpOp.LT, RuleValue.Num(LOW_PROTEIN_G.toDouble())),
+            RuleAction(nudge = NudgeSpec("{protein_g} g protein logged so far", "Estimate from your food log. Dal, eggs, curd, paneer or chana add protein.")),
+            cooldownMs = 20 * 60 * MIN,
         ),
     )
 }
@@ -164,8 +188,18 @@ class CoachEngine(
             val c = AppCategories.of(WorkBucketing.normalizeApp(a.app), a.title)
             if (c != AppCategories.WORK && c != AppCategories.OTHER) byCat[c] = (byCat[c] ?: 0) + a.seconds / 60
         }
-        val limits = life.selectAllLimits().executeAsList().mapNotNull { r -> r.limit_min?.let { r.category to it.toInt() } }.toMap()
+        val limits = life.selectAllLimits().executeAsList().filterNot { it.category.startsWith(LifeCommand.TARGET_PREFIX) }
+            .mapNotNull { r -> r.limit_min?.let { r.category to it.toInt() } }.toMap()
+        val food = life.selectLiveFoodBetween(from, to).executeAsList()
+        val meals = food.filter { it.name != FOOD_WATER }
+        val (slotsDue, slotsKept, slotsMissed) = slotsFor(date, from, nowMs, focusActs)
         return LifeDay(
+            restingHr = health?.third,
+            kcal = meals.sumOf { it.kcal.toInt() },
+            proteinG = kotlin.math.round(meals.sumOf { it.protein_g } * 10.0) / 10.0,
+            waterGlasses = food.filter { it.name == FOOD_WATER }.sumOf { it.qty.toInt() },
+            foodItems = meals.size,
+            slotsDue = slotsDue, slotsKept = slotsKept, slotsMissed = slotsMissed,
             day = date.toString(),
             sleepMin = health?.first, steps = health?.second,
             dosesScheduled = scheduled, dosesTaken = taken, dosesMissed = missed,
@@ -214,6 +248,13 @@ class CoachEngine(
         }?.let { b ->
             out += sig(CoachRules.SIG_WORKOUT_DUE, b.id, now) {
                 put("title", blockTitle(b.kind, b.item_id).take(40)); put("start", hhmm(b.start_at)); put("in_min", (b.start_at - now) / 60_000L)
+            }
+        }
+        // Little protein logged by 2 PM (only when the user logs food at all; never before 14:00 or after the evening card).
+        val minOfDay = IstTime.toLocalDateTime(now).let { it.hour * 60 + it.minute }
+        if (minOfDay in CoachRules.LOW_PROTEIN_FROM_MIN until EVENING_MIN && life.countFoodLogsSince(now - 7 * DAY_MS).executeAsOne() > 0) {
+            if (today.proteinG < CoachRules.LOW_PROTEIN_G) {
+                out += sig(CoachRules.SIG_LOW_PROTEIN, date.toString(), now) { put("protein_g", today.proteinG.toInt()); put("kcal", today.kcal) }
             }
         }
         return out
@@ -295,6 +336,10 @@ class CoachEngine(
             add("Skills: ${days.sumOf { it.skillMin }} min, ${trend(days.sumOf { it.skillMin }, prev.sumOf { it.skillMin })}")
             add("Focus: ${days.sumOf { it.focusMin }} min, ${trend(days.sumOf { it.focusMin }, prev.sumOf { it.focusMin })}")
             add("Screen: ${days.sumOf { it.screenMin }} min, ${trend(days.sumOf { it.screenMin }, prev.sumOf { it.screenMin })}")
+            val slotsDue = days.sumOf { it.slotsDue }
+            if (slotsDue > 0) add("Ideal week: ${days.sumOf { it.slotsKept }} of $slotsDue slots kept")
+            val foodDays = days.filter { it.foodItems > 0 }
+            if (foodDays.isNotEmpty()) add("Food (estimate): avg ${foodDays.sumOf { it.kcal } / foodDays.size} kcal, ${foodDays.sumOf { it.proteinG }.toInt() / foodDays.size} g protein on ${foodDays.size} logged day(s)")
             streaks(endDay).takeIf { it.isNotEmpty() }?.let { add("Streaks: " + it.joinToString(", ") { (t, n) -> "$t $n" }) }
             slipped(days).takeIf { it.isNotEmpty() }?.let { add("Slipped: " + it.joinToString(", ")) }
         }
@@ -314,6 +359,10 @@ class CoachEngine(
             val top = d.screenMinByCategory.entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key }).first()
             add("Wellbeing: ${d.screenMin} min screen, most on ${top.key} (${top.value} min)" + if (d.overLimit.isNotEmpty()) ", over limit: ${d.overLimit.keys.sorted().joinToString()}" else "")
         }
+        if (d.foodItems > 0 || d.waterGlasses > 0) {
+            add("Food (estimate): ${d.kcal} kcal, ${d.proteinG.toInt()} g protein" + if (d.waterGlasses > 0) ", ${d.waterGlasses} glasses water" else "")
+        }
+        if (d.slotsDue > 0) add("Ideal week: ${d.slotsKept}/${d.slotsDue} slots kept" + if (d.slotsMissed.isNotEmpty()) ", missed ${d.slotsMissed.joinToString()}" else "")
     }
 
     /** One deterministic suggestion for tomorrow (first matching rule wins). */
@@ -321,6 +370,7 @@ class CoachEngine(
         val (weekMin, target) = fitnessWeek
         return when {
             d.dosesMissed > 0 -> "mark each dose when its reminder rings."
+            d.slotsMissed.isNotEmpty() -> "protect ${d.slotsMissed.first()}; it is in your ideal week."
             d.distractionInDeepMin >= CoachRules.DISTRACTION_THRESHOLD_MIN -> "keep social and video apps closed during your first deep-work block."
             d.overLimit.isNotEmpty() -> d.overLimit.entries.sortedBy { it.key }.first().let { "stay under your ${it.value.second} min ${it.key} limit." }
             d.planAdherencePct != null && d.planAdherencePct!! < 50 -> "plan fewer deep-work blocks; today ${d.planAdherencePct}% of them were focused."
@@ -344,6 +394,9 @@ class CoachEngine(
 
     private fun skillGoals(): List<String> =
         goals.selectVisibleGoals().executeAsList().filter { it.area == LifeAreas.SKILLS && it.status == "active" }.map { it.title }
+
+    /** Active habits with a streak of 2+ days (top 3). */
+    fun habitStreaks(today: LocalDate): List<Pair<String, Int>> = streaks(today)
 
     private fun streaks(today: LocalDate): List<Pair<String, Int>> =
         goals.selectVisibleHabits().executeAsList().filter { it.status == "active" }.mapNotNull { h ->
@@ -377,11 +430,45 @@ class CoachEngine(
             UsageWindow(s, e, apps)
         }
 
-    private fun healthFor(day: String, from: Long, to: Long, now: Long): Pair<Int?, Int?>? {
+    /** (sleep_min, steps, resting_hr) of the Health Connect daily aggregate for [day], or null. */
+    private fun healthFor(day: String, from: Long, to: Long, now: Long): Triple<Int?, Int?, Int?>? {
         val rows = work.selectSignalsBetween(SignalKinds.HEALTH_DAILY, from - DAY_MS, to + DAY_MS, now).executeAsList()
         val o = rows.mapNotNull { runCatching { EventCodec.json.parseToJsonElement(it.data_) as JsonObject }.getOrNull() }
             .lastOrNull { (it["day"] as? JsonPrimitive)?.content == day } ?: return null
-        return (o["sleep_min"] as? JsonPrimitive)?.longOrNull?.toInt() to (o["steps"] as? JsonPrimitive)?.longOrNull?.toInt()
+        fun n(k: String) = (o[k] as? JsonPrimitive)?.longOrNull?.toInt()
+        return Triple(n("sleep_min"), n("steps"), n("resting_hr"))
+    }
+
+    /**
+     * Ideal-week check for one day: each template occurrence that has ended counts as kept when matching
+     * activity happened in it (fitness / skill log within ±60 min, ≥ 50% focused minutes for deep work,
+     * otherwise a done plan block inside the slot). Returns (due, kept, missed labels with time).
+     */
+    private fun slotsFor(date: LocalDate, from: Long, nowMs: Long, focusActs: List<WorkActivity>): Triple<Int, Int, List<String>> {
+        val templates = DayPlanService.slotTemplatesOf(life).filter { it.appliesOn(date) }
+        if (templates.isEmpty()) return Triple(0, 0, emptyList())
+        val fit = life.selectLiveLogsBetween(LIFE_LOG_FITNESS, from, from + DAY_MS).executeAsList().map { it.at }
+        val skill = life.selectLiveLogsBetween(LIFE_LOG_SKILL, from, from + DAY_MS).executeAsList().map { it.at }
+        val progress = goals.selectBlockProgressForDay("plan:$date:%").executeAsList().associateBy { it.block_id }
+        val doneBlocks = vf.selectActivePlanBlocksForDay(date.toString()).executeAsList()
+            .filter { progress[it.id]?.status == com.vaultflow.shared.store.GoalsProjector.STATUS_DONE }
+        var due = 0
+        var kept = 0
+        val missed = mutableListOf<String>()
+        for (t in templates) {
+            val s = from + t.startMin * 60_000L
+            val e = from + t.endMin * 60_000L
+            if (e > nowMs || s < t.createdAtMs) continue
+            due++
+            val ok = when {
+                t.isDeepWork -> focusActs.sumOf { overlapSec(it, s, e) } / 60 * 2 >= t.durationMin
+                t.area == SlotTemplates.AREA_FITNESS -> fit.any { it in (s - HOUR_MS)..(e + HOUR_MS) }
+                t.area == SlotTemplates.AREA_SKILLS -> skill.any { it in (s - HOUR_MS)..(e + HOUR_MS) }
+                else -> false
+            } || doneBlocks.any { it.start_at < e && s < it.end_at }
+            if (ok) kept++ else missed += "${t.label} ${SlotTemplates.hhmm(t.startMin)}"
+        }
+        return Triple(due, kept, missed)
     }
 
     private fun overlapSec(a: WorkActivity, s: Long, e: Long): Int {
@@ -435,6 +522,7 @@ class CoachEngine(
         const val EVENING_MIN = 21 * 60 + 30
         const val WEEKLY_MIN = 20 * 60
         private const val DAY_MS = 86_400_000L
+        private const val HOUR_MS = 3_600_000L
     }
 }
 

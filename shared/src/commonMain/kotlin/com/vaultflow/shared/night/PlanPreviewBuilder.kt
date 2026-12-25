@@ -63,12 +63,13 @@ class PlanPreviewBuilder(
                 createdAtMs = row.created_at,
                 goalLinked = row.project_id != null && row.project_id in linked,
                 recentlyTouched = row.updated_at >= dayStart - DayPlanService.DAY_MS,
+                area = row.area,
             )
         }
         val habits = habitRows.map { PlanningHabit(it.id, it.title, it.duration_min.toInt(), it.schedule) }
         val fixedRows = q.selectActiveFixedEventsBetween(dayStart, dayEnd).executeAsList()
         val fixed = fixedRows.map { FixedEvent(it.id, it.title, it.start_at, it.end_at) }
-        val plan = planner.plan(day, dayStart, tasks, fixed, emptyList(), emptyList(), habits)
+        val plan = planner.plan(day, dayStart, tasks, fixed, emptyList(), emptyList(), habits, templates = DayPlanService.slotTemplatesOf(database.lifeQueries))
         val taskById = taskRows.associateBy { it.id }
         val habitById = habitRows.associateBy { it.id }
         val blocks = plan.blocks.mapNotNull { b ->

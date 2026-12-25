@@ -71,6 +71,8 @@ data class CandidateTask(
     val goalLinked: Boolean = false,
     val recentlyTouched: Boolean = false,
     val userPinned: Boolean = false,
+    /** Item area (work, fitness, ...); lets an ideal-week slot of that area attract the task. */
+    val area: String? = null,
 )
 
 data class PlannedBlock(

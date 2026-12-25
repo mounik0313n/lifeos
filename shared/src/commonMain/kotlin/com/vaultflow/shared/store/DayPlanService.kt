@@ -2,6 +2,7 @@ package com.vaultflow.shared.store
 
 import com.vaultflow.shared.engines.CandidateTask
 import com.vaultflow.shared.engines.DayPlanner
+import com.vaultflow.shared.engines.SlotTemplate
 import com.vaultflow.shared.engines.DayProfile
 import com.vaultflow.shared.engines.EnergyCheckin
 import com.vaultflow.shared.engines.FixedEvent
@@ -89,6 +90,7 @@ class DayPlanService(
 ) {
     private val queries = database.vaultFlowQueries
     private val goalsQueries = database.goalsQueries
+    private val lifeQueries = database.lifeQueries
     private val healthReader = com.vaultflow.shared.connectors.HealthDailyReader(database)
     private val pinsDb = database // GUIDE: planner userPin input (docs/plans/guide-agentic.md)
     private val mutex = Mutex()
@@ -194,6 +196,7 @@ class DayPlanService(
                 goalLinked = row.project_id != null && row.project_id in linkedProjectIds,
                 recentlyTouched = row.updated_at >= nowMs - DAY_MS,
                 userPinned = row.id in pinned,
+                area = row.area,
             )
         }
         val fixed = fixedEventsBetween(dayStartMs, dayEndMs).map { FixedEvent(it.id, it.title, it.startAtMs, it.endAtMs) }
@@ -228,7 +231,7 @@ class DayPlanService(
 
         // Connectors (Health Connect): a short night lowers the day's energy curve by 1 (numbers only).
         val energyOffset = healthReader.energyOffset(day, nowMs)
-        val plan = activePlanner.plan(day, nowMs, tasks, fixed, existing, energy, habits, energyOffset)
+        val plan = activePlanner.plan(day, nowMs, tasks, fixed, existing, energy, habits, energyOffset, slotTemplates())
 
         val existingById = existingRows.associateBy { it.id }
         val newBlocks = plan.blocks
@@ -445,7 +448,14 @@ class DayPlanService(
             ?.let { it.value_.toInt() to it.at }
     }
 
+    /** Live ideal-week templates (Wave 2) for the planner. */
+    fun slotTemplates(): List<SlotTemplate> = slotTemplatesOf(lifeQueries)
+
     companion object {
+        /** Live ideal-week slot templates as planner input (shared by the day plan and the Night Mind preview). */
+        fun slotTemplatesOf(q: com.vaultflow.shared.store.LifeQueries): List<SlotTemplate> =
+            q.selectLiveSlotTemplates().executeAsList().map { SlotTemplate(it.id, it.area, it.label, it.days.split(",").filter(String::isNotEmpty).toSet(), it.start_min.toInt(), it.end_min.toInt(), it.created_at) }
+
         const val KIND_TASK = "task"
         const val KIND_HABIT = "habit"
         const val STATUS_DONE = "done"

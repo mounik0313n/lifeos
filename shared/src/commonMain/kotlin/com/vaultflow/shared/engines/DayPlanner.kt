@@ -34,11 +34,17 @@ class DayPlanner(
         habits: List<PlanningHabit> = emptyList(),
         /** Connectors: whole-day energy shift (e.g. −1 after a short night from Health Connect), clamped to 1..5. */
         energyOffset: Int = 0,
+        /** Ideal-week slots: soft reservations (matching work goes in, other work stays out unless capacity forces it). */
+        templates: List<SlotTemplate> = emptyList(),
     ): DayPlan {
         val dayStr = day.toString()
         val dayStartMs = localMinToMs(day, profile.dayStartMin)
         val dayEndMs = localMinToMs(day, profile.dayEndMin)
         val rng = Random(dayStr.hashCode())
+        val midnightMs = localMinToMs(day, 0)
+        val reservations = templates.filter { it.appliesOn(day) && it.endMin > it.startMin }
+            .sortedWith(compareBy<SlotTemplate> { it.startMin }.thenBy { it.id })
+            .map { Reservation(it, midnightMs + it.startMin * 60_000L, midnightMs + it.endMin * 60_000L) }
 
         val latestEnergyOverride = energyCheckins.maxByOrNull { it.atMs }?.energy?.coerceIn(1, 5)
         fun slotEnergy(ms: Long): Int {
@@ -102,6 +108,7 @@ class DayPlanner(
                 dueAtMs = t.dueAtMs,
                 score = scoreTask(t, nowMs),
                 overdue = t.dueAtMs != null && t.dueAtMs <= nowMs,
+                templateIds = reservations.filter { SlotTemplates.matches(it.t, t.title, t.area, t.energyNeed, isHabit = false) }.map { it.t.id }.toSet(),
             )
         }
         val habitCandidates = habits.filter { HabitSchedule.matches(it.schedule, day) }.map { h ->
@@ -114,6 +121,7 @@ class DayPlanner(
                 dueAtMs = null,
                 score = HABIT_SCORE,
                 overdue = false,
+                templateIds = reservations.filter { SlotTemplates.matches(it.t, h.title, null, HABIT_ENERGY_NEED, isHabit = true) }.map { it.t.id }.toSet(),
             )
         }
         val candidates = (taskCandidates + habitCandidates)
@@ -139,40 +147,45 @@ class DayPlanner(
             }
 
             var bestStart: Long? = null
-            var bestFit = Double.NEGATIVE_INFINITY
             var sawCapacityButBadEnergy = false
             var sawCapacityButPastDue = false
 
-            slots@ for (free in freeIntervals) {
-                var t = free.first
-                val lastAllowed = free.last + 1L - durMs
-                while (t <= lastAllowed) {
-                    val end = t + durMs
-                    val overlapsUsed = usedIntervals.any { it.first < end && t < (it.last + 1L) }
-                    if (!overlapsUsed) {
-                        // An overdue task can never end before its due time: schedule it as soon as possible.
-                        val dueOk = task.dueAtMs == null || task.overdue || end <= task.dueAtMs
-                        val energy = slotEnergy(t)
-                        val energyOk = !isDeep || energy >= task.energyNeed - 1
-                        when {
-                            !dueOk -> sawCapacityButPastDue = true
-                            !energyOk -> sawCapacityButBadEnergy = true
-                            else -> {
-                                val energyMatch = 1.0 - (kotlin.math.abs(energy - task.energyNeed) * 0.1)
-                                val fragPenalty = if (t > free.first && !usedIntervals.any { it.last + 1L == t }) 0.05 else 0.0
-                                val fit = s * energyMatch - fragPenalty
-                                if (task.overdue) {
-                                    bestStart = t // earliest feasible slot
-                                    break@slots
-                                }
-                                if (fit > bestFit) {
-                                    bestFit = fit
-                                    bestStart = t
+            // Pass 0 keeps the candidate out of other areas' template slots; pass 1 (only when pass 0 found
+            // nothing) lets capacity win. Inside its own template slot a candidate gets [TEMPLATE_BONUS].
+            for (allowForeign in listOf(false, true)) {
+                if (allowForeign && (bestStart != null || reservations.isEmpty())) break
+                var bestFit = Double.NEGATIVE_INFINITY
+                slots@ for (free in freeIntervals) {
+                    var t = free.first
+                    val lastAllowed = free.last + 1L - durMs
+                    while (t <= lastAllowed) {
+                        val end = t + durMs
+                        val overlapsUsed = usedIntervals.any { it.first < end && t < (it.last + 1L) }
+                        if (!overlapsUsed && (allowForeign || !foreignOverlap(reservations, task, t, end))) {
+                            // An overdue task can never end before its due time: schedule it as soon as possible.
+                            val dueOk = task.dueAtMs == null || task.overdue || end <= task.dueAtMs
+                            val energy = slotEnergy(t)
+                            val energyOk = !isDeep || energy >= task.energyNeed - 1
+                            when {
+                                !dueOk -> sawCapacityButPastDue = true
+                                !energyOk -> sawCapacityButBadEnergy = true
+                                else -> {
+                                    val energyMatch = 1.0 - (kotlin.math.abs(energy - task.energyNeed) * 0.1)
+                                    val fragPenalty = if (t > free.first && !usedIntervals.any { it.last + 1L == t }) 0.05 else 0.0
+                                    val fit = s * energyMatch - fragPenalty + templateBonus(reservations, task, t, end)
+                                    if (task.overdue) {
+                                        bestStart = t // earliest feasible slot
+                                        break@slots
+                                    }
+                                    if (fit > bestFit) {
+                                        bestFit = fit
+                                        bestStart = t
+                                    }
                                 }
                             }
                         }
+                        t += profile.slotGranularityMin * 60_000L
                     }
-                    t += profile.slotGranularityMin * 60_000L
                 }
             }
 
@@ -191,6 +204,7 @@ class DayPlanner(
                         locked = false,
                         reason = when {
                             task.overdue -> REASON_OVERDUE
+                            homeOf(reservations, task, bestStart, end) != null -> REASON_TEMPLATE_PREFIX + homeOf(reservations, task, bestStart, end)!!.t.label
                             task.kind == "habit" -> "habit"
                             else -> "score=${((s * 100).toInt()) / 100.0}"
                         },
@@ -208,7 +222,9 @@ class DayPlanner(
 
         // Deterministic local search (<= 200 iterations, seed = date): try swapping equal-duration unlocked pairs.
         val mutablePlaced = placed.toMutableList()
-        var bestObj = totalObjective(mutablePlaced, ::slotEnergy)
+        fun objective(list: List<Pair<Candidate, PlannedBlock>>) =
+            totalObjective(list, ::slotEnergy) + list.sumOf { (c, b) -> templateBonus(reservations, c, b.startAtMs, b.endAtMs) }
+        var bestObj = objective(mutablePlaced)
         if (mutablePlaced.size >= 2) {
             repeat(200) {
                 val i = rng.nextInt(mutablePlaced.size)
@@ -224,12 +240,15 @@ class DayPlanner(
                 if (tj.dueAtMs != null && bi.endAtMs > tj.dueAtMs) return@repeat
                 if (ti.energyNeed >= 4 && slotEnergy(bj.startAtMs) < ti.energyNeed - 1) return@repeat
                 if (tj.energyNeed >= 4 && slotEnergy(bi.startAtMs) < tj.energyNeed - 1) return@repeat
+                // A swap never moves work into another area's template slot.
+                if (!foreignOverlap(reservations, ti, bi.startAtMs, bi.endAtMs) && foreignOverlap(reservations, ti, bj.startAtMs, bj.endAtMs)) return@repeat
+                if (!foreignOverlap(reservations, tj, bj.startAtMs, bj.endAtMs) && foreignOverlap(reservations, tj, bi.startAtMs, bi.endAtMs)) return@repeat
 
                 val oldI = mutablePlaced[i]
                 val oldJ = mutablePlaced[j]
-                mutablePlaced[i] = ti to bi.copy(startAtMs = bj.startAtMs, endAtMs = bj.endAtMs)
-                mutablePlaced[j] = tj to bj.copy(startAtMs = bi.startAtMs, endAtMs = bi.endAtMs)
-                val candObj = totalObjective(mutablePlaced, ::slotEnergy)
+                mutablePlaced[i] = ti to bi.copy(startAtMs = bj.startAtMs, endAtMs = bj.endAtMs, reason = reasonAt(reservations, ti, bj.startAtMs, bj.endAtMs, bi.reason))
+                mutablePlaced[j] = tj to bj.copy(startAtMs = bi.startAtMs, endAtMs = bi.endAtMs, reason = reasonAt(reservations, tj, bi.startAtMs, bi.endAtMs, bj.reason))
+                val candObj = objective(mutablePlaced)
                 if (candObj > bestObj + 1e-9) {
                     bestObj = candObj
                 } else {
@@ -283,10 +302,34 @@ class DayPlanner(
         val dueAtMs: Long?,
         val score: Double,
         val overdue: Boolean,
+        /** Template slots this candidate belongs in (see [SlotTemplates.matches]). */
+        val templateIds: Set<String> = emptySet(),
     )
+
+    /** A template occurrence on the planned day, as UTC ms. */
+    private data class Reservation(val t: SlotTemplate, val startMs: Long, val endMs: Long)
+
+    private fun foreignOverlap(res: List<Reservation>, c: Candidate, s: Long, e: Long): Boolean =
+        res.any { it.t.id !in c.templateIds && it.startMs < e && s < it.endMs }
+
+    private fun homeOf(res: List<Reservation>, c: Candidate, s: Long, e: Long): Reservation? =
+        res.firstOrNull { it.t.id in c.templateIds && s >= it.startMs && e <= it.endMs }
+
+    private fun templateBonus(res: List<Reservation>, c: Candidate, s: Long, e: Long): Double =
+        if (homeOf(res, c, s, e) != null) TEMPLATE_BONUS else 0.0
+
+    private fun reasonAt(res: List<Reservation>, c: Candidate, s: Long, e: Long, old: String): String {
+        homeOf(res, c, s, e)?.let { return REASON_TEMPLATE_PREFIX + it.t.label }
+        if (!old.startsWith(REASON_TEMPLATE_PREFIX)) return old
+        return if (c.kind == "habit") "habit" else "score=${((c.score * 100).toInt()) / 100.0}"
+    }
 
     companion object {
         const val REASON_OVERDUE = "overdue"
+        /** Block reason when placed inside its own ideal-week slot: `template:<label>`. */
+        const val REASON_TEMPLATE_PREFIX = "template:"
+        /** Fit bonus inside a matching template slot (scores are 0..1, so this dominates slot choice). */
+        const val TEMPLATE_BONUS = 0.5
         /** Habits are user commitments: fixed mid score (between a plain task and an urgent one). */
         const val HABIT_SCORE = 0.45
         const val HABIT_ENERGY_NEED = 2

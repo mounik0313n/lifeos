@@ -62,6 +62,16 @@ internal fun runLifeSelfTest(db: VaultFlowDatabase, nodeId: String): Int = runBl
         if (logs.any { it == null }) return@runBlocking fail("quick_log")
         steps += "logs=3"
 
+        // Wave 2: offline food log + ideal-week template through the same hub.
+        val meal = hub.handleCapture("dinner 2 roti dal")
+        val slot = service.addSlotTemplate("gym mon wed fri 07:00-08:00")
+        val kcal = coach.dayOf("2027-01-04", clock[0]).kcal
+        val insights = dashboard.insights(clock[0])
+        if (meal == null || slot !is com.vaultflow.shared.life.LifeResult.Ok || kcal != 380 || insights.kcalWeek.last() != 380 || dashboard.templates().size != 1) {
+            return@runBlocking fail("wave2 meal=$meal slot=$slot kcal=$kcal")
+        }
+        steps += "food=380kcal slot=1"
+
         clock[0] = ist(4, 21, 45)
         val evening = coach.issueDueCards(clock[0])
         val day = coach.dayOf("2027-01-04", clock[0])

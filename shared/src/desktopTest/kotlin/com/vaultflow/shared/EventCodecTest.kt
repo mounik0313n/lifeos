@@ -82,6 +82,11 @@ class EventCodecTest {
         com.vaultflow.shared.events.SkillPlanProposedPayload("2027-01-04", listOf(com.vaultflow.shared.events.SkillPlanBlock("Synthetic Kotlin", "2027-01-04", 1260, 30, "practice"))),
         com.vaultflow.shared.events.SkillPlanWithdrawnPayload("2027-01-04", listOf(com.vaultflow.shared.events.SkillPlanBlock("Synthetic Kotlin", "2027-01-04", 1260, 30, "practice"))),
         com.vaultflow.shared.events.SkillPlanStatusPayload("draft", "accepted"),
+        // Wave 2: food + ideal-week templates
+        com.vaultflow.shared.events.FoodLoggedPayload(com.vaultflow.shared.events.FoodLogSnapshot("lunch", "roti", 2.0, 200, 6.0, 1_798_000_000_000L)),
+        com.vaultflow.shared.events.FoodRemovedPayload(com.vaultflow.shared.events.FoodLogSnapshot("", "water", 2.0, 0, 0.0, 1_798_000_000_000L)),
+        com.vaultflow.shared.events.SlotTemplateAddedPayload(com.vaultflow.shared.events.SlotTemplateSnapshot("fitness", "Gym", listOf("MO", "WE", "FR"), 420, 480)),
+        com.vaultflow.shared.events.SlotTemplateRemovedPayload(com.vaultflow.shared.events.SlotTemplateSnapshot("work", "Deep work", listOf("MO"), 570, 720)),
         // Takeout bridge (people)
         com.vaultflow.shared.events.PersonCreatedPayload(com.vaultflow.shared.events.PersonSnapshot("Synthetic Person", "family")),
         com.vaultflow.shared.events.PersonDeletedPayload(com.vaultflow.shared.events.PersonSnapshot("Synthetic Person")),

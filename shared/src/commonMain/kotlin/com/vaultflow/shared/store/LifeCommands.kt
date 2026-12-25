@@ -6,12 +6,17 @@ import com.vaultflow.shared.events.DoseSkippedPayload
 import com.vaultflow.shared.events.DoseTakenPayload
 import com.vaultflow.shared.events.EventPayload
 import com.vaultflow.shared.events.FieldChange
+import com.vaultflow.shared.events.FoodLogSnapshot
+import com.vaultflow.shared.events.FoodLoggedPayload
 import com.vaultflow.shared.events.LifeLogAddedPayload
 import com.vaultflow.shared.events.LifeLogSnapshot
 import com.vaultflow.shared.events.MedicationAddedPayload
 import com.vaultflow.shared.events.MedicationSnapshot
 import com.vaultflow.shared.events.MedicationStoppedPayload
 import com.vaultflow.shared.events.MedicationUpdatedPayload
+import com.vaultflow.shared.events.SlotTemplateAddedPayload
+import com.vaultflow.shared.events.SlotTemplateRemovedPayload
+import com.vaultflow.shared.events.SlotTemplateSnapshot
 import com.vaultflow.shared.events.WellbeingLimitSetPayload
 import com.vaultflow.shared.model.CapSource
 import com.vaultflow.shared.model.Id
@@ -75,6 +80,26 @@ sealed interface LifeCommand : Command {
         override fun payload() = LifeLogAddedPayload(snapshot)
     }
 
+    /** Meal item or water (`food.logged`, Undoable). */
+    data class AddFood(val logId: Id, val snapshot: FoodLogSnapshot, override val caps: List<CapSource> = listOf(CapSource.USER)) : LifeCommand {
+        override val entity get() = ENTITY_FOOD
+        override val entityId get() = logId
+        override fun payload() = FoodLoggedPayload(snapshot)
+    }
+
+    /** Ideal-week slot template (`slot.template.added`, Undoable; remove = undo or [RemoveSlotTemplate]). */
+    data class AddSlotTemplate(val templateId: Id, val snapshot: SlotTemplateSnapshot, override val caps: List<CapSource> = listOf(CapSource.USER)) : LifeCommand {
+        override val entity get() = ENTITY_SLOT
+        override val entityId get() = templateId
+        override fun payload() = SlotTemplateAddedPayload(snapshot)
+    }
+
+    data class RemoveSlotTemplate(val templateId: Id, val snapshot: SlotTemplateSnapshot, override val caps: List<CapSource> = listOf(CapSource.USER)) : LifeCommand {
+        override val entity get() = ENTITY_SLOT
+        override val entityId get() = templateId
+        override fun payload() = SlotTemplateRemovedPayload(snapshot)
+    }
+
     data class DismissCard(val cardId: String, override val caps: List<CapSource> = listOf(CapSource.USER)) : LifeCommand {
         override val entity get() = ENTITY_CARD
         override val entityId get() = Id(cardId)
@@ -87,6 +112,14 @@ sealed interface LifeCommand : Command {
         const val ENTITY_LIMIT = "wellbeing_limit"
         const val ENTITY_CARD = "coach_card"
         const val ENTITY_LOG = "life_log"
+        const val ENTITY_FOOD = "food_log"
+        const val ENTITY_SLOT = "slot_template"
+
+        /** Daily targets reuse `wellbeing.limit.set` (Undoable, LWW) under a `target.` category. */
+        const val TARGET_KCAL = "target.kcal"
+        const val TARGET_PROTEIN = "target.protein"
+        const val TARGET_WATER = "target.water"
+        const val TARGET_PREFIX = "target."
 
         fun doseId(medId: String, slotAt: Long) = "dose:$medId:$slotAt"
     }

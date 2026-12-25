@@ -22,6 +22,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.vaultflow.shared.life.AppCategories
+import com.vaultflow.shared.life.FoodTodayUi
+import com.vaultflow.shared.life.SlotTemplateUi
+import com.vaultflow.shared.store.LifeCommand
 import com.vaultflow.shared.life.LifeScreenModel
 import com.vaultflow.shared.life.MedicationInput
 import com.vaultflow.shared.ui.kit.ButtonKind
@@ -44,6 +47,10 @@ data class LifeActions(
     val stopMedication: (String) -> Unit,
     val dismissCard: (String) -> Unit,
     val setLimit: (String, Int?) -> Unit,
+    val addWater: () -> Unit = {},
+    val setTarget: (String, Int?) -> Unit = { _, _ -> },
+    val addSlot: (String) -> Unit = {},
+    val removeSlot: (String) -> Unit = {},
 )
 
 /**
@@ -56,7 +63,7 @@ fun LifeTab(model: LifeScreenModel?, message: String?, actions: LifeActions, mod
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         var log by remember { mutableStateOf("") }
         VfTextField(
-            value = log, onValueChange = { log = it }, placeholder = "took my BP tablet · gym 45 min · Kotlin chadivanu 30 min",
+            value = log, onValueChange = { log = it }, placeholder = "took my BP tablet · gym 45 min · Kotlin chadivanu 30 min · lunch 2 roti dal",
             label = "Quick log", onSubmit = { if (log.isNotBlank()) { actions.quickLog(log); log = "" } },
         )
         if (!message.isNullOrBlank()) Text(message, style = Vf.type.caption, color = c.textMuted)
@@ -98,6 +105,8 @@ fun LifeTab(model: LifeScreenModel?, message: String?, actions: LifeActions, mod
                 Gap(VfSpace.xs)
             }
         }
+        FoodSection(model.food, actions)
+        IdealWeekSection(model.templates, actions)
         SectionHeader("Medications", count = model.meds.count { it.active })
         for (m in model.meds) {
             ListRow(
@@ -116,6 +125,65 @@ fun LifeTab(model: LifeScreenModel?, message: String?, actions: LifeActions, mod
         }
         Text("VaultFlow records what you tell it. It never gives dosing advice.", style = Vf.type.caption, color = c.textMuted)
     }
+}
+
+/** Food today (offline estimates) + targets + water. Meals are logged through Quick log or the main capture box. */
+@Composable
+private fun FoodSection(f: FoodTodayUi, actions: LifeActions) {
+    val c = Vf.colors
+    SectionHeader("Food", caption = "Estimates from a built-in table · \"lunch 2 roti dal\", \"biryani\", \"2 glasses water\"") {
+        VfButton("+1 water", actions.addWater, compact = true)
+    }
+    VfCard {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(VfSpace.l)) {
+            FoodStat("kcal", f.kcal, f.kcalTarget, Modifier.weight(1f))
+            FoodStat("protein g", f.proteinG, f.proteinTarget, Modifier.weight(1f))
+            FoodStat("water", f.water, f.waterTarget, Modifier.weight(1f))
+        }
+        if (f.items.isNotEmpty()) {
+            Gap(VfSpace.s)
+            for (i in f.items) {
+                Text("${i.time} · ${i.meal} · ${if (i.qty == "1") "" else i.qty + " "}${i.name} · ~${i.kcal} kcal, ${i.proteinG} g", style = Vf.type.bodySmall, color = c.textMuted)
+            }
+        }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
+        TargetField("kcal / day", LifeCommand.TARGET_KCAL, f.kcalTarget, actions.setTarget, Modifier.weight(1f))
+        TargetField("protein g / day", LifeCommand.TARGET_PROTEIN, f.proteinTarget, actions.setTarget, Modifier.weight(1f))
+        TargetField("water glasses", LifeCommand.TARGET_WATER, f.waterTarget, actions.setTarget, Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun FoodStat(label: String, value: Int, target: Int?, modifier: Modifier) {
+    val c = Vf.colors
+    Column(modifier) {
+        Text(value.toString() + (target?.let { " / $it" } ?: ""), style = Vf.type.title, color = if (target != null && value >= target) c.success else c.text)
+        Text(label, style = Vf.type.caption, color = c.textMuted)
+    }
+}
+
+@Composable
+private fun TargetField(label: String, key: String, current: Int?, onSet: (String, Int?) -> Unit, modifier: Modifier) {
+    var text by remember(current) { mutableStateOf(current?.toString() ?: "") }
+    VfTextField(text, { text = it.filter(Char::isDigit).take(4) }, "optional", modifier, label = label, onSubmit = { onSet(key, text.toIntOrNull()) })
+}
+
+/** Ideal-week templates: soft reservations the planner keeps for matching work. */
+@Composable
+private fun IdealWeekSection(templates: List<SlotTemplateUi>, actions: LifeActions) {
+    SectionHeader("Ideal week", count = templates.size, caption = "The planner places matching tasks and habits in these slots and keeps other work out")
+    for (t in templates) {
+        ListRow(
+            title = t.label, subtitle = "${t.days} · ${t.time} · ${t.area}",
+            actions = { VfButton("Remove", { actions.removeSlot(t.id) }, kind = ButtonKind.GHOST, compact = true) },
+        )
+    }
+    var text by remember { mutableStateOf("") }
+    VfTextField(
+        text, { text = it.take(80) }, "gym mon wed fri 07:00-08:00 · deep work weekdays 09:30-12:00 · learning daily 21:00-21:30",
+        label = "Add slot", onSubmit = { if (text.isNotBlank()) { actions.addSlot(text); text = "" } },
+    )
 }
 
 @Composable

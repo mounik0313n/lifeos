@@ -773,6 +773,10 @@ try {
 #   4. `adb shell dumpsys alarm | findstr com.vaultflow.core` still shows the next-day alarm (series kept);
 #   5. reboot -> alarm re-armed (BOOT_COMPLETED rearm).
 Add-Result "Meds reminder: Done logs dose, series kept" "MANUAL" "DEVICE-PENDING: More -> Life -> add a synthetic med 2 min ahead, Done, check the next-day alarm (shared path PASS in LifeFlowE2ETest)"
+# ---- Wave 2: Dashboard, food log, ideal-week slots (shared path: LifeWave2Test + Desk `--phase life`) ----
+Add-Result "Dashboard renders and cards open Life" "MANUAL" "DEVICE-PENDING: More -> Dashboard; tap Food card -> Life screen (phone-size render PASS in Desk --phase ui)"
+Add-Result "Food quick log + undo" "MANUAL" "DEVICE-PENDING: capture box: lunch 2 roti dal -> snackbar shows ~380 kcal estimate; Undo -> Life Food shows 0"
+Add-Result "Ideal-week slot in plan" "MANUAL" "DEVICE-PENDING: More -> Life -> Add slot: gym mon wed fri 07:00-08:00; replan on a Monday -> gym habit at 07:00"
 
 if ($JsonOut) {
     $Results | ConvertTo-Json -Depth 4 | Set-Content -Path $JsonOut -Encoding UTF8

@@ -19,6 +19,7 @@ import com.vaultflow.shared.capture.LaunchIntentSanitizer
 import com.vaultflow.shared.life.LifeHub
 import com.vaultflow.shared.ui.VaultFlowApp
 import com.vaultflow.shared.ui.VaultFlowIntentHandler
+import com.vaultflow.shared.ui.dashboardDestination
 import com.vaultflow.shared.ui.lifeDestination
 import kotlinx.coroutines.launch
 
@@ -59,8 +60,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         val activityStartNs = SystemClock.elapsedRealtimeNanos()
         super.onCreate(savedInstanceState)
-        // H1 (§19): FLAG_SECURE on the whole CORE UI: every screen shows vault content (no screenshots,
-        // screen recording, or recents thumbnail). Device check is DEVICE-PENDING.
+        // H1 (§19): FLAG_SECURE on all CORE UI (no screenshots/recording/recents thumbnail); DEVICE-PENDING.
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         requestNotificationsIfNeeded()
         handleLaunchIntent(intent, mode = "cold", fallbackStartNs = activityStartNs)
@@ -73,7 +73,7 @@ class MainActivity : ComponentActivity() {
             }
             VaultFlowApp(
                 state = state,
-                extraDestinations = listOf(lifeDestination("phone-life", null) { life }, com.vaultflow.shared.ui.skillsDestination(skills)), // More: Life, Skills
+                extraDestinations = listOf(dashboardDestination("phone-dash", null, "phone-life") { life }, lifeDestination("phone-life", null) { life }, com.vaultflow.shared.ui.skillsDestination(skills)), // More: Dashboard, Life, Skills
                 onIntent = { uiIntent -> intentHandler.handle(uiIntent) },
                 onInputFocused = {
                     val startNs = pendingTapStartNs

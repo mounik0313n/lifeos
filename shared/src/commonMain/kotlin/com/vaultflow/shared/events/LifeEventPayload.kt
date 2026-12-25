@@ -194,3 +194,81 @@ data class LifeLogRemovedPayload(val snapshot: LifeLogSnapshot) : UndoablePayloa
         const val TYPE_NAME = "life.log.removed"
     }
 }
+
+/**
+ * Food / water quick log (Wave 2). kcal and protein are per-serving ESTIMATES from the bundled offline
+ * [com.vaultflow.shared.life.NutritionTable] times [qty], frozen at log time. Water uses [name] = [FOOD_WATER]
+ * with [qty] = glasses. `food.logged` ⇄ `food.removed`: immutable snapshot, only `deleted` is LWW by HLC.
+ */
+@Serializable
+data class FoodLogSnapshot(
+    /** breakfast | lunch | snack | dinner | "" (water). */
+    val meal: String,
+    val name: String,
+    val qty: Double,
+    val kcal: Int,
+    val proteinG: Double,
+    val at: Long,
+)
+
+const val FOOD_WATER = "water"
+
+@Serializable
+@SerialName("food.logged")
+data class FoodLoggedPayload(val snapshot: FoodLogSnapshot) : UndoablePayload {
+    override val typeName: String get() = TYPE_NAME
+    override fun inverse(): UndoablePayload = FoodRemovedPayload(snapshot)
+
+    companion object {
+        const val TYPE_NAME = "food.logged"
+    }
+}
+
+@Serializable
+@SerialName("food.removed")
+data class FoodRemovedPayload(val snapshot: FoodLogSnapshot) : UndoablePayload {
+    override val typeName: String get() = TYPE_NAME
+    override fun inverse(): UndoablePayload = FoodLoggedPayload(snapshot)
+
+    companion object {
+        const val TYPE_NAME = "food.removed"
+    }
+}
+
+/**
+ * Ideal-week time-slot template (Wave 2): a recurring per-area soft reservation, e.g. gym MO/WE/FR
+ * 07:00–08:00 IST. [days] are RFC 5545 codes (MO..SU), [startMin]/[endMin] are IST minutes of the day.
+ * The DayPlanner places matching tasks / habits there and keeps others out unless capacity forces it.
+ * `slot.template.added` ⇄ `slot.template.removed`; only `deleted` is LWW by HLC.
+ */
+@Serializable
+data class SlotTemplateSnapshot(
+    /** fitness | skills | work | health | wellbeing | other. "work" + a label containing "deep" = deep work. */
+    val area: String,
+    val label: String,
+    val days: List<String>,
+    val startMin: Int,
+    val endMin: Int,
+)
+
+@Serializable
+@SerialName("slot.template.added")
+data class SlotTemplateAddedPayload(val snapshot: SlotTemplateSnapshot) : UndoablePayload {
+    override val typeName: String get() = TYPE_NAME
+    override fun inverse(): UndoablePayload = SlotTemplateRemovedPayload(snapshot)
+
+    companion object {
+        const val TYPE_NAME = "slot.template.added"
+    }
+}
+
+@Serializable
+@SerialName("slot.template.removed")
+data class SlotTemplateRemovedPayload(val snapshot: SlotTemplateSnapshot) : UndoablePayload {
+    override val typeName: String get() = TYPE_NAME
+    override fun inverse(): UndoablePayload = SlotTemplateAddedPayload(snapshot)
+
+    companion object {
+        const val TYPE_NAME = "slot.template.removed"
+    }
+}

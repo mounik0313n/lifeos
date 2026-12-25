@@ -86,6 +86,7 @@ internal object UiSelfTest {
         Shot("settings", VaultFlowTab.NOW, extraId = "settings"),
         Shot("scripts", VaultFlowTab.NOW, extraId = DESK_SCRIPTS_ID),
         Shot("sync", VaultFlowTab.NOW, extraId = DESK_SYNC_ID),
+        Shot("dashboard", VaultFlowTab.NOW, extraId = LifeUiPreview.DESK_DASH_ID),
         Shot("commandbar", VaultFlowTab.NOW, commandBar = true),
     )
 
@@ -136,7 +137,10 @@ internal object UiSelfTest {
                     val base = SyntheticUi.state(shot.tab)
                     val state = SyntheticUi.lang(shot.name, base.copy(guardian = base.guardian.copy(available = false)))
                     renderPng(PHONE_W * PHONE_SCALE, PHONE_H * PHONE_SCALE, PHONE_SCALE.toFloat()) {
-                        VaultFlowApp(state = state, onIntent = {}, themeMode = mode, clockNowMs = { SyntheticUi.NOW_MS }, initialExtraId = shot.extraId)
+                        VaultFlowApp(
+                            state = state, onIntent = {}, themeMode = mode, clockNowMs = { SyntheticUi.NOW_MS }, initialExtraId = shot.extraId,
+                            extraDestinations = if (shot.extraId == LifeUiPreview.PHONE_DASH_ID) listOf(LifeUiPreview.destination(LifeUiPreview.PHONE_DASH_ID, null)) else emptyList(),
+                        )
                     }
                 }
                 val png = result.getOrNull()
@@ -178,6 +182,7 @@ internal object UiSelfTest {
             )
         },
         syncDestination { SyncScreen(syntheticSync(), SyntheticUi.NOW_MS, SyncActions()) },
+        LifeUiPreview.destination(LifeUiPreview.DESK_DASH_ID, "Desk"),
     )
 
     private fun syntheticSync(): DeskSyncUiState {
@@ -213,6 +218,7 @@ internal object UiSelfTest {
         Shot("vault", VaultFlowTab.VAULT),
         Shot("night", VaultFlowTab.NIGHT),
         Shot("settings", VaultFlowTab.NOW, extraId = "settings"),
+        Shot("dashboard", VaultFlowTab.NOW, extraId = LifeUiPreview.PHONE_DASH_ID),
         Shot("lang-te", VaultFlowTab.NOW),
         Shot("lang-hi", VaultFlowTab.NOW),
     )

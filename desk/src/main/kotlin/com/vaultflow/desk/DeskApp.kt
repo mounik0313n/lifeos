@@ -33,6 +33,7 @@ import com.vaultflow.shared.ui.SensitiveOpenGate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import com.vaultflow.shared.ui.ExtraDestination
+import com.vaultflow.shared.ui.dashboardDestination
 import com.vaultflow.shared.ui.lifeDestination
 import com.vaultflow.shared.ui.VaultFlowApp
 import com.vaultflow.shared.ui.VaultFlowIntent
@@ -115,6 +116,7 @@ internal fun ApplicationScope.DeskApp(
 
     val extras = remember(controller, voice, sync, security, skills) {
         buildList {
+            add(dashboardDestination("desk-dashboard", "Desk", "desk-life") { controller.life }) // Wave 2 dashboard (shared)
             add(lifeDestination("desk-life", "Desk") { controller.life }) // Life areas + Coach (shared LifeScreenHost)
             add(workDestination { WorkPanel(controller) })
             add(scriptsDestination { ScriptsPanel(controller) }) // Slice 8d

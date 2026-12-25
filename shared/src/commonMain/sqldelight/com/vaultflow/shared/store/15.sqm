@@ -1,0 +1,29 @@
+-- Wave 2: food log + ideal-week slot templates (schema v15 -> v16).
+
+-- Wave 2: food / water quick log (estimates from the bundled offline table); only `deleted` is LWW by HLC.
+CREATE TABLE IF NOT EXISTS food_logs (
+    id TEXT PRIMARY KEY NOT NULL,
+    meal TEXT NOT NULL,
+    name TEXT NOT NULL,
+    qty REAL NOT NULL,
+    kcal INTEGER NOT NULL,
+    protein_g REAL NOT NULL,
+    at INTEGER NOT NULL,
+    deleted INTEGER NOT NULL DEFAULT 0,
+    deleted_hlc TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS food_logs_at ON food_logs(at);
+
+-- Wave 2: ideal-week slot templates (soft reservations for the DayPlanner); days = "MO,WE,FR".
+CREATE TABLE IF NOT EXISTS slot_templates (
+    id TEXT PRIMARY KEY NOT NULL,
+    area TEXT NOT NULL,
+    label TEXT NOT NULL,
+    days TEXT NOT NULL,
+    start_min INTEGER NOT NULL,
+    end_min INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    deleted INTEGER NOT NULL DEFAULT 0,
+    deleted_hlc TEXT NOT NULL
+);

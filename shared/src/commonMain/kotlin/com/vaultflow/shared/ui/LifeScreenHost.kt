@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import com.vaultflow.shared.life.FoodCaptureIntent
 import com.vaultflow.shared.life.LifeHub
 import com.vaultflow.shared.life.LifeResult
 import com.vaultflow.shared.life.LifeScreenModel
@@ -51,7 +52,11 @@ fun LifeScreenHost(hub: () -> LifeHub?) {
     }
     fun say(r: LifeResult, ok: String) = when (r) {
         is LifeResult.Ok -> ok
-        is LifeResult.Rejected -> "Not saved: ${r.reason.replace('_', ' ')}"
+        is LifeResult.Rejected -> when {
+            r.reason == "unparsed" -> "Not understood. Try: gym mon wed fri 07:00-08:00"
+            r.reason.startsWith("overlaps:") -> "Overlaps your \"${r.reason.removePrefix("overlaps:")}\" slot."
+            else -> "Not saved: ${r.reason.replace('_', ' ')}"
+        }
     }
     LifeTab(
         model = model,
@@ -63,6 +68,10 @@ fun LifeScreenHost(hub: () -> LifeHub?) {
             stopMedication = { id -> act { say(it.service.stopMedication(id), "Stopped. Reminders cancelled.") } },
             dismissCard = { id -> act { say(it.service.dismissCard(id), "Dismissed.") } },
             setLimit = { cat, min -> act { say(it.service.setLimit(cat, min), if (min == null) "Limit removed." else "Limit set.") } },
+            addWater = { act { say(it.service.logFood(FoodCaptureIntent.Water(1)), "Logged 1 glass of water.") } },
+            setTarget = { key, v -> act { say(it.service.setTarget(key, v), if (v == null) "Target removed." else "Target set.") } },
+            addSlot = { text -> act { say(it.service.addSlotTemplate(text), "Slot added. The planner keeps it from the next plan.") } },
+            removeSlot = { id -> act { say(it.service.removeSlotTemplate(id), "Slot removed.") } },
         ),
     )
 }

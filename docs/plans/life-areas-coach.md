@@ -75,6 +75,23 @@ Desk is the composition root; the phone gets the shared engine (ReminderEngine D
 - Weekly card and work-area numbers have no golden tests; Life screen not visually checked.
 - The planner does not see any life data (safe default). A USER-only summary (names + adherence) is a follow-up for the brain owner.
 
+## Wave 2: Dashboard, food, ideal-week templates (2026-12-26)
+
+| Bullet | Files | Tests | Status |
+|---|---|---|---|
+| Dashboard (Desk sidebar + phone More): time by area, sleep/steps/resting HR, screen vs limits, meds adherence, focus by project, skills + streaks, food, ideal week; each card opens its area | `ui/DashboardScreen.kt`, `life/LifeDashboard.kt` (`insights`), `ui/VaultFlowApp.kt` (`LocalVfNavigate`), `DeskApp.kt`, `MainActivity.kt` | LifeWave2Test, Desk `--phase ui` (`dashboard` at 1280x800 and 412x915) | DONE (phone DEVICE-PENDING) |
+| Other lanes' cards (BMI / vitals, MoneySummary, work-life score) | `DashboardFeed` / `DashboardTile` contract, no-op default | compile | PARTIAL: contract only, lanes not on main yet |
+| Food: offline table (~160 Indian + global foods, estimates), English/Telugu/Hindi parser, Undoable `food.logged`/`food.removed`, water, kcal/protein/water targets | `life/NutritionTable.kt`, `life/FoodCapture.kt`, `LifeService.logFood/setTarget`, `LifeHub.tryLog`, `LifeTab` Food section | LifeWave2Test (parser table, capture box + Undo, targets), property test, codec | DONE |
+| Coach uses food: "little protein by 2 PM" nudge (rules engine, budget, cooldown), evening/weekly lines | `CoachEngine`, `CoachRules.LOW_PROTEIN` | LifeWave2Test | DONE |
+| Ideal-week slot templates: one-line parser, Undoable `slot.template.added`/`removed`, overlap check | `engines/SlotTemplates.kt`, `LifeService.addSlotTemplate`, `LifeTab` Ideal week section | LifeWave2Test | DONE |
+| DayPlanner soft reservations: matching tasks/habits placed inside (bonus), others kept out unless capacity forces; swaps never move work into a foreign slot; Night Mind preview uses them too | `engines/DayPlanner.kt`, `DayPlanService`, `PlanPreviewBuilder` | golden day + capacity test, DayPlanService E2E | DONE |
+| Coach: actual vs template (kept/missed per slot, from creation time on) | `CoachEngine.slotsFor` | LifeWave2Test | DONE |
+| Migration `15.sqm` (schema 16, after Takeout 14.sqm): `food_logs`, `slot_templates` | `Life.sq`, `15.sqm` | DesktopDbMigrationTest | DONE |
+
+Honest gaps: food values are rough per-serving estimates (no portion sizes or brands); targets reuse `wellbeing.limit.set` under `target.*` (no new event type); "other" time = non-social screen time, not offline activities; deep-work kept = 50% focused minutes from Desk WorkSensor only (phone-only days show missed); no LLM explanation of template moves.
+
+Wave 2 results (rebased on main @ cf6cab2, thermal mode): 67 targeted desktop tests in 10 classes (LifeWave2, LifeFlowE2E, LifeProjectionProperty, EventCodec, DesktopDbMigration v16, DayPlanner, PlanAuditFixes, VaultFlowIntentHandler, TakeoutImport, ProjectorReplayProperty) 0 failed; desk + androidCore compile, verifyAuditGuards, verifyWiring PASS; Desk `--phase life` PASS (food=380kcal slot=1); Desk `--phase ui --only dashboard` PASS (Desk light/dark + phone dark). Full `check` not run (thermal).
+
 ## Test results (2026-12-26, rebased on main @ d0081ea; thermal mode: one Gradle command at a time, --max-workers=2)
 - `:shared:desktopTest --tests`: 73 tests in 15 classes, 0 failed. Classes: Life*, Rrule, ReminderEngine, PlanAuditFixes,
   AuditReminderApprovalFixes, DeskReminderFlow, ApprovalFlowE2E, EventCodec, DesktopDbMigration, VaultFlowIntentHandler,

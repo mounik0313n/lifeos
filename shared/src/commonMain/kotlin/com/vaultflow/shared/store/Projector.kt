@@ -48,7 +48,11 @@ import com.vaultflow.shared.events.CoachCardIssuedPayload
 import com.vaultflow.shared.events.DoseSkippedPayload
 import com.vaultflow.shared.events.DoseTakenPayload
 import com.vaultflow.shared.events.LifeFieldPayload
+import com.vaultflow.shared.events.FoodLoggedPayload
+import com.vaultflow.shared.events.FoodRemovedPayload
 import com.vaultflow.shared.events.LifeLogAddedPayload
+import com.vaultflow.shared.events.SlotTemplateAddedPayload
+import com.vaultflow.shared.events.SlotTemplateRemovedPayload
 import com.vaultflow.shared.events.LifeLogRemovedPayload
 import com.vaultflow.shared.events.MedicationAddedPayload
 import com.vaultflow.shared.events.MedicationRemovedPayload
@@ -212,7 +216,8 @@ class Projector(
             is MedicationAddedPayload, is MedicationRemovedPayload, is MedicationUpdatedPayload, is MedicationStoppedPayload,
             is DoseTakenPayload, is DoseSkippedPayload, is WellbeingLimitSetPayload,
             is CoachCardIssuedPayload, is CoachCardDismissedPayload,
-            is LifeLogAddedPayload, is LifeLogRemovedPayload -> life.apply(event)
+            is LifeLogAddedPayload, is LifeLogRemovedPayload,
+            is FoodLoggedPayload, is FoodRemovedPayload, is SlotTemplateAddedPayload, is SlotTemplateRemovedPayload -> life.apply(event)
             // Irreversible events with no read model. Listed explicitly (no `else`) so a new
             // payload type without a projection is a compile error, not a silent no-op.
             is CaptureReceivedPayload, is ActionRejectedPayload, is SyncAckedPayload, is ExternalRunRecordedPayload -> Unit

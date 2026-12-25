@@ -21,12 +21,15 @@ class LifeHub(
     val dashboard = LifeDashboard(database, coach, clockNowMs)
     private var lastTickAt = 0L
 
+    /** The hub clock (UTC ms), for read-only feeds. */
+    fun now(): Long = clockNowMs()
+
     /**
      * Quick log ("took my BP tablet", "gym 45 min", "Kotlin chadivanu 30 min"). Returns a short confirmation,
      * or null when the text is not a life log (callers then treat it as a normal capture).
      */
     suspend fun handleCapture(text: String): String? = when (val i = LifeCapture.parse(text)) {
-        null -> null
+        null -> FoodCapture.parse(text)?.let { f -> (service.logFood(f) as? LifeResult.Ok)?.let { foodMessage(f) } ?: "Not recorded." }
         is LifeCaptureIntent.Dose -> when (val r = service.recordTakenByName(i.query)) {
             is LifeResult.Ok -> "Marked taken."
             is LifeResult.Rejected -> when (r.reason) {
@@ -46,7 +49,7 @@ class LifeHub(
      */
     override suspend fun tryLog(text: String): LifeLogged? {
         val r = when (val i = LifeCapture.parse(text)) {
-            null -> return null
+            null -> return FoodCapture.parse(text)?.let { f -> service.logFood(f).okOrNull()?.let { LifeLogged(foodMessage(f), it.eventIds) } }
             is LifeCaptureIntent.Dose -> service.recordTakenByName(i.query).okOrNull()?.let { LifeLogged("Marked taken.", emptyList()) }
             is LifeCaptureIntent.Workout -> service.logWorkout(i.type, i.minutes).okOrNull()?.let { LifeLogged("Logged ${i.minutes} min ${i.type}.", it.eventIds) }
             is LifeCaptureIntent.Skill -> service.logSkill(i.skill, i.minutes).okOrNull()?.let {
@@ -57,6 +60,18 @@ class LifeHub(
     }
 
     override suspend fun undo(eventIds: List<String>): Boolean = eventIds.isNotEmpty() && service.undoAll(eventIds) is LifeResult.Ok
+
+    /** "Logged lunch: 2 roti, dal (~380 kcal, 15 g protein, estimate)." / "Logged 2 glasses of water." */
+    fun foodMessage(f: FoodCaptureIntent): String = when (f) {
+        is FoodCaptureIntent.Water -> "Logged ${f.glasses} glass${if (f.glasses == 1) "" else "es"} of water."
+        is FoodCaptureIntent.Meal -> {
+            val meal = f.meal.ifEmpty { FoodCapture.mealAt(clockNowMs()) }
+            val items = f.items.joinToString(", ") { (if (it.qty == 1.0) "" else fmtQty(it.qty) + " ") + it.name }
+            "Logged $meal: $items (~${f.items.sumOf { it.kcal }} kcal, ${f.items.sumOf { it.proteinG }.toInt()} g protein, estimate)."
+        }
+    }
+
+    private fun fmtQty(q: Double): String = if (q == kotlin.math.floor(q)) q.toInt().toString() else q.toString()
 
     private fun LifeResult.okOrNull(): LifeResult.Ok? = this as? LifeResult.Ok
 

@@ -33,6 +33,34 @@ CREATE TABLE life_logs (
 
 CREATE INDEX life_logs_at ON life_logs(at);
 
+-- Wave 2: food / water quick log (estimates from the bundled offline table); only `deleted` is LWW by HLC.
+CREATE TABLE food_logs (
+    id TEXT PRIMARY KEY NOT NULL,
+    meal TEXT NOT NULL,
+    name TEXT NOT NULL,
+    qty REAL NOT NULL,
+    kcal INTEGER NOT NULL,
+    protein_g REAL NOT NULL,
+    at INTEGER NOT NULL,
+    deleted INTEGER NOT NULL DEFAULT 0,
+    deleted_hlc TEXT NOT NULL
+);
+
+CREATE INDEX food_logs_at ON food_logs(at);
+
+-- Wave 2: ideal-week slot templates (soft reservations for the DayPlanner); days = "MO,WE,FR".
+CREATE TABLE slot_templates (
+    id TEXT PRIMARY KEY NOT NULL,
+    area TEXT NOT NULL,
+    label TEXT NOT NULL,
+    days TEXT NOT NULL,
+    start_min INTEGER NOT NULL,
+    end_min INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    deleted INTEGER NOT NULL DEFAULT 0,
+    deleted_hlc TEXT NOT NULL
+);
+
 -- One row per scheduled slot that has a statement; latest HLC wins (taken | skipped).
 CREATE TABLE med_doses (
     id TEXT PRIMARY KEY NOT NULL,
@@ -165,3 +193,36 @@ SELECT * FROM life_logs ORDER BY id;
 
 deleteAllLifeLogs:
 DELETE FROM life_logs;
+
+upsertFoodLogLatestWins:
+INSERT INTO food_logs(id, meal, name, qty, kcal, protein_g, at, deleted, deleted_hlc) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET deleted = excluded.deleted, deleted_hlc = excluded.deleted_hlc
+WHERE excluded.deleted_hlc > food_logs.deleted_hlc;
+
+selectLiveFoodBetween:
+SELECT * FROM food_logs WHERE deleted = 0 AND at >= ? AND at < ? ORDER BY at ASC, id ASC;
+
+countFoodLogsSince:
+SELECT COUNT(*) FROM food_logs WHERE deleted = 0 AND name != 'water' AND at >= ?;
+
+selectAllFoodLogs:
+SELECT * FROM food_logs ORDER BY id;
+
+deleteAllFoodLogs:
+DELETE FROM food_logs;
+
+upsertSlotTemplateLatestWins:
+INSERT INTO slot_templates(id, area, label, days, start_min, end_min, created_at, deleted, deleted_hlc) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET
+    created_at = MIN(slot_templates.created_at, excluded.created_at),
+    deleted = CASE WHEN excluded.deleted_hlc > slot_templates.deleted_hlc THEN excluded.deleted ELSE slot_templates.deleted END,
+    deleted_hlc = MAX(slot_templates.deleted_hlc, excluded.deleted_hlc);
+
+selectLiveSlotTemplates:
+SELECT * FROM slot_templates WHERE deleted = 0 ORDER BY start_min ASC, id ASC;
+
+selectAllSlotTemplates:
+SELECT * FROM slot_templates ORDER BY id;
+
+deleteAllSlotTemplates:
+DELETE FROM slot_templates;

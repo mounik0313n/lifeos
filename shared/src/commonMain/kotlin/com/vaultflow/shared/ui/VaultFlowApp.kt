@@ -148,10 +148,20 @@ fun VaultFlowApp(
         onIntent(VaultFlowIntent.SelectTab(VaultFlowTab.VAULT))
     }
 
+    val navigate: (String) -> Unit = { id ->
+        val tab = VaultFlowTab.entries.firstOrNull { it.name == id }
+        if (tab != null) {
+            extraId = null
+            onIntent(VaultFlowIntent.SelectTab(tab))
+        } else {
+            extraId = id
+        }
+    }
+
     VfTheme(mode = themeMode ?: settingsTheme, nowMs = nowMs) {
       BoxWithConstraints(Modifier.fillMaxSize()) {
       val compact = maxWidth < COMPACT_MAX_WIDTH
-      CompositionLocalProvider(LocalVfCompact provides compact) {
+      CompositionLocalProvider(LocalVfCompact provides compact, LocalVfNavigate provides navigate) {
         val items = navItems(state) + extraDestinations.map { it.nav }
         val selectedId = extraId ?: state.selectedTab.name
         AppScaffold(
@@ -160,15 +170,7 @@ fun VaultFlowApp(
             items = items,
             footer = listOf(settings.nav),
             selectedId = selectedId,
-            onSelect = { id ->
-                val tab = VaultFlowTab.entries.firstOrNull { it.name == id }
-                if (tab != null) {
-                    extraId = null
-                    onIntent(VaultFlowIntent.SelectTab(tab))
-                } else {
-                    extraId = id
-                }
-            },
+            onSelect = navigate,
             statusLine = if (state.dbReady) "Encrypted · on-device" else "Opening vault… (capture queued)",
             statusOk = state.dbReady,
             modifier = Modifier.onPreviewKeyEvent { e ->
@@ -357,3 +359,5 @@ private fun WarningBanner(w: WarningUiModel, incidents: List<IncidentUi>, onInte
         }
     }
 }
+/** Select a tab ([VaultFlowTab] name) or an extra destination by id from inside a screen (e.g. Dashboard cards). */
+val LocalVfNavigate = androidx.compose.runtime.staticCompositionLocalOf<(String) -> Unit> { {} }
