@@ -153,7 +153,7 @@ internal fun ApplicationScope.DeskApp(
             if (mainVisible) window.toFront()
         }
         if (locked) {
-            VfTheme(ThemeMode.SYSTEM) { LockScreen(security.lock) }
+            VfTheme(deskThemeMode(controller)) { LockScreen(security.lock) }
         } else CompositionLocalProvider(LocalSensitiveOpenGate provides gate) {
             VaultFlowApp(
                 state = state,
@@ -161,7 +161,7 @@ internal fun ApplicationScope.DeskApp(
                 clockNowMs = { System.currentTimeMillis() },
                 extraDestinations = extras,
                 onCommandEntry = { controller.openCommandBar() },
-                initialTheme = remember { runCatching { ThemeMode.valueOf(controller.theme().uppercase()) }.getOrDefault(ThemeMode.SYSTEM) },
+                initialTheme = remember { deskThemeMode(controller) },
                 onThemeChange = { controller.saveTheme(it.name.lowercase()) },
                 topBarActions = {
                     if (state.guardian.safeMode) VfChip("Safe mode", tone = Tone.DANGER, icon = VfIcons.Shield) // H2
@@ -183,3 +183,7 @@ internal fun ApplicationScope.DeskApp(
     if (barOpen && !locked) CommandBarWindow(controller, notices, voice)
     FocusOverlayWindow(controller.focus, focusState, redacted = locked)
 }
+
+/** Saved Settings theme (desk-settings.json); dark for new profiles. */
+internal fun deskThemeMode(controller: DeskController): ThemeMode =
+    runCatching { ThemeMode.valueOf(controller.theme().uppercase()) }.getOrDefault(ThemeMode.DARK)

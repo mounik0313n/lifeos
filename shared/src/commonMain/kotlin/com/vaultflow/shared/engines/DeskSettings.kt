@@ -29,7 +29,7 @@ data class DeskSettings(
      */
     val scripts: List<DeskScript> = emptyList(),
     /** UI theme override from the Settings screen: `system` | `light` | `dark`. */
-    val theme: String = DeskSettingsCodec.THEME_SYSTEM,
+    val theme: String = DeskSettingsCodec.THEME_DEFAULT,
 )
 
 /**
@@ -64,6 +64,9 @@ object DeskSettingsCodec {
     const val MAX_NUDGES_CAP = 3
 
     const val THEME_SYSTEM = "system"
+
+    /** Dark-first (owner, futuristic pass): new profiles start dark; the saved choice wins. */
+    const val THEME_DEFAULT = "dark"
     val THEMES = setOf(THEME_SYSTEM, "light", "dark")
 
     private val json = Json {
@@ -120,8 +123,8 @@ object DeskSettingsCodec {
         }
         if (scripts.size != s.scripts.size) s = s.copy(scripts = scripts)
         if (s.theme !in THEMES) {
-            errors += "theme '${s.theme.take(20)}' is not system/light/dark; using system"
-            s = s.copy(theme = THEME_SYSTEM)
+            errors += "theme '${s.theme.take(20)}' is not system/light/dark; using dark"
+            s = s.copy(theme = THEME_DEFAULT)
         }
         return DeskSettingsLoad(s, errors)
     }

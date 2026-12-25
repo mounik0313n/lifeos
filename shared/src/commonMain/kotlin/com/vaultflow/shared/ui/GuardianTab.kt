@@ -86,14 +86,17 @@ fun GuardianTab(state: VaultFlowUiState, onIntent: (VaultFlowIntent) -> Unit) {
             item(key = "inc-none") { Text("None. Guardian heals what it can on its own.", style = Vf.type.bodySmall, color = c.textMuted) }
         }
         items(g.incidents, key = { "i-${it.id}" }) { inc ->
-            VfCard {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+            // Incident: glass card with a red hairline border and a glowing red light.
+            com.vaultflow.shared.ui.kit.VfSurface(Modifier.fillMaxWidth(), color = c.dangerSoft.copy(alpha = c.dangerSoft.alpha * 0.6f), borderColor = c.danger.copy(alpha = 0.5f)) {
+                Row(Modifier.fillMaxWidth().padding(VfSpace.l), verticalAlignment = Alignment.CenterVertically) {
+                    com.vaultflow.shared.ui.kit.GlowDot(c.danger)
+                    Spacer(Modifier.width(VfSpace.s + VfSpace.xxs))
                     Column(Modifier.weight(1f)) {
                         Text(inc.summary, style = Vf.type.bodyStrong, color = c.text)
                         Text(
                             "${inc.status} · since ${IstFormatter.formatShort(inc.openedAtMs)} · ${inc.fingerprint}",
-                            style = Vf.type.caption,
-                            color = c.textFaint,
+                            style = Vf.type.mono.copy(fontSize = Vf.type.caption.fontSize),
+                            color = c.textMuted,
                         )
                     }
                     VfButton("Fix", { onIntent(GuardianIntent.Repair(inc.id)) }, kind = ButtonKind.PRIMARY, compact = true)
@@ -106,8 +109,8 @@ fun GuardianTab(state: VaultFlowUiState, onIntent: (VaultFlowIntent) -> Unit) {
                 g.components.forEachIndexed { i, comp ->
                     if (i > 0) VfDivider(Modifier.padding(vertical = VfSpace.xs))
                     Row(Modifier.fillMaxWidth().padding(vertical = VfSpace.xxs), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(VfSpace.s).clip(VfRadius.pill).background(lightColor(comp.light, c)))
-                        Spacer(Modifier.width(VfSpace.s))
+                        com.vaultflow.shared.ui.kit.GlowDot(lightColor(comp.light, c))
+                        Spacer(Modifier.width(VfSpace.xs))
                         Text(comp.label, style = Vf.type.body, color = c.text, modifier = Modifier.width(VfSpace.huge * 4))
                         Text(
                             buildString {

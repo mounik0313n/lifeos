@@ -52,72 +52,94 @@ data class VfColors(
     val focusRing: Color,
     val scrim: Color,
     val shadow: Color,
+    /** Opaque popover surface (menus, toasts, command bar) — [surface] / [raised] may be translucent glass. */
+    val solid: Color,
+    /** Signature gradient (primary button, active nav, focus glow, now-line, Next-action label). */
+    val gradA: Color,
+    val gradB: Color,
+    /** Glass top-edge highlight and hairline. */
+    val highlight: Color,
+    /** Aurora glow behind content (static, very low alpha). */
+    val auroraA: Color,
+    val auroraB: Color,
 )
 
 object VfPalette {
     val Light = VfColors(
         isDark = false,
-        bg = Color(0xFFF7F7F9),
-        chrome = Color(0xFFF0F0F3),
+        bg = Color(0xFFF6F6F9),
+        chrome = Color(0xFFF1F1F5),
         surface = Color(0xFFFFFFFF),
         raised = Color(0xFFFFFFFF),
-        sunken = Color(0xFFF1F2F5),
+        sunken = Color(0xFFF0F1F5),
         hover = Color(0x0B1B1F2A),
-        border = Color(0xFFE6E7EC),
-        borderStrong = Color(0xFFD3D5DC),
-        text = Color(0xFF15171C),
-        textMuted = Color(0xFF5C6270),
-        textFaint = Color(0xFF969CA8),
-        accent = Color(0xFF4F56E8),
-        accentSoft = Color(0xFFEDEEFD),
+        border = Color(0xFFE4E5EC),
+        borderStrong = Color(0xFFD0D2DB),
+        text = Color(0xFF12141A),
+        textMuted = Color(0xFF555B6A),
+        textFaint = Color(0xFF6E7483),
+        accent = Color(0xFF6D3FE0),
+        accentSoft = Color(0xFFF0EBFE),
         onAccent = Color(0xFFFFFFFF),
-        success = Color(0xFF15A06A),
-        successSoft = Color(0xFFE4F5ED),
-        warning = Color(0xFFC07A0B),
+        success = Color(0xFF0E8F5E),
+        successSoft = Color(0xFFE2F5EC),
+        warning = Color(0xFFAD6A06),
         warningSoft = Color(0xFFFBF1DE),
-        danger = Color(0xFFD93F45),
-        dangerSoft = Color(0xFFFCE9E9),
-        info = Color(0xFF2B7FD8),
-        infoSoft = Color(0xFFE6F0FB),
-        ai = Color(0xFF9440DC),
+        danger = Color(0xFFD12F3C),
+        dangerSoft = Color(0xFFFCE8EA),
+        info = Color(0xFF0B7FA3),
+        infoSoft = Color(0xFFE2F5FA),
+        ai = Color(0xFF8B3FD9),
         aiSoft = Color(0xFFF4EBFC),
-        focusRing = Color(0xFF7C82F2),
+        focusRing = Color(0xFF8B5CF6),
         scrim = Color(0x66101218),
         shadow = Color(0x140E1018),
+        solid = Color(0xFFFFFFFF),
+        gradA = Color(0xFF7C3AED),
+        gradB = Color(0xFF0891B2),
+        highlight = Color(0x00FFFFFF),
+        auroraA = Color(0x148B5CF6),
+        auroraB = Color(0x1222D3EE),
     )
 
+    /** Dark-first: near-black base, translucent glass surfaces, one violet→cyan gradient. */
     val Dark = VfColors(
         isDark = true,
-        bg = Color(0xFF0F1013),
-        chrome = Color(0xFF0B0C0E),
-        surface = Color(0xFF16181C),
-        raised = Color(0xFF1C1E24),
-        sunken = Color(0xFF121317),
-        hover = Color(0x10FFFFFF),
-        border = Color(0xFF25282F),
-        borderStrong = Color(0xFF353942),
-        text = Color(0xFFE9EAEE),
-        textMuted = Color(0xFF9DA2AD),
-        textFaint = Color(0xFF656B78),
-        accent = Color(0xFF8A8FFF),
-        accentSoft = Color(0xFF23253F),
-        onAccent = Color(0xFF0E0F1A),
-        success = Color(0xFF3CC686),
-        successSoft = Color(0xFF14291F),
-        warning = Color(0xFFE6AA45),
-        warningSoft = Color(0xFF2C2314),
-        danger = Color(0xFFF06A6E),
-        dangerSoft = Color(0xFF2E181A),
-        info = Color(0xFF5AAEF7),
-        infoSoft = Color(0xFF142330),
-        ai = Color(0xFFC58BFF),
-        aiSoft = Color(0xFF251B34),
-        focusRing = Color(0xFF9BA0FF),
-        scrim = Color(0x99000000),
+        bg = Color(0xFF07080C),
+        chrome = Color(0xFF090A0F),
+        surface = Color(0x0BFFFFFF),
+        raised = Color(0x12FFFFFF),
+        sunken = Color(0x07FFFFFF),
+        hover = Color(0x0FFFFFFF),
+        border = Color(0x17FFFFFF),
+        borderStrong = Color(0x29FFFFFF),
+        text = Color(0xFFEDEEF3),
+        textMuted = Color(0xFFA3A8B7),
+        textFaint = Color(0xFF7D8393),
+        accent = Color(0xFFA78BFA),
+        accentSoft = Color(0x268B5CF6),
+        onAccent = Color(0xFFFFFFFF),
+        success = Color(0xFF34D399),
+        successSoft = Color(0x1F34D399),
+        warning = Color(0xFFFBBF24),
+        warningSoft = Color(0x1FFBBF24),
+        danger = Color(0xFFF87171),
+        dangerSoft = Color(0x21F87171),
+        info = Color(0xFF22D3EE),
+        infoSoft = Color(0x1C22D3EE),
+        ai = Color(0xFFC4A5FF),
+        aiSoft = Color(0x228B5CF6),
+        focusRing = Color(0xFFA78BFA),
+        scrim = Color(0xB3000000),
         shadow = Color(0x66000000),
+        solid = Color(0xFF12131A),
+        gradA = Color(0xFF8B5CF6),
+        gradB = Color(0xFF22D3EE),
+        highlight = Color(0x24FFFFFF),
+        auroraA = Color(0x2E8B5CF6),
+        auroraB = Color(0x1F22D3EE),
     )
 }
-
 /** 4-pt spacing scale. */
 object VfSpace {
     val xxs: Dp = 2.dp
@@ -145,7 +167,7 @@ object VfSize {
     val control: Dp = 34.dp
     val controlS: Dp = 28.dp
     val rowMin: Dp = 44.dp
-    val sidebar: Dp = 228.dp
+    val sidebar: Dp = 208.dp
     val inspector: Dp = 320.dp
     val timeGutter: Dp = 56.dp
     val contentMax: Dp = 920.dp
@@ -160,8 +182,8 @@ object VfRadius {
     val xs = RoundedCornerShape(4.dp)
     val s = RoundedCornerShape(6.dp)
     val m = RoundedCornerShape(8.dp)
-    val l = RoundedCornerShape(12.dp)
-    val xl = RoundedCornerShape(16.dp)
+    val l = RoundedCornerShape(14.dp)
+    val xl = RoundedCornerShape(20.dp)
     val pill = RoundedCornerShape(percent = 50)
 }
 

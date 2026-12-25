@@ -29,7 +29,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -281,24 +290,34 @@ private fun Timeline(
                 )
                 val half = m + 30
                 if (half <= totalMin) {
-                    Box(Modifier.offset(y = (half * DP_PER_MIN).dp).padding(start = laneStart).fillMaxWidth().height(VfSize.hairline).background(c.border.copy(alpha = 0.45f)))
+                    Box(Modifier.offset(y = (half * DP_PER_MIN).dp).padding(start = laneStart).fillMaxWidth().height(VfSize.hairline).background(c.border.copy(alpha = c.border.alpha * 0.5f)))
                 }
                 m += 60
             }
 
-            // Now-line first so blocks draw over it (the label stays visible in the gutter).
+            // Now-line under the blocks so it never strikes through block text; the gradient time pill\n            // and pulse dot stay visible in the gutter.
             if (nowMin != null) {
                 Row(Modifier.offset(y = (nowMin * DP_PER_MIN).dp - VfSpace.s).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.width(gutter).padding(start = VfSpace.xs), contentAlignment = Alignment.CenterStart) {
                         Text(
                             IstFormatter.formatTime(plan.dayStartMs + nowMin * 60_000L),
                             style = Vf.type.time,
-                            color = c.onAccent,
-                            modifier = Modifier.clip(VfRadius.xs).background(c.danger).padding(horizontal = VfSpace.xs),
+                            color = Color.White,
+                            modifier = Modifier.clip(VfRadius.pill).background(Vf.gradientH).padding(horizontal = VfSpace.xs + VfSpace.xxs),
                         )
                     }
-                    Box(Modifier.size(VfSpace.s).clip(VfRadius.pill).background(c.danger))
-                    Box(Modifier.weight(1f).height(1.5.dp).background(c.danger))
+                    NowPulseDot()
+                    // Glowing now-line: a soft wide band under a crisp 1.5 dp gradient line.
+                    Box(Modifier.weight(1f).height(VfSpace.s), contentAlignment = Alignment.CenterStart) {
+                        val gA = c.gradA
+                        val gB = c.gradB
+                        Box(
+                            Modifier.fillMaxWidth().height(VfSpace.s).drawBehind {
+                                drawRect(Brush.verticalGradient(listOf(Color.Transparent, gA.copy(alpha = 0.22f), Color.Transparent)))
+                            },
+                        )
+                        Box(Modifier.fillMaxWidth().height(1.5.dp).background(Brush.horizontalGradient(listOf(gA, gB, gB.copy(alpha = 0.15f)))))
+                    }
                 }
             }
 
@@ -390,3 +409,20 @@ internal fun blockTags(b: PlanBlockUiModel): String = buildString {
 }
 
 private const val NOT_TODAY_CAP = 10
+
+/** Now-line head: a solid gradient dot with a slow, soft halo pulse. */
+@Composable
+private fun NowPulseDot() {
+    val c = Vf.colors
+    val pulse = rememberInfiniteTransition()
+    val r by pulse.animateFloat(0.35f, 1f, infiniteRepeatable(tween(1600, easing = LinearEasing), RepeatMode.Reverse))
+    val gA = c.gradA
+    Box(Modifier.size(VfSpace.l), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.size(VfSpace.l).drawBehind {
+                drawCircle(Brush.radialGradient(listOf(gA.copy(alpha = 0.55f * r), Color.Transparent)), radius = size.minDimension / 2)
+            },
+        )
+        Box(Modifier.size(VfSpace.s).clip(VfRadius.pill).background(Vf.gradient))
+    }
+}

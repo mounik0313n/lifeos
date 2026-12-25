@@ -5,7 +5,11 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.sp
 import com.vaultflow.shared.ui.kit.KeyHint
+import com.vaultflow.shared.ui.kit.aurora
+import com.vaultflow.shared.ui.kit.glassBorder
 import com.vaultflow.shared.ui.kit.ListRow
 import com.vaultflow.shared.ui.kit.VfDivider
 import com.vaultflow.shared.ui.kit.VfTextField
@@ -124,7 +128,7 @@ internal fun CommandBarWindow(controller: DeskController, notices: DeskNotices, 
             window.requestFocus()
             focusRequester.requestFocus()
         }
-        VfTheme(ThemeMode.SYSTEM) {
+        VfTheme(deskThemeMode(controller)) {
             CommandBarContent(
                 input = input,
                 onInput = { input = it },
@@ -169,7 +173,8 @@ internal fun CommandBarContent(
     val q = input.trim().lowercase()
     val hints = if (q.isEmpty()) COMMAND_HINTS else COMMAND_HINTS.filter { it.prefix.isNotEmpty() && it.prefix.trim().startsWith(q.substringBefore(' ')) }
     Column(
-        Modifier.fillMaxSize().background(c.raised).border(VfSize.hairline, c.borderStrong, VfRadius.l).padding(VfSpace.m),
+        // Glass panel: opaque base (it is its own opaque, square window), static aurora, highlight hairline.
+        Modifier.fillMaxSize().background(c.solid).aurora().glassBorder(androidx.compose.ui.graphics.RectangleShape).padding(VfSpace.m),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             VfTextField(
@@ -180,6 +185,7 @@ internal fun CommandBarContent(
                 large = true,
                 focusRequester = focusRequester,
                 onSubmit = onSubmit,
+                textStyle = Vf.type.title.copy(fontSize = 17.sp),
                 modifier = Modifier.weight(1f),
             )
             if (mic != null) {

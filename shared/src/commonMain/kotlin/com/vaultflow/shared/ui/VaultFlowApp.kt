@@ -86,7 +86,7 @@ fun VaultFlowApp(
     onCommandEntry: (() -> Unit)? = null,
     initialExtraId: String? = null,
     topBarActions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {},
-    initialTheme: ThemeMode = ThemeMode.SYSTEM,
+    initialTheme: ThemeMode = ThemeMode.DARK,
     onThemeChange: (ThemeMode) -> Unit = {},
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
@@ -155,7 +155,7 @@ fun VaultFlowApp(
                     extraId = id
                 }
             },
-            statusLine = if (state.dbReady) "Encrypted vault ready" else "Opening vault… (capture queued)",
+            statusLine = if (state.dbReady) "Encrypted · on-device" else "Opening vault… (capture queued)",
             statusOk = state.dbReady,
             modifier = Modifier.onPreviewKeyEvent { e ->
                 if (e.type == KeyEventType.KeyDown && (e.isCtrlPressed || e.isMetaPressed) && e.key == Key.K) {

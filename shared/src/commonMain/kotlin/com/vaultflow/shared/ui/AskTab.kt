@@ -23,6 +23,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -118,16 +123,37 @@ fun AskTab(state: AskUiState, onIntent: (VaultFlowIntent) -> Unit, updates: Brai
 @Composable
 private fun Composer(state: AskUiState, onIntent: (VaultFlowIntent) -> Unit) {
     val canSend = !state.running && state.input.isNotBlank()
-    VfTextField(
-        value = state.input,
-        onValueChange = { onIntent(AskIntent.InputChanged(it)) },
-        placeholder = "Ask (e.g. remind me tomorrow 5pm to call the bank)",
-        leadingIcon = VfIcons.Sparkle,
-        large = true,
-        onSubmit = { if (canSend) onIntent(AskIntent.Submit) },
-        modifier = Modifier.fillMaxWidth().padding(top = VfSpace.m, bottom = VfSpace.l),
+    val c = Vf.colors
+    val gA = c.gradA
+    val gB = c.gradB
+    // Floating command-palette composer: a soft violet/cyan glow pooled under the bar.
+    Box(
+        Modifier.fillMaxWidth().padding(top = VfSpace.m, bottom = VfSpace.l).drawBehind {
+            if (c.isDark) {
+                drawRect(
+                    Brush.radialGradient(
+                        listOf(gA.copy(alpha = 0.20f), gB.copy(alpha = 0.06f), Color.Transparent),
+                        center = Offset(size.width / 2, size.height),
+                        radius = size.width * 0.55f,
+                    ),
+                    topLeft = Offset(0f, -size.height),
+                    size = Size(size.width, size.height * 2.6f),
+                )
+            }
+        },
     ) {
-        VfButton(if (state.running) "Thinking…" else "Ask", { onIntent(AskIntent.Submit) }, kind = ButtonKind.AI, enabled = canSend, compact = true)
+        VfTextField(
+            value = state.input,
+            onValueChange = { onIntent(AskIntent.InputChanged(it)) },
+            placeholder = "Ask anything: remind me tomorrow 5pm to call the bank",
+            leadingIcon = VfIcons.Sparkle,
+            large = true,
+            onSubmit = { if (canSend) onIntent(AskIntent.Submit) },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            if (!state.running) com.vaultflow.shared.ui.kit.KeyHint("Enter")
+            VfButton(if (state.running) "Thinking…" else "Ask", { onIntent(AskIntent.Submit) }, kind = ButtonKind.PRIMARY, enabled = canSend, compact = true)
+        }
     }
 }
 

@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -46,7 +47,7 @@ fun VfToast(message: String, modifier: Modifier = Modifier, actionLabel: String?
             .widthIn(min = 280.dp, max = 520.dp)
             .shadow(12.dp, shape, ambientColor = c.shadow, spotColor = c.shadow)
             .clip(shape)
-            .background(if (c.isDark) c.raised else c.text)
+            .background(if (c.isDark) c.solid else c.text)
             .border(VfSize.hairline, if (c.isDark) c.borderStrong else c.text, shape)
             .padding(start = VfSpace.l, end = VfSpace.xs, top = VfSpace.xs, bottom = VfSpace.xs)
             .semantics { liveRegion = LiveRegionMode.Polite },
@@ -155,7 +156,7 @@ fun ChatBubble(
             Modifier.widthIn(max = 620.dp)
                 .clip(shape)
                 .background(if (fromCompanion) c.surface else c.accentSoft)
-                .border(VfSize.hairline, if (fromCompanion) c.border else c.accent.copy(alpha = 0.25f), shape)
+                .then(if (fromCompanion) Modifier.glassBorder(shape) else Modifier.border(VfSize.hairline, c.accent.copy(alpha = 0.25f), shape))
                 .padding(horizontal = VfSpace.l, vertical = VfSpace.m),
         ) {
             if (meta != null) Text(meta, style = Vf.type.caption, color = if (fromCompanion) c.ai else c.textMuted, modifier = Modifier.padding(bottom = VfSpace.xs))
@@ -173,7 +174,7 @@ fun ChatBubble(
 fun DiffBlock(before: List<String>, after: List<String>, modifier: Modifier = Modifier) {
     val c = Vf.colors
     Column(
-        modifier.fillMaxWidth().clip(VfRadius.m).background(c.sunken).border(VfSize.hairline, c.border, VfRadius.m).padding(vertical = VfSpace.xs),
+        modifier.fillMaxWidth().clip(VfRadius.m).background(c.sunken).glassBorder(VfRadius.m).padding(vertical = VfSpace.xs),
     ) {
         if (before.isEmpty() && after.isEmpty()) {
             Text("No field changes", style = Vf.type.mono, color = c.textFaint, modifier = Modifier.padding(horizontal = VfSpace.m, vertical = VfSpace.xs))
@@ -185,7 +186,12 @@ fun DiffBlock(before: List<String>, after: List<String>, modifier: Modifier = Mo
 
 @Composable
 private fun DiffLine(sign: String, text: String, fg: androidx.compose.ui.graphics.Color, bg: androidx.compose.ui.graphics.Color) {
-    Row(Modifier.fillMaxWidth().background(bg.copy(alpha = 0.7f)).padding(horizontal = VfSpace.m, vertical = VfSpace.xxs)) {
+    // Mono diff row: faint tint + a 2 dp coloured hairline on the left edge.
+    Row(
+        Modifier.fillMaxWidth().background(bg).drawBehind {
+            drawRect(fg, size = androidx.compose.ui.geometry.Size(2.dp.toPx(), size.height))
+        }.padding(horizontal = VfSpace.m, vertical = VfSpace.xs),
+    ) {
         Text(sign, style = Vf.type.mono, color = fg, modifier = Modifier.width(VfSpace.l))
         Text(text, style = Vf.type.mono, color = Vf.colors.text)
     }

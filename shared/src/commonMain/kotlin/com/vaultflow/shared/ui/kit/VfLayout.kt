@@ -29,6 +29,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -101,7 +106,7 @@ fun AppScaffold(
         Row(Modifier.fillMaxSize()) {
             Sidebar(brand, brandCaption, items, footer, selectedId, onSelect, statusLine, statusOk)
             Box(Modifier.width(VfSize.hairline).fillMaxHeight().background(c.border))
-            Box(Modifier.weight(1f).fillMaxHeight()) { content() }
+            Box(Modifier.weight(1f).fillMaxHeight().aurora()) { content() }
         }
         overlay()
     }
@@ -153,22 +158,49 @@ private fun Sidebar(
                 Modifier.padding(start = VfSpace.s, top = VfSpace.m),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(Modifier.size(VfSize.dot).clip(VfRadius.pill).background(if (statusOk) c.success else c.warning))
+                GlowDot(if (statusOk) c.success else c.warning)
                 Spacer(Modifier.width(VfSpace.s))
-                Text(statusLine, style = Vf.type.caption, color = c.textFaint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(statusLine, style = Vf.type.caption, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
 }
 
-/** Logo: accent tile with the vault glyph. */
+/**
+ * Static aurora: two large, very low-alpha radial glows (violet top-right, cyan bottom-left) drawn
+ * behind the content. No animation, so it costs one draw per frame of the parent only.
+ */
+@Composable
+fun Modifier.aurora(): Modifier {
+    val c = Vf.colors
+    val a = c.auroraA
+    val b = c.auroraB
+    return drawBehind {
+        val r = maxOf(size.width, size.height)
+        drawRect(Brush.radialGradient(listOf(a, Color.Transparent), center = Offset(size.width * 0.82f, -size.height * 0.08f), radius = r * 0.62f))
+        drawRect(Brush.radialGradient(listOf(b, Color.Transparent), center = Offset(size.width * 0.05f, size.height * 1.05f), radius = r * 0.55f))
+    }
+}
+
+/** Logo: gradient tile with the vault glyph. */
 @Composable
 fun BrandMark(modifier: Modifier = Modifier) {
     val c = Vf.colors
     Box(
-        modifier.size(VfSize.avatar).clip(VfRadius.m).background(Brush.linearGradient(listOf(c.accent, c.ai))),
+        modifier.size(VfSize.avatar).clip(VfRadius.m).background(Brush.linearGradient(listOf(c.gradA, c.gradB))),
         contentAlignment = Alignment.Center,
     ) { Icon(VfIcons.Vault, contentDescription = null, tint = Color.White, modifier = Modifier.size(VfSize.iconS)) }
+}
+
+/** Small status dot with a soft halo (live / health lights). */
+@Composable
+fun GlowDot(color: Color, modifier: Modifier = Modifier, size: androidx.compose.ui.unit.Dp = VfSize.dot) {
+    Box(
+        modifier.size(size * 2.4f).drawBehind {
+            drawCircle(Brush.radialGradient(listOf(color.copy(alpha = 0.45f), Color.Transparent)), radius = this.size.minDimension / 2)
+        },
+        contentAlignment = Alignment.Center,
+    ) { Box(Modifier.size(size).clip(VfRadius.pill).background(color)) }
 }
 
 @Composable
@@ -177,34 +209,50 @@ private fun SidebarRow(item: NavItem, selected: Boolean, hint: String?, onClick:
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
     val shape = VfRadius.m
+    val gA = c.gradA
+    val gB = c.gradB
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = VfSize.control)
+            .heightIn(min = VfSize.control + VfSpace.xxs)
             .vfFocusRing(shape)
             .clip(shape)
             .background(
                 when {
-                    selected -> c.surface
+                    selected -> c.raised
                     hovered -> c.hover
                     else -> Color.Transparent
                 },
             )
-            .border(VfSize.hairline, if (selected) c.border else Color.Transparent, shape)
+            .then(if (selected) Modifier.glassBorder(shape) else Modifier)
+            .drawBehind {
+                // Active indicator: a short gradient pill on the left edge.
+                if (selected) {
+                    val h = size.height * 0.5f
+                    drawRoundRect(
+                        Brush.verticalGradient(listOf(gA, gB)),
+                        topLeft = Offset(0f, (size.height - h) / 2),
+                        size = Size(3.dp.toPx(), h),
+                        cornerRadius = CornerRadius(2.dp.toPx()),
+                    )
+                }
+            }
             .hoverable(interaction)
             .clickable(interactionSource = interaction, indication = null, role = Role.Tab, onClick = onClick)
             .semantics { this.selected = selected; contentDescription = item.label }
             .padding(horizontal = VfSpace.s),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(item.icon, contentDescription = null, tint = if (selected) c.accent else c.textMuted, modifier = Modifier.size(VfSize.iconM))
+        Icon(item.icon, contentDescription = null, tint = if (selected) c.text else c.textMuted, modifier = Modifier.padding(start = VfSpace.xxs).size(VfSize.iconM))
         Spacer(Modifier.width(VfSpace.s + VfSpace.xxs))
         // Text starts with the label so harnesses can find "Now", "Inbox", ... by prefix.
         Text(item.label, style = Vf.type.bodyStrong, color = if (selected) c.text else c.textMuted, modifier = Modifier.weight(1f), maxLines = 1)
         if (hovered && hint != null) {
             KeyHint(hint)
         } else if (item.count != null && item.count > 0) {
-            Text(item.count.toString(), style = Vf.type.time, color = if (selected) c.textMuted else c.textFaint)
+            Box(
+                Modifier.clip(VfRadius.pill).background(if (selected) c.accentSoft else c.sunken).padding(horizontal = VfSpace.xs + VfSpace.xxs),
+            ) { Text(item.count.toString(), style = Vf.type.time.copy(fontSize = Vf.type.caption.fontSize), color = if (selected) c.text else c.textMuted) }
         }
     }
 }
@@ -219,12 +267,12 @@ fun VfTopBar(
 ) {
     val c = Vf.colors
     Row(
-        modifier.fillMaxWidth().padding(top = VfSpace.xl, bottom = VfSpace.m),
+        modifier.fillMaxWidth().padding(top = VfSpace.xxxl, bottom = VfSpace.l),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
             Text(title, style = Vf.type.display, color = c.text)
-            if (subtitle != null) Text(subtitle, style = Vf.type.bodySmall, color = c.textMuted, modifier = Modifier.padding(top = VfSpace.xxs))
+            if (subtitle != null) Text(subtitle, style = Vf.type.bodySmall, color = c.textMuted, modifier = Modifier.padding(top = VfSpace.xs))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(VfSpace.s), verticalAlignment = Alignment.CenterVertically, content = actions)
     }
@@ -243,7 +291,7 @@ fun CommandEntry(label: String, hint: String, onClick: () -> Unit, modifier: Mod
             .vfFocusRing(shape)
             .clip(shape)
             .background(if (hovered) c.raised else c.surface)
-            .border(VfSize.hairline, c.border, shape)
+            .glassBorder(shape)
             .hoverable(interaction)
             .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
             .padding(horizontal = VfSpace.m),

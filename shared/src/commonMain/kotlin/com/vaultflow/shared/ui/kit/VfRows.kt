@@ -42,6 +42,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -85,7 +86,7 @@ fun ListRow(
         .fillMaxWidth()
         .clip(shape)
         .background(if (selected) c.accentSoft else if (hovered) c.raised else c.surface)
-        .border(VfSize.hairline, if (selected) c.accent.copy(alpha = 0.4f) else c.border, shape)
+        .then(if (selected) Modifier.border(VfSize.hairline, c.accent.copy(alpha = 0.45f), shape) else Modifier.glassBorder(shape))
         .hoverable(interaction)
     if (onClick != null) m = m.clickable(interactionSource = interaction, indication = null, onClick = onClick)
     Column(m.padding(horizontal = VfSpace.m, vertical = VfSpace.s)) {
@@ -146,7 +147,7 @@ fun EmptyState(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Illustration(art)
-        Spacer(Modifier.height(VfSpace.l))
+        Spacer(Modifier.height(VfSpace.m))
         Text(title, style = Vf.type.title, color = c.text)
         Spacer(Modifier.height(VfSpace.xs))
         Text(body, style = Vf.type.bodySmall, color = c.textMuted)
@@ -169,38 +170,43 @@ private fun Illustration(art: EmptyArt) {
         EmptyArt.TARGET -> VfIcons.Target
         EmptyArt.CHECK -> VfIcons.Check
     }
-    val tint = if (art == EmptyArt.CHAT || art == EmptyArt.MOON) c.ai else c.accent
-    Box(Modifier.size(width = 152.dp, height = 96.dp), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.size(width = 152.dp, height = 96.dp)) {
-            val w = size.width
-            val h = size.height
-            drawCircle(tint.copy(alpha = 0.08f), radius = h * 0.5f, center = Offset(w / 2, h / 2))
-            // Two ghost cards behind the badge.
-            val cardW = w * 0.62f
-            val cardH = h * 0.26f
-            drawRoundRect(c.border, Offset((w - cardW) / 2 - 10f, h * 0.18f), Size(cardW, cardH), CornerRadius(10f))
-            drawRoundRect(c.surface, Offset((w - cardW) / 2 + 6f, h * 0.56f), Size(cardW, cardH), CornerRadius(10f))
-            drawRoundRect(c.borderStrong, Offset((w - cardW) / 2 + 6f, h * 0.56f), Size(cardW, cardH), CornerRadius(10f), style = Stroke(1.5f))
-            drawRoundRect(c.borderStrong, Offset((w - cardW) / 2 + 22f, h * 0.56f + cardH * 0.4f), Size(cardW * 0.5f, 5f), CornerRadius(3f))
-            drawCircle(tint.copy(alpha = 0.55f), radius = 4f, center = Offset(w * 0.86f, h * 0.2f))
-            drawCircle(c.ai.copy(alpha = 0.45f), radius = 3f, center = Offset(w * 0.12f, h * 0.78f))
+    val gA = c.gradA
+    val gB = c.gradB
+    val ring = c.borderStrong
+    // Minimal line art: two thin concentric arcs in the signature gradient around a line glyph.
+    Box(Modifier.size(96.dp), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.size(96.dp)) {
+            val r = size.minDimension / 2
+            drawCircle(ring, radius = r - 1f, style = Stroke(1f))
+            drawArc(
+                Brush.sweepGradient(listOf(gA, gB, gA)),
+                startAngle = -70f,
+                sweepAngle = 140f,
+                useCenter = false,
+                style = Stroke(1.5f, cap = androidx.compose.ui.graphics.StrokeCap.Round),
+            )
+            drawCircle(ring.copy(alpha = 0.5f), radius = r * 0.66f, style = Stroke(1f))
         }
-        Box(
-            Modifier.size(44.dp).clip(VfRadius.l).background(c.raised).border(VfSize.hairline, c.border, VfRadius.l),
-            contentAlignment = Alignment.Center,
-        ) { Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(VfSize.iconL)) }
+        Icon(icon, contentDescription = null, tint = c.textMuted, modifier = Modifier.size(VfSize.iconL + VfSpace.xs))
     }
 }
-
 /** Shimmering placeholder block. */
 @Composable
 fun Skeleton(modifier: Modifier = Modifier, width: Dp? = null, height: Dp = 12.dp) {
     val c = Vf.colors
     val t = rememberInfiniteTransition()
-    val a by t.animateFloat(0.45f, 0.9f, infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Reverse))
+    // Shimmer: a soft highlight band sweeping left → right across the placeholder.
+    val x by t.animateFloat(-0.4f, 1.4f, infiniteRepeatable(tween(1400, easing = LinearEasing), RepeatMode.Restart))
+    val base = if (c.isDark) c.raised else c.sunken
+    val hi = if (c.isDark) c.highlight else c.surface
     var m = modifier.height(height)
     m = if (width != null) m.width(width) else m.fillMaxWidth()
-    Box(m.clip(VfRadius.s).background(c.sunken.copy(alpha = a)).border(VfSize.hairline, c.border.copy(alpha = a * 0.6f), VfRadius.s))
+    Box(
+        m.clip(VfRadius.s).background(base).drawBehind {
+            val w = size.width
+            drawRect(Brush.horizontalGradient(listOf(Color.Transparent, hi, Color.Transparent), startX = (x - 0.3f) * w, endX = (x + 0.3f) * w))
+        },
+    )
 }
 
 /** Skeleton list rows while data loads. */
@@ -232,6 +238,8 @@ fun ProgressRing(
     val c = Vf.colors
     val fg = color ?: c.accent
     val p = progress.coerceIn(0f, 1f)
+    val gA = c.gradA
+    val gB = c.gradB
     Box(modifier.size(size).semantics { if (description.isNotEmpty()) contentDescription = description }, contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(size)) {
             val sw = stroke.toPx()
@@ -239,7 +247,13 @@ fun ProgressRing(
             val arcSize = Size(this.size.width - sw, this.size.height - sw)
             drawArc(c.sunken, 0f, 360f, false, Offset(inset, inset), arcSize, style = Stroke(sw))
             drawArc(c.border, 0f, 360f, false, Offset(inset, inset), arcSize, style = Stroke(1f))
-            if (p > 0f) drawArc(fg, -90f, 360f * p, false, Offset(inset, inset), arcSize, style = Stroke(sw, cap = StrokeCap.Round))
+            if (p > 0f) {
+                if (color == null) {
+                    drawArc(Brush.linearGradient(listOf(gA, gB)), -90f, 360f * p, false, Offset(inset, inset), arcSize, style = Stroke(sw, cap = StrokeCap.Round))
+                } else {
+                    drawArc(fg, -90f, 360f * p, false, Offset(inset, inset), arcSize, style = Stroke(sw, cap = StrokeCap.Round))
+                }
+            }
         }
         if (label != null) Text(label, style = Vf.type.time, color = c.text)
     }
@@ -265,12 +279,15 @@ fun TimelineBlock(
     val c = Vf.colors
     val t = c.tone(if (fixed) Tone.NEUTRAL else tone)
     val shape = VfRadius.m
-    val bg = if (fixed) c.sunken else t.bg
     val hatch = c.border
+    // Glass chip: surface fill, a faint wash of the block colour fading left → right, coloured left edge.
+    val wash = if (fixed || done) Brush.horizontalGradient(listOf(c.sunken, c.sunken)) else Brush.horizontalGradient(listOf(t.fg.copy(alpha = if (c.isDark) 0.16f else 0.10f), t.fg.copy(alpha = 0.03f)))
     Row(
         modifier
             .clip(shape)
-            .background(bg)
+            .background(c.bg) // opaque base so grid lines never show through the glass
+            .background(if (fixed) c.sunken else c.surface)
+            .background(wash)
             .drawBehind {
                 if (fixed) {
                     val step = 10.dp.toPx()
@@ -281,9 +298,15 @@ fun TimelineBlock(
                     }
                 }
             }
-            .border(if (selected) VfSize.focusRing else VfSize.hairline, if (selected) c.accent else t.fg.copy(alpha = if (fixed) 0.18f else 0.28f), shape),
+            .then(
+                if (selected) {
+                    Modifier.border(VfSize.focusRing, Brush.horizontalGradient(listOf(c.gradA, c.gradB)), shape)
+                } else {
+                    Modifier.border(VfSize.hairline, if (fixed) c.border else t.fg.copy(alpha = 0.22f), shape)
+                },
+            ),
     ) {
-        Box(Modifier.width(VfSize.accentBar).fillMaxHeight().background(if (done) c.borderStrong else t.fg))
+        Box(Modifier.width(VfSize.accentBar).fillMaxHeight().background(if (done) c.borderStrong else if (fixed) c.textFaint else t.fg))
         Column(
             Modifier.weight(1f).fillMaxHeight().padding(horizontal = VfSpace.s + VfSpace.xxs, vertical = if (compact) VfSpace.xxs else VfSpace.xs + VfSpace.xxs),
             verticalArrangement = if (compact) Arrangement.Center else Arrangement.Top,

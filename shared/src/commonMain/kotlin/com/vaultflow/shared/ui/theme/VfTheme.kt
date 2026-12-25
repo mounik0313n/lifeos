@@ -10,6 +10,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -40,22 +41,22 @@ private const val TNUM = "tnum"
 
 fun vfType(): VfType {
     val base = TextStyle(fontFamily = FontFamily.Default, letterSpacing = 0.sp)
+    val mono = FontFamily.Monospace
     return VfType(
-        display = base.copy(fontSize = 26.sp, lineHeight = 32.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.02).em),
-        headline = base.copy(fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.01).em),
-        title = base.copy(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold),
+        display = base.copy(fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.035).em),
+        headline = base.copy(fontSize = 21.sp, lineHeight = 27.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.02).em),
+        title = base.copy(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.01).em),
         subtitle = base.copy(fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium),
         body = base.copy(fontSize = 14.sp, lineHeight = 20.sp),
         bodyStrong = base.copy(fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium),
         bodySmall = base.copy(fontSize = 13.sp, lineHeight = 18.sp),
         label = base.copy(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = TNUM),
-        overline = base.copy(fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.06.em),
+        overline = base.copy(fontSize = 10.5.sp, lineHeight = 14.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.16.em),
         caption = base.copy(fontSize = 11.sp, lineHeight = 14.sp, fontFeatureSettings = TNUM),
-        mono = base.copy(fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 16.sp),
-        time = base.copy(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = TNUM),
+        mono = base.copy(fontFamily = mono, fontSize = 12.sp, lineHeight = 16.sp, fontFeatureSettings = TNUM),
+        time = base.copy(fontFamily = mono, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = TNUM, letterSpacing = (-0.01).em),
     )
 }
-
 val LocalVfColors = staticCompositionLocalOf { VfPalette.Light }
 val LocalVfType = staticCompositionLocalOf { vfType() }
 
@@ -68,6 +69,13 @@ object Vf {
         @Composable get() = LocalVfColors.current
     val type: VfType
         @Composable get() = LocalVfType.current
+
+    /** The signature violet → cyan gradient (use sparingly). */
+    val gradient: Brush
+        @Composable get() = LocalVfColors.current.let { Brush.linearGradient(listOf(it.gradA, it.gradB)) }
+
+    val gradientH: Brush
+        @Composable get() = LocalVfColors.current.let { Brush.horizontalGradient(listOf(it.gradA, it.gradB)) }
 }
 
 private fun materialScheme(c: VfColors): ColorScheme {
@@ -84,15 +92,15 @@ private fun materialScheme(c: VfColors): ColorScheme {
         tertiary = c.info,
         background = c.bg,
         onBackground = c.text,
-        surface = c.surface,
+        surface = c.solid,
         onSurface = c.text,
-        surfaceVariant = c.sunken,
+        surfaceVariant = c.solid,
         onSurfaceVariant = c.textMuted,
-        surfaceContainer = c.raised,
-        surfaceContainerLow = c.surface,
-        surfaceContainerHigh = c.raised,
-        surfaceContainerHighest = c.raised,
-        surfaceContainerLowest = c.sunken,
+        surfaceContainer = c.solid,
+        surfaceContainerLow = c.solid,
+        surfaceContainerHigh = c.solid,
+        surfaceContainerHighest = c.solid,
+        surfaceContainerLowest = c.solid,
         inverseSurface = c.text,
         inverseOnSurface = c.bg,
         outline = c.borderStrong,
@@ -125,7 +133,7 @@ private fun materialTypography(t: VfType): Typography = Typography(
  * onto MaterialTheme so any remaining Material component (menus, snackbars, checkboxes) matches.
  */
 @Composable
-fun VfTheme(mode: ThemeMode = ThemeMode.SYSTEM, nowMs: Long? = null, content: @Composable () -> Unit) {
+fun VfTheme(mode: ThemeMode = ThemeMode.DARK, nowMs: Long? = null, content: @Composable () -> Unit) {
     val dark = when (mode) {
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
         ThemeMode.LIGHT -> false

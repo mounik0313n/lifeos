@@ -77,3 +77,33 @@ Accessibility: icon buttons and checks carry `contentDescription`; tab rows set 
 - Item rows with chips are about 64 px (title line + chip line), not the 48 px target: chips stay on their own line for readability.
 - Phone: no bottom nav / swipe actions / phone screenshots yet (paused). `scripts/phone-screenshots.ps1` not written.
 - `VfTextField` uses the value-based `BasicTextField` (deprecated; suppressed) because all UI state is plain `String`.
+
+## Futuristic pass (2026-12-25)
+Owner ask: "futuristic, cutting-edge, but minimal", no new features. UI-only; no domain, event, runtime or DB changes.
+
+**Tokens / theme**
+- Dark-first: `DeskSettings.theme` default is now `THEME_DEFAULT = "dark"` (invalid values fall back to dark); a saved `system`/`light`/`dark` still wins. `VfTheme` / `VaultFlowApp` default to `ThemeMode.DARK`; the command bar and lock screen follow the saved Desk theme (`deskThemeMode`).
+- Dark palette: base `#07080C`; glass surfaces are white at 4–7 % alpha (`surface`, `raised`, `sunken`), hairlines white at 9 % / 16 %; text `#EDEEF3`, muted `#A3A8B7` (≈ 8:1 on the base), faint `#7D8393` (≈ 5:1, captions only). New tokens: `solid` (opaque popovers, toasts, Material surfaces), `gradA`/`gradB` (violet `#8B5CF6` → cyan `#22D3EE`), `highlight` (glass top edge), `auroraA`/`auroraB`.
+- `Vf.gradient` / `Vf.gradientH` brushes. Radii l 14, xl 20. Sidebar 208 dp.
+- Type: display 30 sp Bold −0.035 em; headline 21; overline 10.5 sp SemiBold +0.16 em tracking (uppercase micro-labels); `mono` and `time` use the platform monospace family + `tnum` for every time, count and duration. System fonts only.
+
+**Kit**
+- `Modifier.aurora()`: two static, very low-alpha radial glows behind the content area (no animation). `Modifier.glassBorder()`: hairline whose top edge is brighter (inner highlight, no shadows on dark). `Modifier.gradientBorder()`. `GlowDot` (status lights).
+- `VfButton(PRIMARY)`: gradient fill + soft violet glow on hover/press. Text fields: gradient focus border instead of a flat ring.
+- Sidebar: glass active row with a short gradient pill on the left edge, mono count badges, live dot + "Encrypted · on-device".
+- `ListRow`, `ChatBubble`, `DiffBlock`, `CommandEntry`, `VfCard` use glass + highlight hairline. `DiffBlock` rows: mono text, faint tint and a 2 dp red/green left hairline.
+- `TimelineBlock`: opaque base (grid never shows through) + glass fill washed with the block colour, coloured left edge; selected = gradient border.
+- `Skeleton`: sweeping shimmer band. `EmptyState`: minimal line-art (thin ring + gradient arc around a line glyph) + one line of copy. `ProgressRing` draws the gradient when no colour is passed. Chips are pills.
+
+**Screens**
+- Now hero: gradient hairline card, gradient "NEXT ACTION" micro-label, large mono countdown (`DUE IN 2h 50m` / `OVERDUE BY …`, estimate when undated) and a day-progress ring (done / total of today's Now items). Max 3 chips.
+- Plan: gradient time pill + pulsing gradient dot + glowing gradient now-line (under blocks so it never strikes through block text), mono hour labels, half-hour lines at half the hairline alpha.
+- Ask: floating command-palette composer with a pooled violet/cyan glow, `Enter` key hint and a gradient "Ask" button; replies are glass cards; skeleton shimmer only while running; approval diff in mono with red/green hairlines.
+- Command bar (Ctrl K): opaque glass panel with aurora and highlight hairline, 17 sp input, key-hint rows.
+- Health: glowing status dots; incident card with a red hairline border and a red glow dot; incident meta in mono.
+
+**Motion**: hover/selection 120–180 ms (`VfMotion`), primary glow on hover, shimmer while loading, one slow 1.6 s now-dot pulse. There is no reduce-motion setting in the codebase yet, so nothing to respect; the aurora is static.
+
+**Gaps (honest)**: vault search results can show more than 3 chips (item chips + match-reason chips, kept because they explain the match); the command bar window is square (undecorated, not transparent) so its border is square; the light theme got the same structure but is not "futuristic" (dark is the default); phone screens only inherit token changes (not separately reviewed on device).
+
+Renders: `docs/ui/desk/*-dark.png` and `*-light.png` (13 screens each, UI selftest).

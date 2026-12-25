@@ -36,6 +36,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
@@ -80,7 +81,26 @@ fun Modifier.vfFocusRing(shape: Shape = VfRadius.m): Modifier {
         .border(VfSize.focusRing, if (focused) ring else Color.Transparent, shape)
 }
 
-/** Bordered surface. `raised` adds a soft shadow (hero cards, popovers). */
+/**
+ * Glass hairline: on dark a 1 px border whose top edge is brighter (the "inner highlight" that gives
+ * elevation without drop shadows); on light a plain border.
+ */
+@Composable
+fun Modifier.glassBorder(shape: Shape = VfRadius.l): Modifier {
+    val c = Vf.colors
+    return if (c.isDark) {
+        border(VfSize.hairline, Brush.verticalGradient(0f to c.highlight, 0.35f to c.border, 1f to c.border), shape)
+    } else {
+        border(VfSize.hairline, c.border, shape)
+    }
+}
+
+/** Gradient hairline border (hero card, focused command input). */
+@Composable
+fun Modifier.gradientBorder(shape: Shape = VfRadius.l, width: Dp = VfSize.hairline): Modifier =
+    border(width, Vf.gradient, shape)
+
+/** Glass surface (translucent fill + highlight hairline on dark). `raised` = slightly brighter fill. */
 @Composable
 fun VfSurface(
     modifier: Modifier = Modifier,
@@ -91,12 +111,12 @@ fun VfSurface(
     content: @Composable () -> Unit,
 ) {
     val c = Vf.colors
-    val base = if (raised) modifier.shadow(if (c.isDark) 0.dp else 6.dp, shape, ambientColor = c.shadow, spotColor = c.shadow) else modifier
+    val base = if (raised && !c.isDark) modifier.shadow(6.dp, shape, ambientColor = c.shadow, spotColor = c.shadow) else modifier
     Box(
         base
             .clip(shape)
             .background(color ?: if (raised) c.raised else c.surface)
-            .border(VfSize.hairline, borderColor ?: c.border, shape),
+            .then(if (borderColor != null) Modifier.border(VfSize.hairline, borderColor, shape) else Modifier.glassBorder(shape)),
     ) { content() }
 }
 
@@ -119,7 +139,7 @@ fun VfButton(
     val hovered by interaction.collectIsHoveredAsState()
     val pressed by interaction.collectIsPressedAsState()
     val (bg, fg, border) = when (kind) {
-        ButtonKind.PRIMARY -> Triple(c.accent, c.onAccent, c.accent)
+        ButtonKind.PRIMARY -> Triple(Color.Transparent, c.onAccent, Color.Transparent)
         ButtonKind.SECONDARY -> Triple(c.surface, c.text, c.borderStrong)
         ButtonKind.GHOST -> Triple(Color.Transparent, c.textMuted, Color.Transparent)
         ButtonKind.DANGER -> Triple(c.dangerSoft, c.danger, c.dangerSoft)
@@ -138,11 +158,19 @@ fun VfButton(
         compact -> VfSize.controlS
         else -> VfSize.control
     }
+    val primary = kind == ButtonKind.PRIMARY && enabled
+    val glow = if (primary && (hovered || pressed) && c.isDark) {
+        Modifier.shadow(10.dp, shape, ambientColor = c.gradA, spotColor = c.gradA)
+    } else {
+        Modifier
+    }
     Row(
         modifier
             .heightIn(min = height)
+            .then(glow)
             .vfFocusRing(shape)
             .clip(shape)
+            .then(if (primary) Modifier.background(Vf.gradientH) else Modifier)
             .background(if (enabled) bg else c.sunken)
             .background(animatedOverlay)
             .border(VfSize.hairline, if (enabled) border else c.border, shape)
@@ -201,7 +229,7 @@ fun VfChip(
 ) {
     val c = Vf.colors
     val t = c.tone(tone)
-    val shape = VfRadius.s
+    val shape = VfRadius.pill
     val bg = when {
         selected -> t.fg
         outlined -> Color.Transparent
@@ -212,7 +240,7 @@ fun VfChip(
     if (outlined && !selected) m = m.border(VfSize.hairline, c.borderStrong, shape)
     if (onClick != null) m = m.vfFocusRing(shape).clickable(role = Role.Button, onClick = onClick)
     Row(
-        m.heightIn(min = 22.dp).padding(horizontal = VfSpace.s - VfSpace.xxs, vertical = VfSpace.xxs),
+        m.heightIn(min = 22.dp).padding(horizontal = VfSpace.s, vertical = VfSpace.xxs),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(VfSpace.xs),
     ) {
@@ -280,8 +308,9 @@ fun VfTextField(
                     Modifier
                         .heightIn(min = if (large) VfSize.touch else VfSize.control + VfSpace.xs)
                         .clip(shape)
+                        .then(if (focused && large && c.isDark) Modifier.background(c.accentSoft.copy(alpha = c.accentSoft.alpha * 0.4f)) else Modifier)
                         .background(if (large) c.raised else c.sunken)
-                        .border(if (focused) VfSize.focusRing - VfSize.hairline / 2 else VfSize.hairline, if (focused) c.focusRing else c.border, shape)
+                        .then(if (focused) Modifier.border(VfSize.hairline + VfSize.hairline / 2, Vf.gradientH, shape) else Modifier.glassBorder(shape))
                         .padding(horizontal = VfSpace.m),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(VfSpace.s + VfSpace.xxs),

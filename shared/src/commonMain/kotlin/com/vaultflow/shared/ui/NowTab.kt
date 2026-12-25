@@ -25,6 +25,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+import com.vaultflow.shared.ui.kit.gradientBorder
 import androidx.compose.ui.text.style.TextOverflow
 import com.vaultflow.shared.ui.kit.ButtonKind
 import com.vaultflow.shared.ui.kit.EmptyArt
@@ -34,7 +40,6 @@ import com.vaultflow.shared.ui.kit.Tone
 import com.vaultflow.shared.ui.kit.VfButton
 import com.vaultflow.shared.ui.kit.VfCard
 import com.vaultflow.shared.ui.kit.VfChip
-import com.vaultflow.shared.ui.kit.VfSurface
 import com.vaultflow.shared.ui.kit.tone
 import com.vaultflow.shared.ui.theme.LocalVfNowMs
 import com.vaultflow.shared.ui.theme.Vf
@@ -66,7 +71,7 @@ internal fun NowTab(state: VaultFlowUiState, onIntent: (VaultFlowIntent) -> Unit
                 }
             }
             if (hero != null) {
-                item(key = "hero") { HeroCard(hero, state.goals.projects, onIntent) }
+                item(key = "hero") { HeroCard(hero, state.goals.projects, state.nowItems.count { it.status == "done" }, state.nowItems.size, onIntent) }
             }
             if (rest.isNotEmpty()) {
                 item(key = "up-next") { SectionHeader("Up next", count = rest.count { it.status != "done" }) }
@@ -100,52 +105,89 @@ internal fun NowTab(state: VaultFlowUiState, onIntent: (VaultFlowIntent) -> Unit
 }
 
 @Composable
-private fun HeroCard(item: ItemUiModel, projects: List<ProjectUiModel>, onIntent: (VaultFlowIntent) -> Unit) {
+private fun HeroCard(item: ItemUiModel, projects: List<ProjectUiModel>, done: Int, total: Int, onIntent: (VaultFlowIntent) -> Unit) {
     val c = Vf.colors
     val nowMs = LocalVfNowMs.current
-    VfSurface(Modifier.fillMaxWidth(), raised = true, shape = VfRadius.xl) {
-        Column(
-            Modifier.fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(c.accentSoft, c.raised)))
-                .padding(VfSpace.xxl),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(VfSize.dot).clip(VfRadius.pill).background(c.accent))
-                Spacer(Modifier.width(VfSpace.s))
-                Text("NEXT ACTION", style = Vf.type.overline, color = c.accent)
-                Spacer(Modifier.weight(1f))
-                item.dueAt?.let { due ->
+    val shape = VfRadius.xl
+    // Signature card: gradient hairline, faint violet wash from the top-left, glass fill.
+    Box(
+        Modifier.fillMaxWidth()
+            .clip(shape)
+            .background(c.raised)
+            .background(Brush.linearGradient(listOf(c.gradA.copy(alpha = if (c.isDark) 0.16f else 0.07f), Color.Transparent, c.gradB.copy(alpha = if (c.isDark) 0.07f else 0.04f))))
+            .gradientBorder(shape),
+    ) {
+        Row(Modifier.fillMaxWidth().padding(VfSpace.xxl), verticalAlignment = Alignment.Top) {
+            Column(Modifier.weight(1f)) {
+                Text("NEXT ACTION", style = Vf.type.overline.copy(brush = Vf.gradientH), color = c.accent)
+                Spacer(Modifier.height(VfSpace.m))
+                Text(item.title, style = Vf.type.headline.copy(fontSize = 24.sp, lineHeight = 30.sp), color = c.text, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                if (item.body.isNotBlank() && item.body != item.title) {
+                    Text(item.body, style = Vf.type.body, color = c.textMuted, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = VfSpace.xs))
+                }
+                // At most three chips: project, area, priority (estimate lives in the countdown column).
+                Row(Modifier.padding(top = VfSpace.m), horizontalArrangement = Arrangement.spacedBy(VfSpace.xs + VfSpace.xxs)) {
+                    item.projectId?.let { pid -> VfChip(projects.firstOrNull { it.id == pid }?.title ?: "project", icon = VfIcons.Target, tone = Tone.ACCENT) }
+                    item.area?.let { VfChip(it, tone = Tone.INFO) }
+                    if (item.priority > 0) VfChip("P${item.priority}", tone = Tone.WARNING, icon = VfIcons.Flag)
+                }
+                Row(Modifier.padding(top = VfSpace.xl), horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
+                    if (!item.isPending) {
+                        VfButton("Mark done", { onIntent(GoalsIntent.SetTaskDone(item.id, true)) }, kind = ButtonKind.PRIMARY, icon = VfIcons.Check)
+                    }
+                    VfButton("Open plan", { onIntent(VaultFlowIntent.SelectTab(VaultFlowTab.PLAN)) }, icon = VfIcons.Plan)
+                }
+            }
+            Spacer(Modifier.width(VfSpace.xxl))
+            Column(horizontalAlignment = Alignment.End) {
+                val due = item.dueAt
+                if (due != null && nowMs != null) {
                     val overdue = HumanFormat.isOverdue(due, nowMs)
-                    VfChip(
-                        (if (overdue) "Overdue · " else "Due ") + HumanFormat.due(due, nowMs),
-                        tone = if (overdue) Tone.DANGER else Tone.ACCENT,
-                        icon = VfIcons.Clock,
+                    Text(if (overdue) "OVERDUE BY" else "DUE IN", style = Vf.type.overline, color = if (overdue) c.danger else c.textFaint)
+                    Text(
+                        countdown(kotlin.math.abs(due - nowMs)),
+                        style = Vf.type.time.copy(fontSize = 34.sp, lineHeight = 40.sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.04).em),
+                        color = if (overdue) c.danger else c.text,
+                    )
+                    Text("at " + HumanFormat.due(due, nowMs), style = Vf.type.caption, color = c.textMuted)
+                } else {
+                    item.estimateMin?.let {
+                        Text("ESTIMATE", style = Vf.type.overline, color = c.textFaint)
+                        Text("${it}m", style = Vf.type.time.copy(fontSize = 34.sp, lineHeight = 40.sp, fontWeight = FontWeight.Medium), color = c.text)
+                    }
+                }
+                Spacer(Modifier.height(VfSpace.l))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text("TODAY", style = Vf.type.overline, color = c.textFaint)
+                        Text("$done/$total done", style = Vf.type.time, color = c.textMuted)
+                    }
+                    Spacer(Modifier.width(VfSpace.s + VfSpace.xxs))
+                    com.vaultflow.shared.ui.kit.ProgressRing(
+                        if (total == 0) 0f else done.toFloat() / total,
+                        size = VfSize.ring,
+                        stroke = 3.dp,
+                        label = if (total == 0) "0%" else "${done * 100 / total}%",
+                        description = "$done of $total done today",
                     )
                 }
-            }
-            Spacer(Modifier.height(VfSpace.m))
-            Text(item.title, style = Vf.type.headline, color = c.text, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            if (item.body.isNotBlank() && item.body != item.title) {
-                Text(item.body, style = Vf.type.body, color = c.textMuted, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = VfSpace.xs))
-            }
-            Row(Modifier.padding(top = VfSpace.m), horizontalArrangement = Arrangement.spacedBy(VfSpace.xs + VfSpace.xxs)) {
-                item.projectId?.let { pid -> VfChip(projects.firstOrNull { it.id == pid }?.title ?: "project", icon = VfIcons.Target, tone = Tone.ACCENT) }
-                item.area?.let { VfChip(it, tone = Tone.INFO) }
-                if (item.priority > 0) VfChip("P${item.priority}", tone = Tone.WARNING, icon = VfIcons.Flag)
-                item.estimateMin?.let { VfChip("${it} min", icon = VfIcons.Clock) }
-                item.energy?.let { VfChip("Energy $it", icon = VfIcons.Now) }
-                if (item.hasReminder) VfChip("Reminder", icon = VfIcons.Bell, tone = Tone.ACCENT)
-            }
-            Row(Modifier.padding(top = VfSpace.xl), horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
-                if (!item.isPending) {
-                    VfButton("Mark done", { onIntent(GoalsIntent.SetTaskDone(item.id, true)) }, kind = ButtonKind.PRIMARY, icon = VfIcons.Check)
-                }
-                VfButton("Open plan", { onIntent(VaultFlowIntent.SelectTab(VaultFlowTab.PLAN)) }, icon = VfIcons.Plan)
             }
         }
     }
 }
 
+/** Mono countdown text: `2h 05m`, `45m`, `3d 4h`. */
+internal fun countdown(ms: Long): String {
+    val totalMin = ms / 60_000L
+    val d = totalMin / (24 * 60)
+    val h = (totalMin / 60) % 24
+    val m = totalMin % 60
+    return when {
+        d > 0 -> "${d}d ${h}h"
+        h > 0 -> "${h}h ${m.toString().padStart(2, '0')}m"
+        else -> "${m}m"
+    }
+}
 /** Compact list of today's blocks with the current one highlighted. */
 @Composable
 private fun TodayCard(plan: PlanUiState, onIntent: (VaultFlowIntent) -> Unit) {

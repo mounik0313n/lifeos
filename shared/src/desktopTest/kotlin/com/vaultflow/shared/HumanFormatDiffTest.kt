@@ -28,7 +28,7 @@ class HumanFormatDiffTest {
         assertEquals("dark", ok.settings.theme)
         assertTrue(ok.errors.isEmpty())
         val bad = DeskSettingsCodec.validate(DeskSettings(theme = "neon"))
-        assertEquals(DeskSettingsCodec.THEME_SYSTEM, bad.settings.theme)
+        assertEquals(DeskSettingsCodec.THEME_DEFAULT, bad.settings.theme)
         assertTrue(bad.errors.any { it.startsWith("theme") })
     }
 }
