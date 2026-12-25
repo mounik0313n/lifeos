@@ -219,4 +219,20 @@ class DateParserTest {
         val expectedUtc = Instant.parse("2026-12-25T11:30:00Z").toEpochMilliseconds()
         assertEquals(expectedUtc, r.epochMs)
     }
+
+    // --- Regression tests for phone-test phrases & numbers before "in N minutes" ---
+    @Test fun dozeTestNumberBeforeInMinutesParsesRelativeOffset() {
+        val now = IstTime.toEpochMs(LocalDateTime(2026, 12, 25, 11, 10))
+        val r = assertNotNull(parser.parse("doze test 2 in 3 minutes", now))
+        assertEquals(LocalDateTime(2026, 12, 25, 11, 13), IstTime.toLocalDateTime(r.epochMs))
+        assertTrue(r.hasExplicitTime)
+    }
+
+    @Test fun vfTestPhrasesParseExactIstTimes() {
+        val now = IstTime.toEpochMs(LocalDateTime(2026, 12, 25, 11, 10))
+        assertEquals(LocalDateTime(2026, 12, 25, 11, 12), parseLocal("vf test in 2 minutes", now))
+        assertEquals(LocalDateTime(2026, 12, 26, 17, 0), parseLocal("vf test kal 5 baje", now))
+        assertEquals(LocalDateTime(2026, 12, 25, 18, 0), parseLocal("vf test 6pm", now))
+        assertEquals(LocalDateTime(2026, 12, 26, 8, 0), parseLocal("vf test subah 8 baje", now))
+    }
 }

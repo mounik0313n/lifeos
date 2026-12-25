@@ -3,5 +3,18 @@
     xmlns:tools="http://schemas.android.com/tools">
     <application
         android:name=".DebugProbeApplication"
-        tools:replace="android:name" />
+        tools:replace="android:name">
+
+        <receiver
+            android:name=".DebugInspectReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="com.vaultflow.core.debug.DUMP_REMINDERS" />
+                <action android:name="com.vaultflow.core.debug.DUMP_LATENCY" />
+                <action android:name="com.vaultflow.core.debug.CLEAR_LATENCY" />
+                <action android:name="com.vaultflow.core.debug.DUMP_RECENT_ITEMS" />
+            </intent-filter>
+        </receiver>
+    </application>
 </manifest>

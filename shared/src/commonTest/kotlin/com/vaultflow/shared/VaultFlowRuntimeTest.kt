@@ -153,6 +153,41 @@ class VaultFlowRuntimeTest {
     }
 
     @Test
+    fun failedPersistRequeuesCaptureInsteadOfDropping() = runBlockingTest {
+        val gate = CompletableDeferred<VaultFlowDatabase>()
+        val realDb = createTestDatabase()
+        var shouldFail = true
+
+        val runtime = VaultFlowRuntime(
+            nodeId = "n_requeue",
+            ioDispatcher = Dispatchers.Unconfined,
+            clockNowMs = { 1_766_565_000_000L },
+            openDatabase = { gate.await() },
+            beforePersistHook = {
+                if (shouldFail) throw IllegalStateException("transient IO error")
+            },
+        )
+
+        runtime.start()
+        val handle = runtime.submitCapture(raw = "Must survive transient failure", source = "app")
+        gate.complete(realDb)
+        runtime.awaitReady()
+
+        // While failing, capture must remain re-queued and NOT dropped.
+        runCatching { runtime.flushPending() }
+        assertEquals(1, runtime.pendingCount(), "Failed capture must be re-queued, never dropped")
+        assertEquals(0, realDb.vaultFlowQueries.selectActiveItems().executeAsList().size)
+
+        // Once transient error clears, retry persists the exact capture with no loss.
+        shouldFail = false
+        runtime.flushPending()
+        assertEquals(0, runtime.pendingCount())
+        val active = realDb.vaultFlowQueries.selectActiveItems().executeAsList()
+        assertEquals(1, active.size)
+        assertEquals(handle.itemId.value, active.single().id)
+    }
+
+    @Test
     fun cardsAndLocalWarningsStaySeparate() = runBlockingTest {
         val db = createTestDatabase()
         val store = EventStore(db, node = "n_card01", clockNowMs = { 1_766_565_000_000L })

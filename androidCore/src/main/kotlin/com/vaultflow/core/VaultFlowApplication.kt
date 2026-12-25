@@ -22,6 +22,8 @@ open class VaultFlowApplication : Application() {
     lateinit var runtime: VaultFlowRuntime
         private set
 
+    val latencyBuffer = LatencyRingBuffer()
+
     @Volatile
     var reminderEngine: ReminderEngine? = null
         private set

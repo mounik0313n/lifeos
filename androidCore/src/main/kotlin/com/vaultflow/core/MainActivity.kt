@@ -23,7 +23,8 @@ import com.vaultflow.shared.ui.VaultFlowIntent
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
-    private val runtime get() = (application as VaultFlowApplication).runtime
+    private val app get() = application as VaultFlowApplication
+    private val runtime get() = app.runtime
     private var pendingTapStartNs: Long? = null
     private var pendingTapSource: String = "launcher"
     private var pendingTapMode: String = "cold"
@@ -32,9 +33,10 @@ class MainActivity : ComponentActivity() {
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* handled gracefully */ }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val activityStartNs = SystemClock.elapsedRealtimeNanos()
         super.onCreate(savedInstanceState)
         requestNotificationsIfNeeded()
-        handleLaunchIntent(intent, mode = "cold")
+        handleLaunchIntent(intent, mode = "cold", fallbackStartNs = activityStartNs)
 
         setContent {
             val state by runtime.uiState.collectAsState()
@@ -45,6 +47,15 @@ class MainActivity : ComponentActivity() {
                     val startNs = pendingTapStartNs
                     if (startNs != null) {
                         val ms = (SystemClock.elapsedRealtimeNanos() - startNs) / 1_000_000.0
+                        app.latencyBuffer.record(
+                            LatencySample(
+                                kind = "TAP_TO_INPUT",
+                                source = pendingTapSource,
+                                itemId = "",
+                                ms = ms,
+                                mode = pendingTapMode,
+                            ),
+                        )
                         Log.i(
                             TAG_LAT,
                             "TAP_TO_INPUT source=$pendingTapSource mode=$pendingTapMode ms=${"%.1f".format(ms)}",
@@ -57,18 +68,19 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onNewIntent(intent: Intent) {
+        val newIntentStartNs = SystemClock.elapsedRealtimeNanos()
         super.onNewIntent(intent)
         setIntent(intent)
-        handleLaunchIntent(intent, mode = "warm")
+        handleLaunchIntent(intent, mode = "warm", fallbackStartNs = newIntentStartNs)
     }
 
-    private fun handleLaunchIntent(intent: Intent?, mode: String) {
+    private fun handleLaunchIntent(intent: Intent?, mode: String, fallbackStartNs: Long) {
         if (intent == null) return
         val openFlag = intent.getBooleanExtra(LaunchIntentSanitizer.EXTRA_OPEN_CAPTURE, false)
         // Strict security gate: incoming text extras are ALWAYS ignored.
         if (LaunchIntentSanitizer.shouldOpenCapture(intent.action, openFlag)) {
             val tapStart = intent.getLongExtra(LaunchIntentSanitizer.EXTRA_TAP_START_NS, 0L)
-            pendingTapStartNs = if (tapStart > 0L) tapStart else SystemClock.elapsedRealtimeNanos()
+            pendingTapStartNs = if (tapStart > 0L) tapStart else fallbackStartNs
             pendingTapSource = intent.getStringExtra(LaunchIntentSanitizer.EXTRA_SOURCE) ?: "shortcut"
             pendingTapMode = mode
             runtime.updateUi { it.copy(focusCaptureNonce = it.focusCaptureNonce + 1) }
@@ -91,6 +103,14 @@ class MainActivity : ComponentActivity() {
                         caps = listOf(CapSource.USER),
                     )
                     val ms = (SystemClock.elapsedRealtimeNanos() - startNs) / 1_000_000.0
+                    app.latencyBuffer.record(
+                        LatencySample(
+                            kind = "SUBMIT_TO_ROW",
+                            source = intent.source,
+                            itemId = handle.itemId.value,
+                            ms = ms,
+                        ),
+                    )
                     Log.i(
                         TAG_LAT,
                         "SUBMIT_TO_ROW source=${intent.source} item_id=${handle.itemId.value} ms=${"%.1f".format(ms)}",

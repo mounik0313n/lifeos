@@ -18,3 +18,9 @@ exported-component:com.vaultflow.core.SystemEventsReceiver
 
 # Merged transitively from AndroidX WorkManager via Glance 1.2.0 (protected by android.permission.DUMP):
 exported-component:androidx.work.impl.diagnostics.DiagnosticsReceiver
+
+# Debug-only inspection receiver for automated phone tests (protected by android.permission.DUMP; never in release):
+exported-component:com.vaultflow.core.DebugInspectReceiver
+
+# Glance widget tap callback launching internal MainActivity with EXTRA_OPEN_CAPTURE=true (no capture text):
+call:src/main/kotlin/com/vaultflow/core/CaptureWidget.kt:context.startActivity(intent)

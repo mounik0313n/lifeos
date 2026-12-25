@@ -111,19 +111,21 @@ class VaultFlowRuntime(
                     clockNowMs = clockNowMs,
                     deviceAffinity = deviceAffinity,
                 )
-                val ready = DbState.Ready(db, store)
+                val r = DbState.Ready(db, store)
                 stateMutex.withLock {
-                    readyState = ready
+                    readyState = r
                     captureHandler = handler
                 }
-                _dbState.value = ready
-                readyDeferred.complete(ready)
-                flushPending()
-                refreshStateAwait()
+                _dbState.value = r
+                readyDeferred.complete(r)
             } catch (t: Throwable) {
                 _dbState.value = DbState.Failed(t.message ?: t::class.simpleName ?: "DB open failed")
                 _uiState.update { it.copy(dbError = t.message ?: "DB open failed") }
+                return@launch
             }
+            // Flush outside DB-open try/catch so a transient capture error never marks the DB Failed.
+            runCatching { flushPending() }
+            refreshStateAwait()
         }
     }
 
@@ -227,6 +229,8 @@ class VaultFlowRuntime(
                         pendingQueue.removeAt(0)
                     }
                     if (pendingQueue.isEmpty()) {
+                        // Clear flushing atomically with the empty-queue check so no enqueue can race.
+                        flushing = false
                         null
                     } else {
                         val p = pendingQueue.removeAt(0)
@@ -238,6 +242,10 @@ class VaultFlowRuntime(
                 if (next == null) break
                 val (p, deferred) = next
                 val handler = stateMutex.withLock { captureHandler } ?: run {
+                    stateMutex.withLock {
+                        if (!p.cancelled) pendingQueue.add(0, p)
+                        inFlightCaptures.remove(p.itemId.value)
+                    }
                     deferred.complete(null)
                     break
                 }
@@ -259,13 +267,19 @@ class VaultFlowRuntime(
                         onReminderScheduled?.invoke(res.scheduledReminderId.value, res.scheduledFireAt)
                     }
                 } catch (t: Throwable) {
-                    stateMutex.withLock { inFlightCaptures.remove(p.itemId.value) }
+                    // Re-queue on transient failure so captures are never silently dropped.
+                    stateMutex.withLock {
+                        if (!p.cancelled) pendingQueue.add(0, p)
+                        inFlightCaptures.remove(p.itemId.value)
+                    }
                     deferred.complete(null)
                     throw t
                 }
             }
         } finally {
-            stateMutex.withLock { flushing = false }
+            stateMutex.withLock {
+                if (flushing) flushing = false
+            }
         }
         refreshStateAwait()
     }
