@@ -33,7 +33,12 @@ class DesktopDbFactory(
             "jdbc:sqlite:file:$normalizedPath?cipher=sqlcipher&legacy=4&key=$encodedKey"
         }
         val driver = JdbcSqliteDriver(url)
-        ensureSchemaVersion(driver)
+        try {
+            ensureSchemaVersion(driver)
+        } catch (t: Throwable) {
+            driver.close() // never leak a half-opened handle (Windows keeps the file locked)
+            throw t
+        }
         return driver
     }
 
@@ -43,7 +48,12 @@ class DesktopDbFactory(
         val normalizedPath = file.absolutePath.replace('\\', '/')
         val url = "jdbc:sqlite:file:$normalizedPath?cipher=sqlcipher&legacy=4&key=$encodedKey"
         val driver = JdbcSqliteDriver(url)
-        ensureSchemaVersion(driver)
+        try {
+            ensureSchemaVersion(driver)
+        } catch (t: Throwable) {
+            driver.close() // never leak a half-opened handle (Windows keeps the file locked)
+            throw t
+        }
         return driver
     }
 
@@ -68,8 +78,13 @@ class DesktopDbFactory(
                 driver.execute(null, "PRAGMA user_version = $targetVersion", 0)
             }
             currentVersion < targetVersion -> {
-                VaultFlowDatabase.Schema.migrate(driver, currentVersion, targetVersion)
-                driver.execute(null, "PRAGMA user_version = $targetVersion", 0)
+                // One transaction: a crash mid-migration rolls back ALTERs and user_version together,
+                // so the next open re-runs a clean migration instead of hitting "duplicate column".
+                // (A raw "BEGIN" is not honoured by the JDBC driver's auto-commit mode; use SQLDelight's Transacter.)
+                VaultFlowDatabase(driver).transaction {
+                    VaultFlowDatabase.Schema.migrate(driver, currentVersion, targetVersion)
+                    driver.execute(null, "PRAGMA user_version = $targetVersion", 0)
+                }
             }
         }
     }

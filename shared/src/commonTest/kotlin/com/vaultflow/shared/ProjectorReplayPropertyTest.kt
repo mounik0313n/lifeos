@@ -16,11 +16,13 @@ import com.vaultflow.shared.events.UndoablePayload
 import com.vaultflow.shared.model.CapSource
 import com.vaultflow.shared.model.Hlc
 import com.vaultflow.shared.store.EventStore
+import com.vaultflow.shared.store.RemoteApplyOutcome
 import io.kotest.property.Arb
 import io.kotest.property.arbitrary.long
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlinx.serialization.json.JsonPrimitive
 
 class ProjectorReplayPropertyTest {
@@ -205,12 +207,20 @@ class ProjectorReplayPropertyTest {
                 records.add(rec)
             }
 
-            // Canonical "live" order: sorted by HLC then id
+            // LIVE state comes from the real ingestion path (EventStore.applyRemote on a separate observer
+            // node, per-node seq order), not from replay, so the replay assertions below can actually fail.
+            val observerDb = createTestDatabase()
+            val observer = EventStore(observerDb, node = "observer", clockNowMs = { Long.MAX_VALUE / 4 })
+            for (rec in records.sortedWith(compareBy({ it.node }, { it.seq }))) {
+                val outcome = observer.applyRemote(rec)
+                assertTrue(outcome is RemoteApplyOutcome.Applied, "live ingest must apply every record: $outcome (opSeed=$opSeed)")
+            }
+            val liveItems = observerDb.vaultFlowQueries.selectAllNonPlaceholderItems().executeAsList()
+            val liveFts = observerDb.vaultFlowQueries.searchItemsFts("synthetic").executeAsList()
+            val liveReminders = observerDb.vaultFlowQueries.selectAllReminders().executeAsList()
+
+            // Canonical order: sorted by HLC then id
             val canonical = records.sortedWith(compareBy({ it.hlc }, { it.id }))
-            store.replayInOrder(canonical)
-            val liveItems = db.vaultFlowQueries.selectAllNonPlaceholderItems().executeAsList()
-            val liveFts = db.vaultFlowQueries.searchItemsFts("synthetic").executeAsList()
-            val liveReminders = db.vaultFlowQueries.selectAllReminders().executeAsList()
 
             // Replay in canonical order
             store.replayInOrder(canonical)

@@ -46,7 +46,9 @@ class DateParser(
 ) {
     fun parse(text: String, nowMs: Long): ParsedDateResult? {
         if (text.isBlank()) return null
-        val lower = text.lowercase()
+        // Char-by-char lowercase keeps indices aligned with [text] (String.lowercase() can change length,
+        // e.g. 'İ' -> 2 chars, which made span substrings run past the end).
+        val lower = lowercasePreservingLength(text)
 
         // Guard ambiguous / hedged phrasing so we never guess a wrong deadline.
         if (AMBIGUOUS_PHRASE_RE.containsMatchIn(lower)) return null
@@ -191,7 +193,13 @@ class DateParser(
     }
 
     private fun parseWeekday(lower: String, today: LocalDate): Pair<LocalDate, IntRange>? {
-        val m = WEEKDAY_RE.find(lower) ?: return null
+        // Bare 'sat'/'sun' are ordinary English words ("sat with Rahul", "sun cream"): only a weekday
+        // with this/next/coming or a preceding "on".
+        val m = WEEKDAY_RE.findAll(lower).firstOrNull { c ->
+            val token = c.groupValues[2]
+            token !in AMBIGUOUS_WEEKDAY_TOKENS || c.groupValues[1].isNotBlank() ||
+                lower.substring(0, c.range.first).trimEnd().endsWith(" on") || lower.substring(0, c.range.first).trimEnd() == "on"
+        } ?: return null
         val prefix = m.groupValues[1].trim()
         val targetDow = dayOfWeekFromToken(m.groupValues[2]) ?: return null
         val currentIso = today.dayOfWeek.ordinal + 1 // Mon=1..Sun=7
@@ -207,7 +215,7 @@ class DateParser(
     }
 
     private fun parseExplicitDate(lower: String, today: LocalDate): Pair<LocalDate, IntRange>? {
-        NUMERIC_DATE_RE.find(lower)?.let { m ->
+        NUMERIC_DATE_RE.findAll(lower).firstOrNull { isPlausibleNumericDate(lower, it) }?.let { m ->
             val day = m.groupValues[1].toIntOrNull() ?: return@let
             val month = m.groupValues[2].toIntOrNull() ?: return@let
             val rawYear = m.groupValues[3]
@@ -344,6 +352,24 @@ class DateParser(
         val TONIGHT_RE = Regex("""\btonight\b""")
         val TODAY_RE = Regex("""\b(today|aaj)\b""")
         val WEEKDAY_RE = Regex("""\b(?:(this|next|coming)\s+)?(monday|mon|tuesday|tues|tue|wednesday|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat|sunday|sun)\b""")
+        private val AMBIGUOUS_WEEKDAY_TOKENS = setOf("sat", "sun")
+
+        /** Units/time markers after `a-b` that mean a range or count, not a d-m date ("10-11 am", "3-4 times"). */
+        private val RANGE_SUFFIX_RE = Regex(
+            """^\s*(?:am|pm|a\.m|p\.m|baje|bje|times?|x\b|reps?|sets?|mins?|minutes?|hrs?|hours?|h\b|days?|weeks?|months?|km|kg|people|pages?)""",
+        )
+
+        private fun lowercasePreservingLength(text: String): String =
+            buildString(text.length) { for (c in text) append(c.lowercaseChar()) }
+
+        private fun isPlausibleNumericDate(lower: String, m: MatchResult): Boolean {
+            val hasYear = m.groupValues[3].isNotEmpty()
+            if (!hasYear && m.value == "24/7") return false // "24/7 support" is not 24 July
+            val usesDash = m.value.contains('-')
+            if (usesDash && !hasYear && RANGE_SUFFIX_RE.containsMatchIn(lower.substring(m.range.last + 1))) return false
+            return true
+        }
+
         val NUMERIC_DATE_RE = Regex("""\b(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2,4}))?\b""")
         val DAY_MONTH_RE = Regex("""\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b""")
         val MONTH_DAY_RE = Regex("""\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{1,2})(?:st|nd|rd|th)?\b""")
