@@ -53,6 +53,7 @@ class DayReadTools(
     database: VaultFlowDatabase,
     private val clockNowMs: () -> Long,
 ) {
+    private val profileReader = com.vaultflow.shared.onboarding.UserProfileReader(database) // Onboarding: wake-sleep window
     private val queries = database.vaultFlowQueries
     private val goalsQueries = database.goalsQueries
     private val toolQueries = database.brainToolsQueries
@@ -111,8 +112,8 @@ class DayReadTools(
         for (h in dueHabits) line("habit: ${h.title}" + if (h.id in doneOnDay) " (done)" else "", capsOf(h.caps))
 
         // QA #19 ("how much free time do I have today?"): deterministic free minutes in the planning day
-        // (DayProfile 06:30-22:30) minus plan blocks and fixed events, from now on when the day is today.
-        val profile = com.vaultflow.shared.engines.DayProfile()
+        // (the owner's onboarding wake-sleep window, default 06:30-22:30) minus plan blocks and fixed events, from now on when the day is today.
+        val profile = profileReader.dayProfile()
         val winStart = maxOf(atMinute(day, profile.dayStartMin), if (day == today) nowMs else Long.MIN_VALUE)
         val winEnd = atMinute(day, profile.dayEndMin)
         val busy = (blocks.map { it.start_at to it.end_at } +

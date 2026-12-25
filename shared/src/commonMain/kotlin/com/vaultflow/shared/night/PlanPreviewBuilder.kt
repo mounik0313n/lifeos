@@ -41,12 +41,15 @@ data class PlanPreview(
  */
 class PlanPreviewBuilder(
     private val database: VaultFlowDatabase,
-    private val profile: DayProfile = DayProfile(),
-    private val planner: DayPlanner = DayPlanner(profile),
+    /** null (default) = the owner's onboarding day profile, read on every preview. */
+    private val fixedProfile: DayProfile? = null,
+    private val fixedPlanner: DayPlanner? = null,
 ) {
     fun preview(day: LocalDate): PlanPreview {
         val q = database.vaultFlowQueries
         val g = database.goalsQueries
+        val profile = fixedProfile ?: com.vaultflow.shared.onboarding.UserProfileReader(database).dayProfile()
+        val planner = fixedPlanner ?: DayPlanner(profile)
         val dayStart = IstTime.toEpochMs(LocalDateTime(day, LocalTime(profile.dayStartMin / 60, profile.dayStartMin % 60)))
         val dayEnd = IstTime.toEpochMs(LocalDateTime(day, LocalTime(profile.dayEndMin / 60, profile.dayEndMin % 60)))
         val linked = g.selectGoalLinkedProjectIds().executeAsList().toSet()

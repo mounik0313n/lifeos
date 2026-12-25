@@ -384,6 +384,36 @@ class ReminderEngine(
         }
     }
 
+    /**
+     * Notification "Reschedule" sheet (§7, first-week fix): moves a ONE-SHOT reminder to [newFireAtMs] and, when it
+     * belongs to an open task with a due, moves that due too, in one transaction + saga (undoable together). Like
+     * [ReminderFollow], the move is "cancel old + schedule a new one-shot", so undo restores the old reminder instead
+     * of cancelling it. A recurring reminder is not cancelled: it gets an extra one-shot at [newFireAtMs] (like
+     * Snooze) so its series stays anchored. Returns the new reminder id, or null when the reminder is gone or
+     * [newFireAtMs] is not in the future.
+     */
+    suspend fun rescheduleWithItem(reminderId: String, newFireAtMs: Long, nowMs: Long = clockNowMs()): String? = lock.withLock {
+        if (newFireAtMs <= nowMs) return@withLock null
+        val rem = queries.selectReminderById(reminderId).executeAsOneOrNull() ?: return@withLock null
+        val recurring = !rem.rrule.isNullOrBlank()
+        val newId = Id.uuidv7(nowMs)
+        val task = rem.item_id?.takeIf { !recurring }?.let { queries.selectItemById(it).executeAsOneOrNull() }
+            ?.takeIf { it.kind == "task" && it.deleted == 0L && it.status != "done" && it.due_at != null && it.due_at != newFireAtMs }
+        val old = ReminderSnapshot(rem.item_id, rem.fire_at, rem.rrule, rem.channel, rem.device_affinity, rem.last_fired)
+        val cmds = listOfNotNull(
+            task?.let { Command.UpdateItem(Id(it.id), mapOf("dueAt" to FieldChange(JsonPrimitive(it.due_at), JsonPrimitive(newFireAtMs))), listOf(CapSource.USER)) },
+            if (recurring) null else Command.CancelReminder(Id(reminderId), old),
+            Command.ScheduleReminder(
+                reminderId = newId,
+                snapshot = ReminderSnapshot(itemId = rem.item_id, fireAt = newFireAtMs, channel = rem.channel, deviceAffinity = rem.device_affinity),
+            ),
+        )
+        eventStore.append(cmds, actor = Actor.USER, sagaId = Id.uuidv7(nowMs))
+        if (!recurring) disarmLocked(reminderId)
+        if (rem.device_affinity == deviceAffinity) armLocked(newId.value, newFireAtMs, alarmClock = true)
+        newId.value
+    }
+
     companion object {
         const val WARN_EXACT_ALARM_FALLBACK = "exact_alarm_fallback"
 

@@ -87,6 +87,8 @@ class DayPlanService(
     private val clockNowMs: () -> Long,
     private val profile: DayProfile = DayProfile(),
     private val planner: DayPlanner = DayPlanner(profile),
+    /** Onboarding: the owner's day profile, read on every planning pass (null = the fixed [profile]). */
+    private val profileSource: (() -> DayProfile)? = null,
 ) {
     private val queries = database.vaultFlowQueries
     private val goalsQueries = database.goalsQueries
@@ -94,6 +96,9 @@ class DayPlanService(
     private val healthReader = com.vaultflow.shared.connectors.HealthDailyReader(database)
     private val pinsDb = database // GUIDE: planner userPin input (docs/plans/guide-agentic.md)
     private val mutex = Mutex()
+
+    /** The day profile for this pass: the owner's onboarding answers when wired, else the fixed one. */
+    private fun currentProfile(): DayProfile = profileSource?.invoke() ?: profile
 
     fun today(nowMs: Long = clockNowMs()): LocalDate = IstTime.toLocalDateTime(nowMs).date
 
@@ -158,11 +163,16 @@ class DayPlanService(
      */
     internal fun computeProposal(day: LocalDate, nowMs: Long, trigger: String, window: IntRange? = null): Proposal {
         val dayStr = day.toString()
+        val profile = currentProfile()
         val startMin = window?.let { maxOf(profile.dayStartMin, it.first) } ?: profile.dayStartMin
         val endMin = window?.let { minOf(profile.dayEndMin, it.last) } ?: profile.dayEndMin
         val dayStartMs = atMinute(day, startMin)
         val dayEndMs = atMinute(day, endMin)
-        val activePlanner = if (window == null) planner else DayPlanner(profile.copy(dayStartMin = startMin, dayEndMin = endMin))
+        val activePlanner = when {
+            window != null -> DayPlanner(profile.copy(dayStartMin = startMin, dayEndMin = endMin))
+            profileSource != null -> DayPlanner(profile)
+            else -> planner
+        }
 
         // Slice 5a inputs: goal links, block progress (Start/Done/Skip), today's habits.
         val linkedProjectIds = goalsQueries.selectGoalLinkedProjectIds().executeAsList().toSet()
@@ -307,6 +317,7 @@ class DayPlanService(
     fun moveChanges(blockId: String, requestedStartMs: Long, nowMs: Long): MoveBuild {
         val row = queries.selectPlanBlockById(blockId).executeAsOneOrNull()
         if (row == null || row.deleted == 1L || row.kind.isEmpty()) return MoveBuild.Invalid("block_not_found")
+        val profile = currentProfile()
         val grid = profile.slotGranularityMin * 60_000L
         val newStart = (requestedStartMs + grid / 2).floorDiv(grid) * grid
         val duration = row.end_at - row.start_at
@@ -380,6 +391,7 @@ class DayPlanService(
     }
 
     fun view(nowMs: Long = clockNowMs()): PlanView {
+        val profile = currentProfile()
         val day = today(nowMs)
         val dayStr = day.toString()
         val dayStartMs = atMinute(day, profile.dayStartMin)

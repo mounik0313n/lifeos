@@ -80,6 +80,13 @@ class ReminderReceiver : BroadcastReceiver() {
         )
         val donePi = actionIntent(context, ReminderActionReceiver.ACTION_DONE, reminderId, code + 1)
         val snoozePi = actionIntent(context, ReminderActionReceiver.ACTION_SNOOZE_10M, reminderId, code + 2)
+        // §7 Done · Snooze 10m · Reschedule: Reschedule opens our own non-exported RescheduleActivity (explicit, id only).
+        val reschedulePi = PendingIntent.getActivity(
+            context,
+            code + 3,
+            Intent(context, RescheduleActivity::class.java).putExtra(EXTRA_REMINDER_ID, reminderId),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
 
         val notif = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher)
@@ -91,6 +98,7 @@ class ReminderReceiver : BroadcastReceiver() {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .addAction(0, "Done", donePi)
             .addAction(0, "Snooze 10m", snoozePi)
+            .addAction(0, "Reschedule", reschedulePi)
             .build()
         mgr.notify(code, notif)
     }

@@ -232,6 +232,8 @@ class Projector(
             is com.vaultflow.shared.events.HealthEventPayload -> health.apply(event) // Health profile + companion
             is CaptureReceivedPayload, is ActionRejectedPayload, is SyncAckedPayload, is ExternalRunRecordedPayload -> Unit
             is com.vaultflow.shared.events.SkillPayload -> Unit // skill map: in-memory fold of skill.* events (SkillFold), no table
+            // Onboarding: the profile read model is a per-field LWW fold over these events (UserProfileReader), no table.
+            is com.vaultflow.shared.events.ProfileSetPayload -> Unit
         }
     }
 

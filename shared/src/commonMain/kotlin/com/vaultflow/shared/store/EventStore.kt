@@ -586,6 +586,7 @@ class EventStore(
             )
             is RecordLedgerEntryCommand -> writeEvent(nowMs, ENTITY_LEDGER, cmd.entryId, actor, cmd.caps, null, sagaId, cmd.payload) // Slice 10
             is PeopleCommand -> writeEvent(nowMs, PeopleCommand.ENTITY_PERSON, cmd.entityId, actor, cmd.caps, null, sagaId, cmd.payload()) // Takeout bridge
+            is SetProfileCommand -> writeEvent(nowMs, SetProfileCommand.ENTITY_PROFILE, Id(SetProfileCommand.PROFILE_ID), actor, cmd.caps, null, sagaId, com.vaultflow.shared.events.ProfileSetPayload(cmd.changes)) // Onboarding
             // Slice 5a: goals / projects / habits / habit check-ins / block progress.
             is MoneyCommand -> writeEvent(nowMs, cmd.entity, cmd.entityId, actor, cmd.caps, null, sagaId, cmd.payload()) // Money view
             is GoalsCommand -> writeEvent(nowMs, cmd.entity, cmd.entityId, actor, cmd.caps, null, sagaId, cmd.payload())
@@ -639,6 +640,7 @@ class EventStore(
             // Money view: undone only while the override / setting still holds this event's value.
             is LedgerCategorizedPayload -> mapOf("category" to FieldChange(payload.before?.let(::JsonPrimitive), payload.after?.let(::JsonPrimitive)))
             is MoneySettingSetPayload -> mapOf("value" to FieldChange(payload.before?.let(::JsonPrimitive), payload.after?.let(::JsonPrimitive)))
+            is com.vaultflow.shared.events.ProfileSetPayload -> payload.changes // Onboarding
             else -> null
         }
         if (fieldChanges != null) {
@@ -651,6 +653,7 @@ class EventStore(
                     is MemoryArchiveSetPayload -> JsonPrimitive(projector.getMemoryArchived(payload.target, targetEvent.entityId.value))
                     is WellbeingLimitSetPayload -> projector.getWellbeingLimit(payload.category)?.let(::JsonPrimitive) // Life areas
                     is LedgerCategorizedPayload, is MoneySettingSetPayload -> projector.getMoneyFieldValue(payload, targetEvent.entityId.value) // Money view
+                    is com.vaultflow.shared.events.ProfileSetPayload -> com.vaultflow.shared.onboarding.UserProfileReader(database).fieldValue(field) // Onboarding
                     is PlanDraftStatusPayload, is PlanDraftProposedPayload, is PlanDraftWithdrawnPayload ->
                         projector.getPlanDraftStatus(targetEvent.entityId.value)?.let(::JsonPrimitive)
                     else -> projector.getItemFieldValue(targetEvent.entityId.value, field)

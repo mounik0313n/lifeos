@@ -277,6 +277,7 @@ class VaultFlowRuntime(
                     clockNowMs = clockNowMs,
                     profile = profile,
                     planner = DayPlanner(profile),
+                    profileSource = { com.vaultflow.shared.onboarding.UserProfileReader(db).dayProfile() }, // Onboarding
                 )
                 // ---- brain tools ---- (Slice 8d: propose_plan drafts + EXTERNAL-local into interpreter/approvals)
                 val drafts = PlanDraftService(db, store, clockNowMs, dayPlan)

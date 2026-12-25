@@ -1,0 +1,4 @@
+-- Onboarding: the owner profile is folded from its own `profile.set` events (no read-model table, no migration).
+-- Uses the existing ev_entity index.
+selectProfileEvents:
+SELECT payload, hlc FROM events WHERE entity = 'profile' AND entity_id = 'me';

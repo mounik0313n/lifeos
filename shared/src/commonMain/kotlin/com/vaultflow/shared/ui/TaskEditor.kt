@@ -72,7 +72,7 @@ internal fun TaskItemCard(
                 val overdue = HumanFormat.isOverdue(due, nowMs) && !done
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
-                        HumanFormat.due(due, nowMs),
+                        HumanFormat.friendly(due, nowMs),
                         style = Vf.type.time,
                         color = if (overdue) Vf.colors.danger else Vf.colors.textMuted,
                     )
@@ -110,7 +110,7 @@ private fun ItemChips(item: ItemUiModel, projects: List<ProjectUiModel>) {
         if (item.sensitivity != "normal") add(Spec(item.sensitivity.replaceFirstChar { it.uppercase() }, Tone.AI, VfIcons.Lock))
         if (item.kind != "task") add(Spec(item.kind.replaceFirstChar { it.uppercase() }, Tone.NEUTRAL, null))
         item.area?.let { add(Spec(it, Tone.INFO, null)) }
-        if (item.priority > 0) add(Spec("P${item.priority}", if (item.priority >= 3) Tone.DANGER else Tone.WARNING, VfIcons.Flag))
+        HumanFormat.priority(item.priority)?.let { add(Spec(it, if (item.priority >= 3) Tone.DANGER else Tone.WARNING, VfIcons.Flag)) }
         item.estimateMin?.let { add(Spec("${it}m", Tone.NEUTRAL, VfIcons.Clock)) }
             ?: item.projectId?.let { pid -> projects.firstOrNull { it.id == pid }?.let { add(Spec(it.title, Tone.ACCENT, VfIcons.Target)) } }
     }
@@ -129,9 +129,9 @@ private fun TaskEditorForm(item: ItemUiModel, projects: List<ProjectUiModel>, on
     var area by remember { mutableStateOf(item.area) }
     Column(verticalArrangement = Arrangement.spacedBy(VfSpace.m), modifier = Modifier.fillMaxWidth().padding(top = VfSpace.m, bottom = VfSpace.xs)) {
         Row(horizontalArrangement = Arrangement.spacedBy(VfSpace.xxl), verticalAlignment = Alignment.CenterVertically) {
-            LabeledControl("Priority") { Segmented((1..3).map { it to "P$it" }, priority, { priority = it }, description = "Priority") }
-            LabeledControl("Energy") {
-                Segmented((1..5).map { it to "$it" }, energy, { energy = if (energy == it) null else it }, description = "Energy")
+            LabeledControl("Priority") { Segmented((1..3).map { it to HumanFormat.priorityShort(it) }, priority, { priority = it }, description = "Priority") }
+            LabeledControl("Energy" + (energy?.let { " · " + HumanFormat.energy(it) } ?: "")) {
+                Segmented((1..5).map { it to if (Vf.compact) "$it" else HumanFormat.energy(it) }, energy, { energy = if (energy == it) null else it }, description = "Energy: 1 very low to 5 high")
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(VfSpace.m)) {

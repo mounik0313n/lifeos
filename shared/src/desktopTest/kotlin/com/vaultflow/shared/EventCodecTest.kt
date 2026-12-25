@@ -161,6 +161,7 @@ class EventCodecTest {
         GoalCreatedPayload(GoalSnapshot("Ship v1", area = "work", metric = "slices", target = "10", period = "Q1")),
         GoalDeletedPayload(GoalSnapshot("Ship v1")),
         GoalUpdatedPayload(mapOf("status" to FieldChange(JsonPrimitive("active"), JsonPrimitive("archived")))),
+        com.vaultflow.shared.events.ProfileSetPayload(mapOf("wake_min" to FieldChange(null, JsonPrimitive(420)))), // Onboarding
         ProjectCreatedPayload(ProjectSnapshot("Planner", goalId = "g-1", area = "work", deadline = 1_798_000_000_000L)),
         ProjectDeletedPayload(ProjectSnapshot("Planner")),
         ProjectUpdatedPayload(mapOf("goalId" to FieldChange(null, JsonPrimitive("g-1")))),

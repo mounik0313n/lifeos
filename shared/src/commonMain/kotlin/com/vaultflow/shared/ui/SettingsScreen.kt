@@ -37,8 +37,20 @@ import com.vaultflow.shared.ui.theme.VfSpace
  * The theme choice is session-local until a settings store exists; it never touches the event log.
  */
 @Composable
-internal fun SettingsScreen(state: VaultFlowUiState, theme: ThemeMode, onTheme: (ThemeMode) -> Unit, onIntent: (VaultFlowIntent) -> Unit = {}) {
+internal fun SettingsScreen(
+    state: VaultFlowUiState,
+    theme: ThemeMode,
+    onTheme: (ThemeMode) -> Unit,
+    onIntent: (VaultFlowIntent) -> Unit = {},
+    /** Onboarding: re-opens the 3-minute setup (null = hidden). */
+    onRunSetup: (() -> Unit)? = null,
+) {
     Column(Modifier.readableWidth().fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(VfSpace.l)) {
+        if (onRunSetup != null) VfCard {
+            SettingRow(VfIcons.Target, "Your setup", "Name, language, wake and sleep, work hours, when you're sharpest, starter goals.") {
+                VfButton("Run setup again", onRunSetup, kind = ButtonKind.GHOST, icon = VfIcons.Refresh, compact = true)
+            }
+        }
         VfCard {
             SettingRow(VfIcons.Sun, "Appearance", "Follow the system, or force light / dark.") {
                 Segmented(

@@ -24,6 +24,7 @@ import com.vaultflow.shared.ui.kit.VfButton
 import com.vaultflow.shared.ui.kit.VfChip
 import com.vaultflow.shared.ui.kit.VfSurface
 import com.vaultflow.shared.ui.kit.VfTextField
+import com.vaultflow.shared.ui.theme.LocalVfNowMs
 import com.vaultflow.shared.ui.theme.Vf
 import com.vaultflow.shared.ui.theme.VfIcons
 import com.vaultflow.shared.ui.theme.VfRadius
@@ -93,7 +94,7 @@ internal fun PlanDraftCard(d: PlanDraftUi, onIntent: (VaultFlowIntent) -> Unit) 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 VfChip("Draft", tone = Tone.AI, icon = VfIcons.Sparkle)
                 Spacer(Modifier.width(VfSpace.s))
-                Text("${d.day} · ${d.scope}", style = Vf.type.bodyStrong, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("${HumanFormat.friendlyDay(d.day, LocalVfNowMs.current)} · ${d.scope}", style = Vf.type.bodyStrong, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Text(
                 "${d.blocks.size} blocks · ${d.supersededCount} moved off · ${d.notTodayCount} not today",

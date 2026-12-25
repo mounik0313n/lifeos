@@ -55,6 +55,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * `mcp` Local MCP server (direct + relay path) and the skill map on the real encrypted file DB (mcp/McpSelfTest.kt) ·
  * `export` readable export to a temp folder: row counts, sensitive data out by default, no local_* (ExportSelfTest.kt) ·
  * `money` synthetic UPI → ledger → Money summary, category fix + payee rule + undo, consent gate (ExportSelfTest.kt) ·
+ * `onboarding` 3-minute setup → profile → planner hours / evening peak, re-run, undo, step renders (OnboardingSelfTest.kt) ·
  */
 internal object DeskSelfTest {
     fun run(args: Array<String>): Int {
@@ -113,6 +114,7 @@ internal object DeskSelfTest {
                 PHASE_GUIDE -> runGuideSelfTest(db, nodeId) // GUIDE (GuideSelfTest.kt)
                 PHASE_EXPORT -> runExportSelfTest(profileDir, db, nodeId) // Readable export (ExportSelfTest.kt)
                 PHASE_MONEY -> runMoneySelfTest(db, nodeId) // Money view (ExportSelfTest.kt)
+                PHASE_ONBOARDING -> runBlocking { onboardingSelfTest(db, nodeId, args) } // Onboarding (OnboardingSelfTest.kt)
                 8 -> runBlocking { deskPhase8(profileDir, nodeId) }
                 9 -> runBlocking { deskPhase9(db, nodeId) }
                 else -> {
@@ -144,6 +146,7 @@ internal object DeskSelfTest {
     private const val PHASE_GUIDE = 113
     private const val PHASE_EXPORT = 115
     private const val PHASE_MONEY = 116
+    private const val PHASE_ONBOARDING = 114
 
     /** Exit code for an unknown `--phase` name (distinct from a test FAIL = 1). */
     const val EXIT_UNKNOWN_PHASE = 2
@@ -165,6 +168,7 @@ internal object DeskSelfTest {
         "guide" to PHASE_GUIDE, // GUIDE (GuideSelfTest.kt)
         "export" to PHASE_EXPORT, // Readable export (ExportSelfTest.kt)
         "money" to PHASE_MONEY, // Money view (ExportSelfTest.kt)
+        "onboarding" to PHASE_ONBOARDING, // 3-minute setup (OnboardingSelfTest.kt)
     )
 
     /** Every accepted non-numeric `--phase` value. */

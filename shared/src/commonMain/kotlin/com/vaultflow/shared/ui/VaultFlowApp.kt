@@ -21,6 +21,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -94,8 +95,11 @@ fun VaultFlowApp(
     topBarActions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {},
     initialTheme: ThemeMode = ThemeMode.DARK,
     onThemeChange: (ThemeMode) -> Unit = {},
+    /** Onboarding: the 3-minute setup (first run + Settings → Run setup again); null = no setup (screenshots, tests). */
+    onboarding: com.vaultflow.shared.ui.onboarding.OnboardingController? = null,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
+    val onboardingState = onboarding?.state?.collectAsState()?.value
     val focusRequester = remember { FocusRequester() }
     var settingsTheme by remember { mutableStateOf(initialTheme) }
     var extraId by remember { mutableStateOf(initialExtraId) }
@@ -141,7 +145,7 @@ fun VaultFlowApp(
         nav = NavItem(SETTINGS_ID, "Settings", VfIcons.Settings),
         title = "Settings",
         subtitle = "Appearance, device and storage",
-    ) { SettingsScreen(state, settingsTheme, { settingsTheme = it; onThemeChange(it) }, onIntent) }
+    ) { SettingsScreen(state, settingsTheme, { settingsTheme = it; onThemeChange(it) }, onIntent, onRunSetup = onboarding?.let { ob -> fun() { ob.reopen() } }) }
     val extras = extraDestinations + settings
     val openCommand = onCommandEntry ?: {
         extraId = null
@@ -159,6 +163,7 @@ fun VaultFlowApp(
     }
 
     VfTheme(mode = themeMode ?: settingsTheme, nowMs = nowMs) {
+      if (onboardingState?.visible == true) com.vaultflow.shared.ui.onboarding.OnboardingScreen(onboardingState, onboarding) else
       BoxWithConstraints(Modifier.fillMaxSize()) {
       val compact = maxWidth < COMPACT_MAX_WIDTH
       CompositionLocalProvider(LocalVfCompact provides compact, LocalVfNavigate provides navigate) {
@@ -297,7 +302,8 @@ private fun navItems(state: VaultFlowUiState): List<NavItem> = listOf(
     NavItem(VaultFlowTab.NIGHT.name, "Night", VfIcons.Moon, group = "Library"),
 ) + if (state.guardian.available) {
     // H2: only where Guardian runs (Desk in this build); badge = open incidents.
-    listOf(NavItem(VaultFlowTab.HEALTH.name, "Health", VfIcons.Activity, state.guardian.incidents.size.takeIf { it > 0 }, group = "Library"))
+    // First-week fix: this is the system / Guardian screen, so it is "System" (the user's health lives under Life → Health).
+    listOf(NavItem(VaultFlowTab.HEALTH.name, "System", VfIcons.System, state.guardian.incidents.size.takeIf { it > 0 }, group = "Library"))
 } else {
     emptyList()
 }
@@ -310,7 +316,7 @@ private fun tabTitle(tab: VaultFlowTab): String = when (tab) {
     VaultFlowTab.GOALS -> "Goals & habits"
     VaultFlowTab.VAULT -> "Vault"
     VaultFlowTab.NIGHT -> "Night"
-    VaultFlowTab.HEALTH -> "Health"
+    VaultFlowTab.HEALTH -> "System"
 }
 
 private fun tabSubtitle(state: VaultFlowUiState, nowMs: Long?): String = when (state.selectedTab) {

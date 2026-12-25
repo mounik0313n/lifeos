@@ -280,7 +280,7 @@ private fun ApprovalCard(card: ApprovalCardUi, state: AskUiState, onIntent: (Vau
                 Icon(VfIcons.Shield, null, tint = t.fg, modifier = Modifier.size(VfSize.iconM))
                 Spacer(Modifier.width(VfSpace.s))
                 Text(HumanFormat.tool(card.tool), style = Vf.type.bodyStrong, color = c.text, modifier = Modifier.weight(1f))
-                VfChip("Risk ${card.risk.lowercase()}", tone = riskTone(card.risk))
+                VfChip(HumanFormat.risk(card.risk), tone = riskTone(card.risk))
                 // Phone: expiry moves to the caption line (max two chips; title keeps its width).
                 if (!Vf.compact) {
                     Spacer(Modifier.width(VfSpace.xs))
@@ -289,7 +289,7 @@ private fun ApprovalCard(card: ApprovalCardUi, state: AskUiState, onIntent: (Vau
             }
             if (Vf.compact) Text("Expires ${HumanFormat.due(card.expiresAt, LocalVfNowMs.current)}", style = Vf.type.caption, color = c.textFaint)
             Text(
-                listOfNotNull(card.why.takeIf { it.isNotBlank() }?.replaceFirstChar { it.uppercase() }, HumanFormat.source(card.sources)).joinToString(" · ")
+                listOfNotNull(card.why.takeIf { it.isNotBlank() }?.replaceFirstChar { it.uppercase() }, HumanFormat.source(card.sources), HumanFormat.riskDetail(card.risk)).joinToString(" · ")
                     .ifEmpty { "You asked for this change" },
                 style = Vf.type.caption,
                 color = c.textMuted,

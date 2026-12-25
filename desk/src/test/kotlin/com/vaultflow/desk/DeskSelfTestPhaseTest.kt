@@ -19,7 +19,7 @@ class DeskSelfTestPhaseTest {
     @Test
     fun everyKnownNameResolvesToADistinctNonDefaultPhase() {
         val names = DeskSelfTest.KNOWN_PHASE_NAMES
-        for (expected in listOf("brain", "vault", "night", "voice", "evals", "security", "guardian", "rules", "sync", "sync-peer", "ui", "guide", "export", "money")) {
+        for (expected in listOf("brain", "vault", "night", "voice", "evals", "security", "guardian", "rules", "sync", "sync-peer", "ui", "guide", "export", "money", "onboarding")) {
             assertTrue(expected in names, "missing phase name $expected")
         }
         val ids = names.map { assertNotNull(DeskSelfTest.resolvePhase(it), it) }

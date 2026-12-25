@@ -183,7 +183,7 @@ private fun HeroCard(item: ItemUiModel, projects: List<ProjectUiModel>, done: In
                 Row(Modifier.padding(top = VfSpace.m), horizontalArrangement = Arrangement.spacedBy(VfSpace.xs + VfSpace.xxs)) {
                     val project = item.projectId?.let { pid -> projects.firstOrNull { it.id == pid }?.title }
                     if (project != null) VfChip(project, icon = VfIcons.Target, tone = Tone.ACCENT) else item.area?.let { VfChip(it, tone = Tone.INFO) }
-                    if (item.priority > 0) VfChip("P${item.priority}", tone = Tone.WARNING, icon = VfIcons.Flag)
+                    HumanFormat.priority(item.priority)?.let { VfChip(it, tone = Tone.WARNING, icon = VfIcons.Flag) }
                 }
                 if (compact) HeroStats(item, done, total, compact = true)
                 // One primary action per screen.
@@ -219,7 +219,7 @@ private fun HeroStats(item: ItemUiModel, done: Int, total: Int, compact: Boolean
                     val overdue = HumanFormat.isOverdue(due, nowMs)
                     Text(if (overdue) "OVERDUE BY" else "DUE IN", style = Vf.type.overline, color = if (overdue) c.danger else c.textFaint)
                     Text(countdown(kotlin.math.abs(due - nowMs)), style = big, color = if (overdue) c.danger else c.text)
-                    Text("at " + HumanFormat.due(due, nowMs), style = Vf.type.caption, color = c.textMuted)
+                    Text(HumanFormat.friendly(due, nowMs), style = Vf.type.caption, color = c.textMuted)
                 } else {
                     item.estimateMin?.let {
                         Text("ESTIMATE", style = Vf.type.overline, color = c.textFaint)

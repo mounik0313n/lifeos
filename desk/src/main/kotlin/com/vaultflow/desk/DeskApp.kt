@@ -119,6 +119,8 @@ internal fun ApplicationScope.DeskApp(
     LaunchedEffect(state.guardian.safeMode) {
         if (state.guardian.safeMode) intentHandler.handle(VaultFlowIntent.SelectTab(VaultFlowTab.HEALTH))
     }
+    // Onboarding: 3-minute setup on first run (skippable; Settings → Run setup again). Not in safe mode.
+    val onboarding = remember(runtime, controller, sync) { if (state.guardian.safeMode) null else deskOnboarding(runtime, controller, sync, appScope) }
     val windowState = rememberWindowState(size = DpSize(1280.dp, 820.dp))
 
     if (trayAvailable) {
@@ -187,6 +189,7 @@ internal fun ApplicationScope.DeskApp(
                 onCommandEntry = { controller.openCommandBar() },
                 initialTheme = remember { deskThemeMode(controller) },
                 onThemeChange = { controller.saveTheme(it.name.lowercase()) },
+                onboarding = onboarding,
                 topBarActions = {
                     if (state.guardian.safeMode) VfChip("Safe mode", tone = Tone.DANGER, icon = VfIcons.Shield) // H2
                     if (voice != null) {

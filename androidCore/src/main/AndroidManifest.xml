@@ -67,6 +67,14 @@
             android:exported="false"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
+        <!-- §7 reminder "Reschedule" sheet (first-week fix). Not exported: only our notification PendingIntent starts it. -->
+        <activity
+            android:name=".RescheduleActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- §10 notifications connector (UPI). System-bound; the owner grants Notification access. -->
         <service
             android:name=".SignalListener"

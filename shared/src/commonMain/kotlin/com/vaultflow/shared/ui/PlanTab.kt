@@ -157,7 +157,7 @@ private fun PlanToolbar(plan: PlanUiState, onIntent: (VaultFlowIntent) -> Unit, 
     if (Vf.compact) {
         // Phone: energy + one primary action; "Fixed event" becomes an icon.
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Energy", style = Vf.type.label, color = Vf.colors.textMuted)
+            Text("Energy" + (plan.latestEnergy?.let { " · " + HumanFormat.energy(it) } ?: ""), style = Vf.type.label, color = Vf.colors.textMuted)
             Spacer(Modifier.width(VfSpace.s))
             Segmented((1..5).map { it to "$it" }, plan.latestEnergy, { onIntent(VaultFlowIntent.LogEnergy(it)) }, description = "Energy check-in: 1 low, 5 high. Re-plan puts deep work where your energy fits.")
             Spacer(Modifier.weight(1f))
@@ -167,9 +167,9 @@ private fun PlanToolbar(plan: PlanUiState, onIntent: (VaultFlowIntent) -> Unit, 
         return
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("Energy now (1 low, 5 high)", style = Vf.type.label, color = Vf.colors.textMuted)
+        Text("Energy now", style = Vf.type.label, color = Vf.colors.textMuted)
         Spacer(Modifier.width(VfSpace.s))
-        Segmented((1..5).map { it to "$it" }, plan.latestEnergy, { onIntent(VaultFlowIntent.LogEnergy(it)) }, description = "Energy check-in: 1 low, 5 high. Re-plan puts deep work where your energy fits.")
+        Segmented((1..5).map { it to HumanFormat.energy(it) }, plan.latestEnergy, { onIntent(VaultFlowIntent.LogEnergy(it)) }, description = "Energy check-in: 1 low, 5 high. Re-plan puts deep work where your energy fits.")
         Spacer(Modifier.weight(1f))
         VfButton("Fixed event", onAddFixed, icon = VfIcons.Plus)
         Spacer(Modifier.width(VfSpace.s))

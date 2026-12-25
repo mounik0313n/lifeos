@@ -53,3 +53,7 @@ exported-component:com.vaultflow.core.DebugConnectorsReceiver
 
 # §3.1 phone model installer: Brain card Start opens our own non-exported ModelInstallActivity (explicit; no data):
 call:src/main/kotlin/com/vaultflow/core/PhoneBrain.kt:app.startActivity(Intent(app, ModelInstallActivity::class.java)
+
+# Onboarding (3-minute setup) permissions checklist: opens a SYSTEM Settings screen (exact alarms, notification access;
+# no data attached) or our own non-exported PairActivity ("Pair with laptop"). One helper, one call site:
+call:src/main/kotlin/com/vaultflow/core/OnboardingPermissions.kt:runCatching { activity.startActivity(intent) }

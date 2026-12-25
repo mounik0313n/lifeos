@@ -99,6 +99,12 @@ object VfIcons {
         circle(9f, 7f, 2.2f)
         circle(15f, 17f, 2.2f)
     }
+    /** System / Guardian screen: a monitor with a pulse line (first-week fix: "Health" is the user's body). */
+    val System: ImageVector = icon("system") {
+        roundRect(3f, 4f, 21f, 16f, 2f)
+        moveTo(9f, 20f); lineTo(15f, 20f); moveTo(12f, 16f); lineTo(12f, 20f)
+        moveTo(6f, 10f); lineTo(9f, 10f); lineTo(11f, 7f); lineTo(13f, 13f); lineTo(15f, 10f); lineTo(18f, 10f)
+    }
     val Activity: ImageVector = icon("activity") {
         moveTo(3f, 12f); lineTo(7f, 12f); lineTo(10f, 5f); lineTo(14f, 19f); lineTo(17f, 12f); lineTo(21f, 12f)
     }

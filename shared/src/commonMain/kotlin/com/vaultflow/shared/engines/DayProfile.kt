@@ -2,7 +2,8 @@ package com.vaultflow.shared.engines
 
 /**
  * Owner's planning day profile and default hourly energy curve (1..5).
- * Defaults recorded in `docs/HANDOFF.md` §7 (editable in settings later).
+ * Defaults recorded in `docs/HANDOFF.md` §7. Onboarding: the owner's answers (wake / sleep, work hours, energy
+ * peak) replace the defaults via `UserProfile.dayProfile()`; with no answers every value below is unchanged.
  */
 data class DayProfile(
     val dayStartMin: Int = 6 * 60 + 30,   // 06:30 IST
@@ -11,9 +12,31 @@ data class DayProfile(
     val meetingBufferMin: Int = 10,       // 10m buffer around fixed events
     val slotGranularityMin: Int = 15,     // 15m grid
     val defaultEstimateMin: Int = 30,     // used when a task has no estimate (owner decision 2026-12-25)
+    /** Onboarding: when the owner is sharpest; shifts the whole default curve (morning = the original curve). */
+    val energyPeak: String = PEAK_MORNING,
+    /** Onboarding: work hours (IST minutes) and ISO work days (1 = Mon .. 7 = Sun), for consumers that need them. */
+    val workStartMin: Int = 10 * 60,
+    val workEndMin: Int = 18 * 60,
+    val workDays: Set<Int> = setOf(1, 2, 3, 4, 5),
 ) {
-    /** Default energy level (1..5) for local IST hour (0..23). */
-    fun energyAtHour(hour: Int): Int = when (hour) {
+    /** Energy level (1..5) for local IST hour (0..23): the default curve, shifted so its peak sits at [energyPeak]. */
+    fun energyAtHour(hour: Int): Int = baseEnergyAtHour(((hour - peakShiftHours(energyPeak)) % 24 + 24) % 24)
+
+    companion object {
+        const val PEAK_MORNING = "morning"
+        const val PEAK_AFTERNOON = "afternoon"
+        const val PEAK_EVENING = "evening"
+
+        /** Hours the default curve (peak 09-12) moves: afternoon peak 13-16, evening peak 17-20. */
+        fun peakShiftHours(peak: String): Int = when (peak) {
+            PEAK_AFTERNOON -> 4
+            PEAK_EVENING -> 8
+            else -> 0
+        }
+    }
+
+    /** Default energy level (1..5) for local IST hour (0..23), morning peak. */
+    private fun baseEnergyAtHour(hour: Int): Int = when (hour) {
         in 9..11 -> 5   // high 09-12
         in 14..15 -> 2  // dip 14-16
         in 16..18 -> 3  // medium 16-19
