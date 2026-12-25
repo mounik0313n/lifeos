@@ -117,7 +117,7 @@ private fun ItemChips(item: ItemUiModel, projects: List<ProjectUiModel>) {
     for (s in specs.take(MAX_ROW_CHIPS)) VfChip(s.text, tone = s.tone, icon = s.icon)
 }
 
-private const val MAX_ROW_CHIPS = 3
+private const val MAX_ROW_CHIPS = 2
 @Composable
 private fun TaskEditorForm(item: ItemUiModel, projects: List<ProjectUiModel>, onCancel: () -> Unit, onSave: (VaultFlowIntent) -> Unit) {
     var priority by remember { mutableStateOf(item.priority.coerceIn(1, 3)) }

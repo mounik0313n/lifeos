@@ -107,3 +107,30 @@ Owner ask: "futuristic, cutting-edge, but minimal", no new features. UI-only; no
 **Gaps (honest)**: vault search results can show more than 3 chips (item chips + match-reason chips, kept because they explain the match); the command bar window is square (undecorated, not transparent) so its border is square; the light theme got the same structure but is not "futuristic" (dark is the default); phone screens only inherit token changes (not separately reviewed on device).
 
 Renders: `docs/ui/desk/*-dark.png` and `*-light.png` (13 screens each, UI selftest).
+
+## Overnight revamp (2026-12-25): phone layout, minimal pass, widgets, Telugu/Hindi
+
+Phone and Desk share one UI. `VaultFlowApp` measures its width and below 600 dp switches to the
+compact (phone) layout through `LocalVfCompact` / `Vf.compact`. On phone that means a bottom nav with
+four tabs plus More, a big title bar, the capture bar docked above the nav where the thumb reaches,
+and single-column screens.
+
+| Scope bullet | Files | Tests / evidence | Status |
+|---|---|---|---|
+| Phone layout: bottom nav (Now/Plan/Inbox/Ask + More sheet), docked capture ("Add" kept), compact top bar, safe-drawing insets | `ui/kit/VfLayout.kt` (`CompactScaffold`, `SplitPane`), `ui/VaultFlowApp.kt`, `ui/theme/VfTheme.kt` | `docs/ui/phone/*.png` (412×915 dp @2×), UI selftest `phone-*` PASS | DONE (desktop render); DEVICE-PENDING on phone |
+| Phone screens: Plan inspector stacks only when needed + compact toolbar; Goals/Night split into a segmented Habits/Goals and Briefing/Run view; Ask brain rail hidden; Settings hides Desk keyboard row; approval card expiry moves to caption | `PlanTab.kt`, `GoalsTab.kt`, `NightTab.kt`, `AskTab.kt`, `SettingsScreen.kt` | phone renders | DONE |
+| Dark by default on Android (window theme) | `androidCore/AndroidManifest.xml` | `:androidCore:lintDebug` | DONE |
+| Minimal Now (Desk + phone): hero + Today strip + up to 5 next + "+N more in Inbox"; Morning briefing collapsed; one primary action ("Open plan" removed from the hero); at most 2 chips per row | `NowTab.kt`, `MorningPackCard.kt` (`collapsible`), `TaskEditor.kt` (`MAX_ROW_CHIPS = 2`) | desk + phone renders | DONE |
+| Widget state mapping (pure, shared) | `ui/widget/WidgetSnapshot.kt` | `WidgetSnapshotTest` (7 cases) | DONE |
+| NextAction widget (title, due countdown, Done, Snooze 10m when a reminder exists) | `androidCore/.../HomeWidgets.kt`, `res/xml/next_action_widget_info.xml` | Done → `runtime.setTaskDone` (TaskDone event); Snooze → `ReminderEngine.snooze10m` (ReminderScheduled event); harness 5b | DEVICE-PENDING |
+| DayRing widget (ring, next block, free time left) | `HomeWidgets.kt`, `day_ring_widget_info.xml` | mapping tests (progress, free minutes) | DEVICE-PENDING |
+| Agenda 4×2 widget (next 4 rows with times, tap opens app) | `HomeWidgets.kt`, `agenda_widget_info.xml` | mapping tests (agenda, fallback to timed tasks) | DEVICE-PENDING |
+| Capture widget restyle (dark glass, accent pill, label "+ Capture" kept) | `CaptureWidget.kt` | harness step 5 (existing) | DEVICE-PENDING |
+| Capture widget voice entry | — | — | NOT DONE: there is no on-device speech-to-text yet, and handing off to a system recogniser would break the no-outbound-intent rule. Needs the voice slice (Moonshine/whisper.cpp). |
+| Widget refresh | `WidgetRefresher` (re-renders when the snapshot key changes, 5-min tick only while the process lives and only if a widget is placed; 30-min `updatePeriodMillis`) + 1 line in `VaultFlowApplication` | compile + lint | DONE |
+| Phone harness widget checks | `scripts/phone-test.ps1` step 5b (Done → title gone from the home screen; Snooze → a reminder about 10 min out in the DB dump; MANUAL if the widget isn't placed) | — | DEVICE-PENDING |
+| Telugu / Devanagari on Desk | `UiSelfTest` `lang-te` / `lang-hi` (Desk 1280×800 + phone) | `docs/ui/desk/lang-*-dark.png`, `docs/ui/phone/lang-*-dark.png`: glyphs render correctly through the system fallback (Nirmala UI); no font download | DONE |
+
+Known gaps: widget rendering and the Glance actions are compiled and linted but not yet run on a
+phone. The DayRing ring is a bitmap because Glance has no arc primitive. Swipe-to-done wasn't added
+because it isn't cheap with the current card list.

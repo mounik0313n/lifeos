@@ -63,8 +63,14 @@ val LocalVfType = staticCompositionLocalOf { vfType() }
 /** Clock for "now" lines and greetings; null = unknown (no current-time line drawn). */
 val LocalVfNowMs = staticCompositionLocalOf<Long?> { null }
 
+/** True on narrow windows (phone, < 600 dp): bottom nav, single column, docked capture. Set by VaultFlowApp. */
+val LocalVfCompact = androidx.compose.runtime.compositionLocalOf { false }
+
 /** Accessors: `Vf.colors.accent`, `Vf.type.title`. */
 object Vf {
+    val compact: Boolean
+        @Composable get() = LocalVfCompact.current
+
     val colors: VfColors
         @Composable get() = LocalVfColors.current
     val type: VfType

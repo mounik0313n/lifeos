@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -77,8 +78,11 @@ fun PlanTab(plan: PlanUiState, onIntent: (VaultFlowIntent) -> Unit) {
     var selectedFixedId by remember { mutableStateOf<String?>(null) }
     var fixedFormOpen by remember { mutableStateOf(false) }
 
-    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(VfSpace.xxl)) {
-        Column(Modifier.weight(1f).fillMaxHeight()) {
+    val compact = Vf.compact
+    // Phone: the inspector stacks under the timeline only while something needs it.
+    val railNeeded = !compact || selectedBlockId != null || selectedFixedId != null || plan.drafts.isNotEmpty() || fixedFormOpen
+    com.vaultflow.shared.ui.kit.SplitPane(compact) { mainMod ->
+        Column(mainMod.fillMaxHeight()) {
             PlanToolbar(plan, onIntent, onAddFixed = { fixedFormOpen = true })
             plan.message?.let { msg ->
                 Banner(msg, tone = Tone.WARNING, modifier = Modifier.padding(top = VfSpace.s)) {
@@ -108,9 +112,10 @@ fun PlanTab(plan: PlanUiState, onIntent: (VaultFlowIntent) -> Unit) {
                 }
             }
         }
-        Column(
-            Modifier.width(VfSize.inspector).fillMaxHeight().verticalScroll(rememberScrollState()).padding(bottom = VfSpace.huge),
-            verticalArrangement = Arrangement.spacedBy(VfSpace.l),
+        if (railNeeded) Column(
+            Modifier.then(if (compact) Modifier.fillMaxWidth().heightIn(max = 320.dp).padding(top = VfSpace.s) else Modifier.width(VfSize.inspector).fillMaxHeight())
+                .verticalScroll(rememberScrollState()).padding(bottom = if (compact) VfSpace.s else VfSpace.huge),
+            verticalArrangement = Arrangement.spacedBy(if (compact) VfSpace.s else VfSpace.l),
         ) {
             // Slice 8d: propose_plan drafts. Nothing changes until Accept.
             for (d in plan.drafts) PlanDraftCard(d, onIntent)
@@ -130,6 +135,7 @@ fun PlanTab(plan: PlanUiState, onIntent: (VaultFlowIntent) -> Unit) {
                         VfButton("Close", { selectedFixedId = null }, kind = ButtonKind.GHOST)
                     }
                 }
+                compact -> Unit // phone: no hint card; tap a block to inspect it
                 else -> VfCard {
                     Text("Select a block", style = Vf.type.bodyStrong, color = Vf.colors.text)
                     Text(
@@ -148,6 +154,18 @@ fun PlanTab(plan: PlanUiState, onIntent: (VaultFlowIntent) -> Unit) {
 
 @Composable
 private fun PlanToolbar(plan: PlanUiState, onIntent: (VaultFlowIntent) -> Unit, onAddFixed: () -> Unit) {
+    if (Vf.compact) {
+        // Phone: energy + one primary action; "Fixed event" becomes an icon.
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Energy", style = Vf.type.label, color = Vf.colors.textMuted)
+            Spacer(Modifier.width(VfSpace.s))
+            Segmented((1..5).map { it to "$it" }, plan.latestEnergy, { onIntent(VaultFlowIntent.LogEnergy(it)) }, description = "Energy check-in: 1 low, 5 high. Re-plan puts deep work where your energy fits.")
+            Spacer(Modifier.weight(1f))
+            com.vaultflow.shared.ui.kit.VfIconButton(VfIcons.Plus, "Fixed event", onAddFixed, size = com.vaultflow.shared.ui.theme.VfSize.touch)
+            VfButton("Re-plan", { onIntent(VaultFlowIntent.RequestReplan) }, kind = ButtonKind.PRIMARY, compact = true)
+        }
+        return
+    }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text("Energy now (1 low, 5 high)", style = Vf.type.label, color = Vf.colors.textMuted)
         Spacer(Modifier.width(VfSpace.s))

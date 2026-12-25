@@ -33,3 +33,9 @@ queries-package:com.vaultflow.link
 
 # Debug-only sync / connector / guardian / key harness receiver for scripts/phone-test.ps1 (android.permission.DUMP; never in release):
 exported-component:com.vaultflow.core.DebugPhoneReceiver
+# Glance home-screen widgets (Next action, Day ring, Agenda): APPWIDGET_UPDATE receivers required by the launcher; they render local state only and send no data out:
+exported-component:com.vaultflow.core.NextActionWidgetReceiver
+exported-component:com.vaultflow.core.DayRingWidgetReceiver
+exported-component:com.vaultflow.core.AgendaWidgetReceiver
+# Glance widget tap callback opening the internal MainActivity (explicit component, no extras, no data):
+call:src/main/kotlin/com/vaultflow/core/HomeWidgets.kt:context.startActivity(intent)

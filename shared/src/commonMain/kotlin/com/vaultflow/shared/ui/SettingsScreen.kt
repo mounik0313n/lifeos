@@ -57,8 +57,8 @@ internal fun SettingsScreen(state: VaultFlowUiState, theme: ThemeMode, onTheme: 
             SettingRow(VfIcons.Shield, "Network", "This app keeps your data on your devices. No accounts, no telemetry.") {
                 VfChip("Offline-first", tone = Tone.ACCENT)
             }
-            VfDivider(Modifier.padding(vertical = VfSpace.m))
-            SettingRow(VfIcons.Command, "Keyboard", "Ctrl 1–9 switch screens · Ctrl K search · Enter adds a capture.") {
+            if (!Vf.compact) VfDivider(Modifier.padding(vertical = VfSpace.m))
+            if (!Vf.compact) SettingRow(VfIcons.Command, "Keyboard", "Ctrl 1–9 switch screens · Ctrl K search · Enter adds a capture.") {
                 VfChip(state.appLabel)
             }
         }

@@ -368,6 +368,45 @@ try {
         Add-Result "Widget tap (fresh TAP_TO_INPUT)" "MANUAL" "MANUAL: place VaultFlow Capture widget once on home screen"
     }
 
+    # 5b. Next-action widget: Done marks the item done (widget re-renders without it); Snooze 10m adds a
+    #     one-shot reminder ~10 min out (verified in the reminders DB dump). MANUAL if not placed - never PASS.
+    if ($appWidgetDump -match "com\.vaultflow\.core/.NextActionWidgetReceiver") {
+        Submit-CaptureText "vf widget done check in 3 minutes"
+        Start-Sleep -Seconds 3
+        $capMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        foreach ($r in @(Get-RemindersDump | Where-Object { $_.Cancelled -eq 0 -and $_.FireAt -gt $capMs -and $_.FireAt -lt ($capMs + 4 * 60000) })) { Track-Reminder $r }
+        adb shell input keyevent KEYCODE_HOME | Out-Null
+        Start-Sleep -Seconds 2
+        $homeXml = Get-UiDump
+        $hasTitle = $homeXml -match 'text="vf widget done check'
+        $snPt = Get-NodeBounds $homeXml 'text="Snooze 10m"'
+        if ($null -ne $snPt) {
+            $before = @(Get-RemindersDump | Where-Object { $_.Cancelled -eq 0 }).Count
+            $tapMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+            adb shell input tap $snPt.X $snPt.Y | Out-Null
+            Start-Sleep -Seconds 3
+            $after = @(Get-RemindersDump | Where-Object { $_.Cancelled -eq 0 -and $_.FireAt -ge ($tapMs + 9 * 60000) -and $_.FireAt -le ($tapMs + 11 * 60000) })
+            $snOk = $after.Count -ge 1
+            Add-Result "Widget Snooze 10m (reminder +10m in DB)" ($(if ($snOk) { "PASS" } else { "FAIL" })) "active_before=$before snoozed_rows=$($after.Count)"
+            foreach ($r in $after) { Track-Reminder $r }
+            $homeXml = Get-UiDump
+        } else {
+            Add-Result "Widget Snooze 10m (reminder +10m in DB)" "MANUAL" "Snooze button not shown (hero item has no reminder)"
+        }
+        $donePt = Get-NodeBounds $homeXml 'text="Done"'
+        if ($hasTitle -and $null -ne $donePt) {
+            adb shell input tap $donePt.X $donePt.Y | Out-Null
+            Start-Sleep -Seconds 3
+            $homeXml2 = Get-UiDump
+            $gone = -not ($homeXml2 -match 'text="vf widget done check')
+            Add-Result "Widget Done (item done, widget re-rendered)" ($(if ($gone) { "PASS" } else { "FAIL" })) "title_gone=$gone"
+        } else {
+            Add-Result "Widget Done (item done, widget re-rendered)" "MANUAL" "widget did not show the new capture as next action (title=$hasTitle done=$($null -ne $donePt))"
+        }
+    } else {
+        Add-Result "Widget Done / Snooze" "MANUAL" "MANUAL: place VaultFlow Next action widget once on home screen"
+    }
+
     # 6. 20 captures + reliable ring-buffer latency + Now/Inbox screenshots
     adb shell am start -n $MainActivity | Out-Null
     Broadcast-Debug "com.vaultflow.core.debug.CLEAR_LATENCY"

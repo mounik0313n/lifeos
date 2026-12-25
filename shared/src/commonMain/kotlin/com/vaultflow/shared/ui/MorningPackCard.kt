@@ -1,5 +1,10 @@
 package com.vaultflow.shared.ui
 
+import androidx.compose.foundation.clickable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,24 +41,33 @@ import com.vaultflow.shared.ui.theme.VfSpace
  * [maxPerSection] limits lines per section (rail = 3, Night = 8).
  */
 @Composable
-fun MorningPackCard(pack: MorningPackUiModel, onIntent: (VaultFlowIntent) -> Unit, maxPerSection: Int = 3) {
+fun MorningPackCard(pack: MorningPackUiModel, onIntent: (VaultFlowIntent) -> Unit, maxPerSection: Int = 3, collapsible: Boolean = false) {
     val c = Vf.colors
+    // Now shows the briefing collapsed (minimal); Night shows it open.
+    var expanded by remember(pack.day) { mutableStateOf(!collapsible) }
     VfSurface(Modifier.fillMaxWidth(), shape = VfRadius.xl) {
         Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(c.aiSoft, c.surface))).padding(VfSpace.l)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.then(if (collapsible) Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) { expanded = !expanded } else Modifier),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Icon(VfIcons.Sun, null, tint = c.ai, modifier = Modifier.size(VfSize.iconM))
                 Spacer(Modifier.width(VfSpace.s))
                 Column(Modifier.weight(1f)) {
                     Text("Morning briefing", style = Vf.type.title, color = c.text)
                     Text(
-                        pack.day + if (pack.kind == "lite") " · lite (no night run)" else " · prepared overnight",
+                        (if (!expanded) "${pack.entries.size} items · " else "") + pack.day + if (pack.kind == "lite") " · lite (no night run)" else " · prepared overnight",
                         style = Vf.type.caption,
                         color = c.textMuted,
                     )
                 }
-                VfButton("Dismiss", { onIntent(NightIntent.DismissMorningPack) }, kind = ButtonKind.GHOST, compact = true)
+                if (collapsible) {
+                    Icon(if (expanded) VfIcons.ChevronDown else VfIcons.ChevronRight, if (expanded) "Collapse briefing" else "Expand briefing", tint = c.textMuted, modifier = Modifier.size(VfSize.iconM))
+                } else {
+                    VfButton("Dismiss", { onIntent(NightIntent.DismissMorningPack) }, kind = ButtonKind.GHOST, compact = true)
+                }
             }
-            for ((kind, entries) in pack.entries.groupBy { it.kind }) {
+            if (expanded) for ((kind, entries) in pack.entries.groupBy { it.kind }) {
                 Row(Modifier.padding(top = VfSpace.m, bottom = VfSpace.xs), verticalAlignment = Alignment.CenterVertically) {
                     Icon(sectionIcon(kind), null, tint = c.textMuted, modifier = Modifier.size(VfSize.iconXs))
                     Spacer(Modifier.width(VfSpace.xs + VfSpace.xxs))

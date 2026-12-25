@@ -7,4 +7,7 @@
     <string name="sync_starting">Starting sync…</string>
     <string name="pair_paste_hint">…or paste the Desk pairing code</string>
     <string name="signal_listener_label">VaultFlow money tracker (UPI notifications)</string>
+    <string name="next_action_widget_label">VaultFlow Next action</string>
+    <string name="day_ring_widget_label">VaultFlow Day ring</string>
+    <string name="agenda_widget_label">VaultFlow Agenda</string>
 </resources>

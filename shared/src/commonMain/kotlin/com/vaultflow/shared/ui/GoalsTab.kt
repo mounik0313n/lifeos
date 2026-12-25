@@ -1,4 +1,4 @@
-﻿package com.vaultflow.shared.ui
+package com.vaultflow.shared.ui
 
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
@@ -50,8 +50,12 @@ import com.vaultflow.shared.ui.theme.VfSpace
 @Composable
 fun GoalsTab(goals: GoalsUiState, onIntent: (VaultFlowIntent) -> Unit) {
     var showArchived by remember { mutableStateOf(false) }
+    val compact = Vf.compact
+    var habitsTab by remember { mutableStateOf(true) } // phone: habits first (daily use)
+    Column(Modifier.fillMaxSize()) {
+    if (compact) com.vaultflow.shared.ui.kit.Segmented(listOf(true to "Habits", false to "Goals"), habitsTab, { habitsTab = it }, Modifier.padding(bottom = VfSpace.s), "Habits or goals")
     Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(VfSpace.xxl)) {
-        Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(bottom = VfSpace.huge)) {
+        if (!compact || !habitsTab) Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(bottom = VfSpace.huge)) {
             goals.message?.let { msg ->
                 Banner(msg, tone = Tone.DANGER) { VfButton("OK", { onIntent(GoalsIntent.DismissGoalsMessage) }, kind = ButtonKind.GHOST, compact = true) }
             }
@@ -80,7 +84,7 @@ fun GoalsTab(goals: GoalsUiState, onIntent: (VaultFlowIntent) -> Unit) {
                 }
             }
         }
-        Column(Modifier.width(VfSize.inspector).fillMaxHeight().verticalScroll(rememberScrollState()).padding(bottom = VfSpace.huge)) {
+        if (!compact || habitsTab) Column(Modifier.then(if (compact) Modifier.weight(1f) else Modifier.width(VfSize.inspector)).fillMaxHeight().verticalScroll(rememberScrollState()).padding(bottom = VfSpace.huge)) {
             val visibleHabits = goals.habits.filter { showArchived || !it.archived }
             val dueToday = visibleHabits.filter { it.scheduledToday && !it.archived }
             SectionHeader("Habits", count = visibleHabits.size, caption = "${dueToday.count { it.doneToday }}/${dueToday.size} today")
@@ -100,6 +104,7 @@ fun GoalsTab(goals: GoalsUiState, onIntent: (VaultFlowIntent) -> Unit) {
                 modifier = Modifier.padding(top = VfSpace.s),
             )
         }
+    }
     }
 }
 

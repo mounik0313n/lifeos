@@ -126,6 +126,40 @@ internal object UiSelfTest {
                 println("UI_SELFTEST $label=${if (ok) "PASS" else "FAIL"} colours=$colours$err")
             }
         }
+        // Phone-size renders of the SAME shared UI (compact layout: bottom nav, docked capture), 412×915 dp at 2×.
+        val phoneOut = out?.let { File(it.parentFile, "phone").also { d -> d.mkdirs() } }
+        for (shot in phoneShots.filter { only == null || only == "phone" || it.name == only }) {
+            for (mode in listOf(ThemeMode.DARK, ThemeMode.LIGHT)) {
+                if (mode == ThemeMode.LIGHT && shot.name !in PHONE_LIGHT) continue
+                val label = "${shot.name}-${mode.name.lowercase()}"
+                val result = runCatching {
+                    val base = SyntheticUi.state(shot.tab)
+                    val state = SyntheticUi.lang(shot.name, base.copy(guardian = base.guardian.copy(available = false)))
+                    renderPng(PHONE_W * PHONE_SCALE, PHONE_H * PHONE_SCALE, PHONE_SCALE.toFloat()) {
+                        VaultFlowApp(state = state, onIntent = {}, themeMode = mode, clockNowMs = { SyntheticUi.NOW_MS }, initialExtraId = shot.extraId)
+                    }
+                }
+                val png = result.getOrNull()
+                val colours = png?.let(::distinctColours) ?: 0
+                val ok = png != null && colours >= MIN_COLOURS
+                if (!ok) failures++
+                if (png != null && phoneOut != null) File(phoneOut, "$label.png").writeBytes(png)
+                val err = result.exceptionOrNull()?.let { " error=${it::class.simpleName}: ${it.message}" } ?: ""
+                println("UI_SELFTEST phone-$label=${if (ok) "PASS" else "FAIL"} colours=$colours$err")
+            }
+        }
+        // Telugu / Devanagari rendering on Desk (system font fallback, e.g. Nirmala UI on Windows).
+        for (lang in listOf("lang-te", "lang-hi").filter { only == null || it == only }) {
+            val result = runCatching {
+                val state = SyntheticUi.lang(lang, SyntheticUi.state(VaultFlowTab.NOW))
+                renderPng(WIDTH, HEIGHT) { VaultFlowApp(state = state, onIntent = {}, themeMode = ThemeMode.DARK, clockNowMs = { SyntheticUi.NOW_MS }) }
+            }
+            val png = result.getOrNull()
+            val ok = png != null && distinctColours(png) >= MIN_COLOURS
+            if (!ok) failures++
+            if (png != null && out != null) File(out, "$lang-dark.png").writeBytes(png)
+            println("UI_SELFTEST $lang=${if (ok) "PASS" else "FAIL"}")
+        }
         println("DESK_SELFTEST_UI=${if (failures == 0) "PASS" else "FAIL"} failures=$failures" + (out?.let { " out=${it.absolutePath}" } ?: ""))
         return if (failures == 0) 0 else 1
     }
@@ -166,9 +200,26 @@ internal object UiSelfTest {
         )
     }
 
+    const val PHONE_W = 412
+    const val PHONE_H = 915
+    const val PHONE_SCALE = 2
+    private val PHONE_LIGHT = setOf("now", "plan")
+    private val phoneShots = listOf(
+        Shot("now", VaultFlowTab.NOW),
+        Shot("plan", VaultFlowTab.PLAN),
+        Shot("inbox", VaultFlowTab.INBOX),
+        Shot("ask", VaultFlowTab.ASK),
+        Shot("goals", VaultFlowTab.GOALS),
+        Shot("vault", VaultFlowTab.VAULT),
+        Shot("night", VaultFlowTab.NIGHT),
+        Shot("settings", VaultFlowTab.NOW, extraId = "settings"),
+        Shot("lang-te", VaultFlowTab.NOW),
+        Shot("lang-hi", VaultFlowTab.NOW),
+    )
+
     /** Renders [content] for ~1 s of frames (animations settle) and returns PNG bytes. */
-    fun renderPng(width: Int, height: Int, content: @Composable () -> Unit): ByteArray {
-        val scene = ImageComposeScene(width, height, Density(1f), content = content)
+    fun renderPng(width: Int, height: Int, density: Float = 1f, content: @Composable () -> Unit): ByteArray {
+        val scene = ImageComposeScene(width, height, Density(density), content = content)
         try {
             var image: Image = scene.render(0L)
             for (frame in 1..30) image = scene.render(frame * 33_000_000L)
@@ -370,6 +421,19 @@ internal object SyntheticUi {
             FactUiModel("x2", "Owner", "prefers", "deep work before lunch", 0.74, "active", false, listOf("USER"), false),
         ),
     )
+
+    /** Swap synthetic item titles for Telugu / Hindi samples (font-fallback check). Other shots unchanged. */
+    fun lang(shot: String, s: VaultFlowUiState): VaultFlowUiState {
+        val titles = when (shot) {
+            "lang-te" -> listOf("రేపు 5 గంటలకు ప్లంబర్ కి కాల్", "అమ్మకు మందులు కొనాలి", "కరెంట్ బిల్లు కట్టాలి", "సాయంత్రం 6కి జిమ్", "ప్రాజెక్ట్ రిపోర్ట్ పంపాలి")
+            "lang-hi" -> listOf("कल 5 बजे प्लंबर को कॉल", "माँ के लिए दवाई लेनी है", "बिजली का बिल भरना", "शाम 6 बजे जिम", "Kal subah report bhejna")
+            else -> return s
+        }
+        return s.copy(
+            nowItems = s.nowItems.mapIndexed { i, it -> it.copy(title = titles[i % titles.size], body = if (i == 0) titles[(i + 1) % titles.size] else it.body) },
+            captureInput = titles.first(),
+        )
+    }
 
     fun state(tab: VaultFlowTab): VaultFlowUiState = VaultFlowUiState(
         appLabel = "DESK",

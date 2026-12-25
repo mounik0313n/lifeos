@@ -1,4 +1,4 @@
-﻿package com.vaultflow.shared.ui
+package com.vaultflow.shared.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -53,8 +53,12 @@ import com.vaultflow.shared.ui.theme.VfSpace
 fun NightTab(night: NightUiState, onIntent: (VaultFlowIntent) -> Unit, pack: MorningPackUiModel? = null) {
     var showArchived by remember { mutableStateOf(false) }
     val c = Vf.colors
+    val compact = Vf.compact
+    var runTab by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize()) {
+    if (compact) com.vaultflow.shared.ui.kit.Segmented(listOf(false to "Briefing", true to "Run & backup"), runTab, { runTab = it }, Modifier.padding(bottom = VfSpace.s), "Night view")
     Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(VfSpace.xxl)) {
-        Column(
+        if (!compact || !runTab) Column(
             Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(bottom = VfSpace.huge),
             verticalArrangement = Arrangement.spacedBy(VfSpace.m),
         ) {
@@ -113,13 +117,14 @@ fun NightTab(night: NightUiState, onIntent: (VaultFlowIntent) -> Unit, pack: Mor
             }
         }
 
-        Column(
-            Modifier.width(VfSize.inspector).fillMaxHeight().verticalScroll(rememberScrollState()).padding(bottom = VfSpace.huge),
+        if (!compact || runTab) Column(
+            Modifier.then(if (compact) Modifier.weight(1f) else Modifier.width(VfSize.inspector)).fillMaxHeight().verticalScroll(rememberScrollState()).padding(bottom = VfSpace.huge),
             verticalArrangement = Arrangement.spacedBy(VfSpace.l),
         ) {
             NightRunCard(night, onIntent)
             BackupCard(night, onIntent)
         }
+    }
     }
 }
 

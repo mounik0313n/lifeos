@@ -72,6 +72,7 @@ open class VaultFlowApplication : Application() {
             monotonicMs = { SystemClock.elapsedRealtime() }, // H2 / audit #9 clock-jump guard (counts deep sleep)
         )
         runtime.start()
+        WidgetRefresher.start(this, appScope) // home-screen widgets follow the projection
 
         appScope.launch {
             val ready = runtime.awaitReady()

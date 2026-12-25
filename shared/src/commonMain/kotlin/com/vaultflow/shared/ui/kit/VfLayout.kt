@@ -21,6 +21,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -84,8 +90,14 @@ fun AppScaffold(
     statusLine: String? = null,
     statusOk: Boolean = true,
     overlay: @Composable () -> Unit = {},
+    /** Phone layout: bottom nav (first [BOTTOM_SLOTS] items + More) instead of the sidebar. */
+    compact: Boolean = false,
     content: @Composable () -> Unit,
 ) {
+    if (compact) {
+        CompactScaffold(items + footer, selectedId, onSelect, modifier, overlay, content)
+        return
+    }
     val c = Vf.colors
     val all = items + footer
     Box(
@@ -346,3 +358,123 @@ fun VfCard(
 /** Vertical gap helper using the spacing scale. */
 @Composable
 fun Gap(size: androidx.compose.ui.unit.Dp) = Spacer(Modifier.height(size))
+
+private const val BOTTOM_SLOTS = 4
+private const val MORE_ID = "__more"
+
+/**
+ * Phone shell: content above a glass bottom bar with four destinations + "More" (thumb reach).
+ * "More" opens a sheet listing the remaining destinations; it is highlighted when one of them is open.
+ */
+@Composable
+private fun CompactScaffold(
+    all: List<NavItem>,
+    selectedId: String,
+    onSelect: (String) -> Unit,
+    modifier: Modifier,
+    overlay: @Composable () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val c = Vf.colors
+    val primary = all.take(BOTTOM_SLOTS)
+    val rest = all.drop(BOTTOM_SLOTS)
+    var moreOpen by remember { mutableStateOf(false) }
+    Box(modifier.fillMaxSize().background(c.bg).aurora().windowInsetsPadding(WindowInsets.safeDrawing)) {
+        Column(Modifier.fillMaxSize()) {
+            Box(Modifier.weight(1f).fillMaxWidth()) { content() }
+            Row(
+                Modifier.fillMaxWidth().background(c.chrome).drawBehind {
+                    drawLine(c.border, Offset(0f, 0f), Offset(size.width, 0f), strokeWidth = 1f)
+                }.padding(horizontal = VfSpace.xs, vertical = VfSpace.xs),
+                horizontalArrangement = Arrangement.SpaceAround,
+            ) {
+                for (item in primary) {
+                    // Badge dot only where it means "needs you" (Inbox, Ask approvals), not on every tab.
+                    BottomItem(item.label, item.icon, item.count.takeIf { item.id == "INBOX" || item.id == "ASK" }, selected = !moreOpen && item.id == selectedId) {
+                        moreOpen = false
+                        onSelect(item.id)
+                    }
+                }
+                if (rest.isNotEmpty()) {
+                    BottomItem("More", VfIcons.Command, null, selected = moreOpen || rest.any { it.id == selectedId }) { moreOpen = !moreOpen }
+                }
+            }
+        }
+        if (moreOpen) {
+            Box(
+                Modifier.fillMaxSize().background(c.scrim).clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) { moreOpen = false },
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                Column(
+                    Modifier.fillMaxWidth().padding(bottom = VfSize.touch + VfSpace.l)
+                        .padding(horizontal = VfSpace.m)
+                        .clip(VfRadius.xl).background(c.solid).glassBorder(VfRadius.xl)
+                        .clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) { }
+                        .padding(VfSpace.s),
+                ) {
+                    Text("MORE", style = Vf.type.overline, color = c.textFaint, modifier = Modifier.padding(start = VfSpace.m, top = VfSpace.s, bottom = VfSpace.xs))
+                    for (item in rest) {
+                        val on = item.id == selectedId
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = VfSize.touch).clip(VfRadius.m)
+                                .background(if (on) c.raised else Color.Transparent)
+                                .clickable(role = Role.Tab) {
+                                    moreOpen = false
+                                    onSelect(item.id)
+                                }
+                                .semantics { this.selected = on; contentDescription = item.label }
+                                .padding(horizontal = VfSpace.m),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(item.icon, null, tint = if (on) c.text else c.textMuted, modifier = Modifier.size(VfSize.iconM))
+                            Spacer(Modifier.width(VfSpace.m))
+                            Text(item.label, style = Vf.type.bodyStrong, color = c.text, modifier = Modifier.weight(1f))
+                            if (item.count != null && item.count > 0) Text(item.count.toString(), style = Vf.type.time, color = c.textMuted)
+                        }
+                    }
+                }
+            }
+        }
+        overlay()
+    }
+}
+
+@Composable
+private fun RowScope.BottomItem(label: String, icon: ImageVector, count: Int?, selected: Boolean, onClick: () -> Unit) {
+    val c = Vf.colors
+    Column(
+        Modifier.weight(1f).heightIn(min = VfSize.touch + VfSpace.s).clip(VfRadius.l)
+            .clickable(role = Role.Tab, onClick = onClick)
+            .semantics { this.selected = selected; contentDescription = label }
+            .padding(vertical = VfSpace.xs),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Box(
+            Modifier.clip(VfRadius.pill)
+                .then(if (selected) Modifier.background(c.accentSoft).border(VfSize.hairline, Brush.horizontalGradient(listOf(c.gradA, c.gradB)), VfRadius.pill) else Modifier)
+                .padding(horizontal = VfSpace.l, vertical = VfSpace.xs),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, null, tint = if (selected) c.text else c.textMuted, modifier = Modifier.size(VfSize.iconL))
+            if (count != null && count > 0) {
+                Box(Modifier.align(Alignment.TopEnd).offset(x = VfSpace.s, y = -VfSpace.xxs).size(VfSpace.xs + VfSpace.xxs).clip(VfRadius.pill).background(Brush.linearGradient(listOf(c.gradA, c.gradB))))
+            }
+        }
+        // Text starts with the label so phone harnesses find "Now", "Inbox", ... by prefix.
+        Text(label, style = Vf.type.caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), color = if (selected) c.text else c.textMuted, maxLines = 1, modifier = Modifier.padding(top = VfSpace.xxs))
+    }
+}
+
+/**
+ * Main + side rail. Desk: a Row (main gets weight 1, rail sits right). Phone ([compact]): a Column so the
+ * rail can stack under the main pane. [content] receives the weight modifier for the main pane.
+ */
+@Composable
+fun SplitPane(compact: Boolean, content: @Composable (mainModifier: Modifier) -> Unit) {
+    if (compact) {
+        Column(Modifier.fillMaxSize()) { content(Modifier.weight(1f)) }
+    } else {
+        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(VfSpace.xxl)) { content(Modifier.weight(1f)) }
+    }
+}

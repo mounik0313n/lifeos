@@ -105,7 +105,8 @@ fun AskTab(state: AskUiState, onIntent: (VaultFlowIntent) -> Unit, updates: Brai
             }
             Composer(state, onIntent)
         }
-        Column(Modifier.width(VfSize.inspector).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(VfSpace.l)) {
+        // Phone: the brain status rail is secondary; it lives in Settings / Desk only.
+        if (!Vf.compact) Column(Modifier.width(VfSize.inspector).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(VfSpace.l)) {
             state.brain?.let { BrainCard(it, onIntent) }
             VfCard {
                 Text("How Ask works", style = Vf.type.bodyStrong, color = Vf.colors.text)
@@ -274,9 +275,13 @@ private fun ApprovalCard(card: ApprovalCardUi, state: AskUiState, onIntent: (Vau
                 Spacer(Modifier.width(VfSpace.s))
                 Text(HumanFormat.tool(card.tool), style = Vf.type.bodyStrong, color = c.text, modifier = Modifier.weight(1f))
                 VfChip("Risk ${card.risk.lowercase()}", tone = riskTone(card.risk))
-                Spacer(Modifier.width(VfSpace.xs))
-                VfChip("Expires ${HumanFormat.due(card.expiresAt, LocalVfNowMs.current)}", icon = VfIcons.Clock)
+                // Phone: expiry moves to the caption line (max two chips; title keeps its width).
+                if (!Vf.compact) {
+                    Spacer(Modifier.width(VfSpace.xs))
+                    VfChip("Expires ${HumanFormat.due(card.expiresAt, LocalVfNowMs.current)}", icon = VfIcons.Clock)
+                }
             }
+            if (Vf.compact) Text("Expires ${HumanFormat.due(card.expiresAt, LocalVfNowMs.current)}", style = Vf.type.caption, color = c.textFaint)
             Text(
                 listOfNotNull(card.why.takeIf { it.isNotBlank() }?.replaceFirstChar { it.uppercase() }, HumanFormat.source(card.sources)).joinToString(" · ")
                     .ifEmpty { "You asked for this change" },

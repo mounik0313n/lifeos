@@ -3,7 +3,15 @@ package com.vaultflow.core
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.glance.ImageProvider
+import androidx.glance.background
+import androidx.glance.layout.fillMaxWidth
+import androidx.glance.text.FontWeight
+import androidx.glance.text.TextStyle
+import androidx.glance.unit.ColorProvider
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.action.ActionParameters
@@ -28,14 +36,24 @@ import com.vaultflow.shared.capture.LaunchIntentSanitizer
 class CaptureWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         provideContent {
+            // Dark glass tile with the accent pill; the whole tile is the tap target. Label stays "+ Capture".
             Box(
                 modifier = GlanceModifier
                     .fillMaxSize()
-                    .padding(12.dp)
+                    .background(ImageProvider(R.drawable.widget_bg))
+                    .padding(8.dp)
                     .clickable(actionRunCallback<OpenCaptureAction>()),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(text = "+ Capture")
+                Box(
+                    GlanceModifier.fillMaxWidth().background(ImageProvider(R.drawable.widget_btn)).padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "+ Capture",
+                        style = TextStyle(color = ColorProvider(Color(0xFF07080C)), fontSize = 15.sp, fontWeight = FontWeight.Bold),
+                    )
+                }
             }
         }
     }

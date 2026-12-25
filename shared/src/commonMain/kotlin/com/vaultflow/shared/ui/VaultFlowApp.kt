@@ -6,6 +6,12 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.vaultflow.shared.ui.theme.LocalVfCompact
+import com.vaultflow.shared.ui.theme.VfSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -138,6 +144,9 @@ fun VaultFlowApp(
     }
 
     VfTheme(mode = themeMode ?: settingsTheme, nowMs = nowMs) {
+      BoxWithConstraints(Modifier.fillMaxSize()) {
+      val compact = maxWidth < COMPACT_MAX_WIDTH
+      CompositionLocalProvider(LocalVfCompact provides compact) {
         val items = navItems(state) + extraDestinations.map { it.nav }
         val selectedId = extraId ?: state.selectedTab.name
         AppScaffold(
@@ -166,21 +175,28 @@ fun VaultFlowApp(
                 }
             },
             overlay = {
-                Box(Modifier.fillMaxSize().padding(bottom = VfSpace.xxl), contentAlignment = Alignment.BottomCenter) {
+                Box(Modifier.fillMaxSize().padding(bottom = if (compact) VfSpace.huge + VfSpace.huge else VfSpace.xxl), contentAlignment = Alignment.BottomCenter) {
                     VfSnackbarHost(snackbarHostState)
                 }
             },
+            compact = compact,
         ) {
             val extra = extras.firstOrNull { it.nav.id == extraId }
             val title = extra?.title ?: tabTitle(state.selectedTab)
             val subtitle = extra?.subtitle ?: tabSubtitle(state, nowMs)
             val capture = extra?.showCapture ?: showsCapture(state.selectedTab)
-            Column(Modifier.fillMaxSize().padding(horizontal = VfSpace.xxxl)) {
-                VfTopBar(title, subtitle) {
-                    topBarActions()
-                    CommandEntry("Search vault", "Ctrl K", onClick = openCommand)
+            Column(Modifier.fillMaxSize().padding(horizontal = if (compact) VfSpace.l else VfSpace.xxxl)) {
+                if (compact) {
+                    CompactTopBar(title, subtitle) {
+                        com.vaultflow.shared.ui.kit.VfIconButton(VfIcons.Search, "Search vault", openCommand, size = VfSize.touch)
+                    }
+                } else {
+                    VfTopBar(title, subtitle) {
+                        topBarActions()
+                        CommandEntry("Search vault", "Ctrl K", onClick = openCommand)
+                    }
                 }
-                if (capture) {
+                if (capture && !compact) {
                     InlineCapture(
                         value = state.captureInput,
                         onValueChange = { onIntent(VaultFlowIntent.CaptureInputChanged(it)) },
@@ -201,7 +217,7 @@ fun VaultFlowApp(
                         }
                     }
                 }
-                Box(Modifier.weight(1f).fillMaxWidth().padding(top = VfSpace.l)) {
+                Box(Modifier.weight(1f).fillMaxWidth().padding(top = if (compact) VfSpace.s else VfSpace.l)) {
                     AnimatedContent(
                         targetState = extra?.nav?.id ?: state.selectedTab.name,
                         transitionSpec = { fadeIn(VfMotion.base()) togetherWith fadeOut(VfMotion.fast()) },
@@ -214,8 +230,36 @@ fun VaultFlowApp(
                         }
                     }
                 }
+                // Phone: the capture bar is docked at the bottom, in thumb reach (button text stays "Add").
+                if (capture && compact) {
+                    InlineCapture(
+                        value = state.captureInput,
+                        onValueChange = { onIntent(VaultFlowIntent.CaptureInputChanged(it)) },
+                        onSubmit = { if (state.captureInput.isNotBlank()) onIntent(VaultFlowIntent.SubmitCapture(source = "app")) },
+                        focusRequester = focusRequester,
+                        modifier = Modifier.padding(vertical = VfSpace.s),
+                        hint = null,
+                    )
+                }
             }
         }
+      }
+      }
+    }
+}
+
+internal val COMPACT_MAX_WIDTH = 600.dp
+
+/** Phone header: big title, one-line subtitle, icon actions on the right. */
+@Composable
+private fun CompactTopBar(title: String, subtitle: String?, actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+    val c = com.vaultflow.shared.ui.theme.Vf.colors
+    androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth().padding(top = VfSpace.m, bottom = VfSpace.xs), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            androidx.compose.material3.Text(title, style = com.vaultflow.shared.ui.theme.Vf.type.display.copy(fontSize = 28.sp, lineHeight = 34.sp), color = c.text, maxLines = 1)
+            if (subtitle != null) androidx.compose.material3.Text(subtitle, style = com.vaultflow.shared.ui.theme.Vf.type.bodySmall, color = c.textMuted, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        }
+        actions()
     }
 }
 
@@ -264,7 +308,7 @@ private fun tabTitle(tab: VaultFlowTab): String = when (tab) {
 
 private fun tabSubtitle(state: VaultFlowUiState, nowMs: Long?): String = when (state.selectedTab) {
     VaultFlowTab.NOW -> (nowMs?.let { longDate(it) + " · " } ?: "") + "${state.nowItems.count { it.status != "done" }} open"
-    VaultFlowTab.PLAN -> (nowMs?.let { longDate(it) + " · " } ?: "${state.plan.day} · ") + if (state.plan.hasPlan) "${state.plan.blocks.size} blocks · drag to move, click to edit" else "no plan yet"
+    VaultFlowTab.PLAN -> (nowMs?.let { longDate(it) + " · " } ?: "${state.plan.day} · ") + if (state.plan.hasPlan) "${state.plan.blocks.size} blocks" else "no plan yet"
     VaultFlowTab.INBOX -> "${state.inboxItems.size} captured · triage, edit or mark done"
     VaultFlowTab.ASK -> "Your on-device companion · changes need your approval"
     VaultFlowTab.GOALS -> "${state.goals.goals.count { !it.archived }} goals · ${state.goals.habits.count { !it.archived }} habits"
