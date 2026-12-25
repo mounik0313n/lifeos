@@ -9,6 +9,7 @@ enum class VaultFlowTab {
     NOW,
     PLAN,
     INBOX,
+    ASK,
 }
 
 data class ItemUiModel(
@@ -101,6 +102,8 @@ data class VaultFlowUiState(
     val warnings: List<WarningUiModel> = emptyList(),
     val undoPrompt: UndoPrompt? = null,
     val plan: PlanUiState = PlanUiState(),
+    // Slice 8c: Ask / Agent Console + approvals.
+    val ask: AskUiState = AskUiState(),
 )
 
 sealed interface VaultFlowIntent {

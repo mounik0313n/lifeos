@@ -1,11 +1,15 @@
 package com.vaultflow.desk
 
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
+import com.vaultflow.shared.brain.desk.BrainSettingsStore
+import com.vaultflow.shared.brain.desk.DeskBrainControl
+import com.vaultflow.shared.brain.desk.ModelManifest
 import com.vaultflow.shared.capture.CaptureHandler
 import com.vaultflow.shared.model.CapSource
 import com.vaultflow.shared.model.NodeId
@@ -21,6 +25,7 @@ import java.io.File
 import kotlin.system.exitProcess
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 
 private fun resolveAppDataDir(): File {
     val os = System.getProperty("os.name").lowercase()
@@ -42,6 +47,8 @@ private fun loadOrCreateNodeId(appDataDir: File): String {
     nodeFile.writeText(created, Charsets.UTF_8)
     return created
 }
+
+private const val PHASE_BRAIN = 100
 
 private fun runSelfTest(profileDir: File, phase: Int): Int {
     profileDir.mkdirs()
@@ -77,6 +84,7 @@ private fun runSelfTest(profileDir: File, phase: Int): Int {
             }
             3 -> runBlocking { planSelfTestPhase3(db, nodeId) }
             4 -> planSelfTestPhase4(db)
+            PHASE_BRAIN -> runBrainSelfTest(profileDir, db, nodeId)
             else -> {
                 println("DESK_SELFTEST=FAIL unknown phase=$phase")
                 1
@@ -132,7 +140,7 @@ fun main(args: Array<String>) {
         }
         val phaseIdx = args.indexOf("--phase")
         val phase = if (phaseIdx >= 0 && phaseIdx + 1 < args.size) {
-            args[phaseIdx + 1].toIntOrNull() ?: 1
+            args[phaseIdx + 1].let { if (it == "brain") PHASE_BRAIN else it.toIntOrNull() ?: 1 }
         } else {
             1
         }
@@ -142,6 +150,16 @@ fun main(args: Array<String>) {
     application {
         val appDataDir = remember { resolveAppDataDir() }
         val nodeId = remember { loadOrCreateNodeId(appDataDir) }
+        // Slice 8a+8c: local llama.cpp brain (127.0.0.1 only), settings in <profile>/brain.json.
+        val runtimeRef = remember { arrayOfNulls<VaultFlowRuntime>(1) }
+        val brainControl = remember {
+            DeskBrainControl(
+                settings = BrainSettingsStore.loadOrCreate(appDataDir),
+                manifest = ModelManifest.bundled(),
+                brainQueries = { checkNotNull(runtimeRef[0]).awaitReady().database.brainQueries },
+                log = { println("VF_BRAIN: $it") },
+            ).also { c -> Runtime.getRuntime().addShutdownHook(Thread { c.shutdown() }) }
+        }
         val runtime = remember {
             val factory = DesktopDbFactory(baseDir = appDataDir)
             VaultFlowRuntime(
@@ -150,10 +168,15 @@ fun main(args: Array<String>) {
                 clockNowMs = { System.currentTimeMillis() },
                 openDatabase = { VaultFlowDatabase(factory.createDriver("vaultflow.db")) },
                 appLabel = "DESK",
-            ).also { it.start() }
+                brain = brainControl.wiring(),
+            ).also {
+                runtimeRef[0] = it
+                it.start()
+            }
         }
         val state by runtime.uiState.collectAsState()
         val scope = rememberCoroutineScope()
+        LaunchedEffect(brainControl) { withContext(Dispatchers.IO) { brainControl.initialize() } }
         val intentHandler = remember(runtime, scope) {
             VaultFlowIntentHandler(
                 runtime = runtime,
@@ -166,7 +189,10 @@ fun main(args: Array<String>) {
         }
 
         Window(
-            onCloseRequest = ::exitApplication,
+            onCloseRequest = {
+                brainControl.shutdown()
+                exitApplication()
+            },
             title = "VaultFlow Desk",
         ) {
             VaultFlowApp(

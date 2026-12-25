@@ -41,8 +41,9 @@ import kotlinx.serialization.json.longOrNull
  * - `items.caps` = sorted union of all contributing events' envelope caps (conservative: an item
  *   touched by any untrusted event stays untrusted).
  */
-class Projector(private val queries: VaultFlowQueries) {
+class Projector(private val queries: VaultFlowQueries, brainQueries: BrainQueries) {
     private val plan = PlanProjector(queries)
+    private val actions = ActionQueueProjector(queries, brainQueries)
 
     fun apply(event: Event) {
         when (val payload = event.payload) {
@@ -94,39 +95,9 @@ class Projector(private val queries: VaultFlowQueries) {
                 id = payload.reminderId,
                 firedAt = payload.firedAt,
             )
-            is ActionQueuedPayload -> queries.upsertActionQueue(
-                id = event.entityId.value,
-                run_id = payload.runId,
-                plan_step = payload.planStep,
-                tool = payload.tool,
-                args = payload.argsJson,
-                caps = EventCodec.encodeCaps(event.caps),
-                diff = payload.diff,
-                risk = payload.risk,
-                status = "needs_approval",
-                created_at = event.hlc.wallMs,
-                decided_at = null,
-                expires_at = payload.expiresAt,
-            )
-            is ActionDecidedPayload -> {
-                val existing = queries.selectActionQueueById(payload.actionId).executeAsOneOrNull()
-                if (existing != null) {
-                    queries.upsertActionQueue(
-                        id = existing.id,
-                        run_id = existing.run_id,
-                        plan_step = existing.plan_step,
-                        tool = existing.tool,
-                        args = existing.args,
-                        caps = existing.caps,
-                        diff = existing.diff,
-                        risk = existing.risk,
-                        status = payload.status,
-                        created_at = existing.created_at,
-                        decided_at = event.hlc.wallMs,
-                        expires_at = existing.expires_at,
-                    )
-                }
-            }
+            // Slice 8c: order-independent LWW by HLC (see ActionQueueProjector).
+            is ActionQueuedPayload -> actions.applyQueued(event.entityId.value, event.hlc, event.caps, payload)
+            is ActionDecidedPayload -> actions.applyDecided(event.hlc, payload)
             is AgentRunRecordedPayload -> queries.insertAgentRun(
                 id = event.entityId.value,
                 skill = payload.skill,

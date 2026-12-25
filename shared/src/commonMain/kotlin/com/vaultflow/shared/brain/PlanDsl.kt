@@ -58,10 +58,15 @@ data class PlanStep(
     val args: Map<String, String> = emptyMap(),
 )
 
-/** Loop-free, branch-free Plan DSL (ARCHITECTURE §5). */
+/**
+ * Loop-free, branch-free Plan DSL (ARCHITECTURE §5).
+ * [reply] is the owner-approved companion reply (2026-12-25): display-only, never parsed for
+ * actions, never resolved (`$sN` stays literal), written only from USER-provenance context.
+ */
 @Serializable
 data class Plan(
     val steps: List<PlanStep>,
+    val reply: String? = null,
 )
 
 data class TaggedValue<T>(
@@ -80,16 +85,29 @@ sealed interface PolicyDecision {
 
 object StaticPlanChecker {
     const val MAX_STEPS = 12
+    const val MAX_REPLY_CHARS = 600
     private val FORBIDDEN_CONTROL_TOKENS = setOf("loop", "for", "while", "if", "else", "branch", "goto", "retry")
 
-    fun check(plan: Plan): List<String> {
+    /**
+     * ARCHITECTURE §5 step 4: max steps, loop/branch-free, tools allowed for [skill], arg arity /
+     * required args / enum + numeric types (against [ToolSignatures]), and references: only
+     * `$s<N>` / `$s<N>.<field>` are references (other `$…` text is a literal), they must point
+     * to an EARLIER step, and the field must be one that step actually outputs.
+     */
+    fun check(plan: Plan, skill: String = SkillRegistry.GENERAL): List<String> {
         val errors = mutableListOf<String>()
         if (plan.steps.size > MAX_STEPS) {
             errors.add("Plan exceeds max steps ($MAX_STEPS): ${plan.steps.size}")
         }
-        val seenIds = mutableSetOf<String>()
+        val replyLen = plan.reply?.length ?: 0
+        if (replyLen > MAX_REPLY_CHARS) {
+            errors.add("reply exceeds $MAX_REPLY_CHARS chars: $replyLen")
+        }
+        val allowed = SkillRegistry.allowedTools(skill)
+        if (allowed == null) errors.add("Unknown skill: $skill")
+        val seen = mutableMapOf<String, PlanStep>()
         for (step in plan.steps) {
-            if (!seenIds.add(step.id)) {
+            if (step.id in seen) {
                 errors.add("Duplicate step id (possible loop): ${step.id}")
             }
             if (step.tool.lowercase() in FORBIDDEN_CONTROL_TOKENS) {
@@ -97,18 +115,87 @@ object StaticPlanChecker {
             }
             if (step.tool !in ToolRegistry.TOOLS) {
                 errors.add("Unknown tool: ${step.tool}")
+            } else if (allowed != null && step.tool !in allowed) {
+                errors.add("${step.id}: tool '${step.tool}' is not allowed for skill '$skill'")
             }
+            ToolSignatures.BY_NAME[step.tool]?.let { errors.addAll(checkArgs(step, it)) }
             for ((k, v) in step.args) {
-                if (v.startsWith("$")) {
-                    val refId = v.substring(1).substringBefore(".")
-                    if (refId == step.id || refId !in seenIds) {
-                        errors.add("Invalid/forward/self reference in ${step.id}.$k -> $v")
-                    }
+                val ref = PlanRefs.parse(v) ?: continue
+                val target = seen[ref.stepId]
+                if (ref.stepId == step.id || target == null) {
+                    errors.add("Invalid/forward/self reference in ${step.id}.$k -> $v")
+                    continue
                 }
+                val outputs = PlanRefs.outputsOf(target)
+                val field = ref.field ?: PlanRefs.VALUE_FIELD
+                val ok = if (field == PlanRefs.VALUE_FIELD) "id" in outputs else field in outputs
+                if (!ok) errors.add("${step.id}.$k: step ${target.id} (${target.tool}) has no output '$field'")
+            }
+            if (step.id !in seen) seen[step.id] = step
+        }
+        return errors
+    }
+
+    private fun checkArgs(step: PlanStep, sig: ToolSignature): List<String> {
+        val errors = mutableListOf<String>()
+        val known = sig.args.associateBy { it.name }
+        if (step.args.size > sig.args.size) errors.add("${step.id}: too many args for ${step.tool}")
+        for (k in step.args.keys) {
+            if (k !in known) errors.add("${step.id}: unknown arg '$k' for ${step.tool}")
+        }
+        for (a in sig.args) {
+            val v = step.args[a.name]
+            if (a.required && v.isNullOrBlank()) {
+                errors.add("${step.id}: missing required arg '${a.name}' for ${step.tool}")
+                continue
+            }
+            if (v == null) continue
+            val isRef = PlanRefs.parse(v) != null
+            if (a.enumValues != null && v !in a.enumValues) {
+                errors.add("${step.id}: arg '${a.name}' must be one of ${a.enumValues.joinToString("|")}")
+            }
+            if (a.numeric && !isRef && v.isNotEmpty() && !v.all { it.isDigit() }) {
+                errors.add("${step.id}: arg '${a.name}' must be a number")
             }
         }
         return errors
     }
+}
+
+/** Plan DSL references. ONLY `$s<N>` and `$s<N>.<field>` are references. */
+object PlanRefs {
+    private val REF = Regex("""^\$(s[0-9]{1,2})(?:\.([A-Za-z_][A-Za-z0-9_]*))?$""")
+    const val VALUE_FIELD = "value"
+
+    data class Ref(val stepId: String, val field: String?)
+
+    fun parse(value: String): Ref? {
+        val m = REF.matchEntire(value) ?: return null
+        return Ref(m.groupValues[1], m.groupValues[2].ifEmpty { null })
+    }
+
+    /** Fields a step outputs (what `$sN.field` may name). */
+    fun outputsOf(step: PlanStep): List<String> = when (step.tool) {
+        "query_reader" -> ReaderSchemas.fieldsFor(step.args["schema"].orEmpty())
+        else -> ToolSignatures.BY_NAME[step.tool]?.outputs.orEmpty()
+    }
+}
+
+/**
+ * Per-skill tool allowlists (ARCHITECTURE §5 step 4). `general` is the 8b default (full registry,
+ * EXTERNAL-local still gated by policy); `assistant` is the LLM Ask console / hotkey bar skill and
+ * allows only the tools shown to the LLM.
+ */
+object SkillRegistry {
+    const val GENERAL = "general"
+    const val ASSISTANT = "assistant"
+
+    private val SKILLS: Map<String, Set<String>> = mapOf(
+        GENERAL to ToolRegistry.TOOLS.keys,
+        ASSISTANT to ToolSignatures.EXPOSED.map { it.tool }.toSet(),
+    )
+
+    fun allowedTools(skill: String): Set<String>? = SKILLS[skill]
 }
 
 /**
@@ -163,6 +250,10 @@ data class ContextRow(
     val id: String,
     val text: String,
     val caps: Set<CapSource>,
+    /** Row kind for the prompt, e.g. `task`, `note`, `plan_block`. */
+    val kind: String = "",
+    /** Short structured detail for the prompt (due time, plan slot). */
+    val detail: String = "",
 )
 
 /**

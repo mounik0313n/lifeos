@@ -102,6 +102,8 @@ fun VaultFlowApp(
                 val displayed = if (state.selectedTab == VaultFlowTab.NOW) state.nowItems else state.inboxItems
                 if (state.selectedTab == VaultFlowTab.PLAN) {
                     PlanTab(state.plan, onIntent)
+                } else if (state.selectedTab == VaultFlowTab.ASK) {
+                    AskTab(state.ask, onIntent)
                 } else if (displayed.isEmpty()) {
                     Text(
                         text = if (state.selectedTab == VaultFlowTab.NOW) {
@@ -162,6 +164,12 @@ private fun HeaderRow(state: VaultFlowUiState, onIntent: (VaultFlowIntent) -> Un
                 Text(
                     text = "Inbox (${state.inboxItems.size})",
                     fontWeight = if (state.selectedTab == VaultFlowTab.INBOX) FontWeight.Bold else FontWeight.Normal,
+                )
+            }
+            TextButton(onClick = { onIntent(VaultFlowIntent.SelectTab(VaultFlowTab.ASK)) }) {
+                Text(
+                    text = "Ask (${state.ask.approvals.size})",
+                    fontWeight = if (state.selectedTab == VaultFlowTab.ASK) FontWeight.Bold else FontWeight.Normal,
                 )
             }
         }

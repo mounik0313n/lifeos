@@ -15,7 +15,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * Migration 2.sqm (schema v2 → v3) on a populated file DB: every existing row survives,
+ * Migrations 2.sqm + 3.sqm (schema v2 → v4) on a populated file DB: every existing row survives,
  * `plan_blocks` gains `title`/`field_hlc`/`deleted` with defaults, and the new planning tables work.
  * The v2 shape is rebuilt explicitly (old `plan_blocks` columns, no planning tables, user_version 2).
  */
@@ -28,7 +28,7 @@ class DesktopDbMigrationTest {
     ).value
 
     @Test
-    fun v2DatabaseMigratesToV3KeepingAllRows() = runBlockingTest {
+    fun v2DatabaseMigratesToLatestKeepingAllRows() = runBlockingTest {
         val dir = createTempDirectory("vf-desk-migrate-").toFile()
         try {
             val factory = DesktopDbFactory(dir)
@@ -47,6 +47,16 @@ class DesktopDbMigrationTest {
                 0,
             )
             d1.execute(null, "INSERT INTO plan_blocks VALUES ('old-b', '2026-12-24', 1, 2, 'keep-1', 'task', 1, 'legacy')", 0)
+            // v2 action_queue shape (no field_hlc; added by 3.sqm).
+            d1.execute(null, "DROP TABLE action_queue", 0)
+            d1.execute(
+                null,
+                "CREATE TABLE action_queue (id TEXT PRIMARY KEY NOT NULL, run_id TEXT NOT NULL, plan_step TEXT NOT NULL, tool TEXT NOT NULL, " +
+                    "args TEXT NOT NULL, caps TEXT NOT NULL, diff TEXT NOT NULL, risk TEXT NOT NULL, status TEXT NOT NULL, " +
+                    "created_at INTEGER NOT NULL, decided_at INTEGER, expires_at INTEGER NOT NULL)",
+                0,
+            )
+            d1.execute(null, "INSERT INTO action_queue VALUES ('old-a', 'r1', 's1', 'reschedule', '{}', '[\"USER\"]', 'd', 'MEDIUM', 'needs_approval', 5, NULL, 9)", 0)
             d1.execute(null, "PRAGMA user_version = 2", 0)
             d1.close()
 
@@ -54,7 +64,7 @@ class DesktopDbMigrationTest {
             val d2 = factory.createDriver(name)
             try {
                 assertEquals(VaultFlowDatabase.Schema.version, userVersion(d2))
-                assertEquals(3L, VaultFlowDatabase.Schema.version)
+                assertEquals(4L, VaultFlowDatabase.Schema.version)
                 val db = VaultFlowDatabase(d2)
                 val q = db.vaultFlowQueries
                 assertEquals("Survives migration", q.selectItemById("keep-1").executeAsOne().title)
@@ -62,6 +72,8 @@ class DesktopDbMigrationTest {
                 assertEquals(listOf("2026-12-24", "keep-1", "legacy", "", "{}"), listOf(old.day, old.item_id, old.reason, old.title, old.field_hlc))
                 assertEquals(1L, old.locked)
                 assertEquals(0L, old.deleted)
+                val oldAction = q.selectActionQueueById("old-a").executeAsOne()
+                assertEquals(listOf("needs_approval", "{}"), listOf(oldAction.status, oldAction.field_hlc))
 
                 // New tables accept event-sourced writes.
                 val store2 = EventStore(db, node = "desk01", clockNowMs = { 1_798_000_100_000L })

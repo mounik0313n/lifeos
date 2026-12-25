@@ -5,4 +5,4 @@
 #
 # Format: <ClassName> # <one-line justification>
 WorkSensor # Temporary: will be wired into Desk composition root when completing Slice 6.
-FakePlanner # Test and offline fallback boundary fake used until real LlmExecutor wiring in Slice 8a/8c.
+FakePlanner # Test-only LLM boundary fake (commonTest + Slice 6 tests); app roots use LlmPlanner or UnconfiguredPlanner, never FakePlanner.

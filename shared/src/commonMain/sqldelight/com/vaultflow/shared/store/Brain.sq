@@ -1,0 +1,46 @@
+-- Slice 8a + 8c brain queries. No new tables: uses events, action_queue, agent_runs, local_models
+-- (all defined in VaultFlow.sq).
+
+-- Saga undo: original (non-undo) events of a saga that have not been undone yet, newest first.
+selectUndoableSagaEvents:
+SELECT e.id FROM events e
+WHERE e.saga_id = ? AND e.undo_of IS NULL
+  AND NOT EXISTS (SELECT 1 FROM events u WHERE u.undo_of = e.id)
+ORDER BY e.hlc DESC, e.id DESC;
+
+countSagaEvents:
+SELECT COUNT(*) FROM events WHERE saga_id = ?;
+
+selectRecentAgentRuns:
+SELECT * FROM agent_runs ORDER BY at DESC, id ASC LIMIT ?;
+
+selectAgentRunById:
+SELECT * FROM agent_runs WHERE id = ?;
+
+selectPendingActionsForRun:
+SELECT * FROM action_queue WHERE run_id = ? AND status = 'needs_approval' ORDER BY length(plan_step) ASC, plan_step ASC, id ASC;
+
+-- local_models (device-local, NOT event-sourced, NOT synced)
+upsertLocalModel:
+INSERT OR REPLACE INTO local_models(id, file, sha256, size, version, installed_at, active)
+VALUES (?, ?, ?, ?, ?, ?, ?);
+
+selectLocalModels:
+SELECT * FROM local_models ORDER BY installed_at DESC, id ASC;
+
+selectLocalModelById:
+SELECT * FROM local_models WHERE id = ?;
+
+selectActiveLocalModel:
+SELECT * FROM local_models WHERE active = 1 ORDER BY installed_at DESC LIMIT 1;
+
+deactivateAllLocalModels:
+UPDATE local_models SET active = 0;
+
+activateLocalModel:
+UPDATE local_models SET active = 1 WHERE id = ?;
+
+-- action_queue LWW upsert (Slice 8c, field_hlc from 3.sqm). Used only by ActionQueueProjector.
+upsertActionQueueLww:
+INSERT OR REPLACE INTO action_queue(id, run_id, plan_step, tool, args, caps, diff, risk, status, created_at, decided_at, expires_at, field_hlc)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
