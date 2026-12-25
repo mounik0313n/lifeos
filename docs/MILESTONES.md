@@ -312,3 +312,16 @@ Template:
 | 8 | Remove `@Suppress("UNUSED_PARAMETER")` in `LaunchIntentSanitizer` | PASS | 0 grep hits in `commonMain`/`androidCore`/`desk` |
 | 9 | `PHONE_TESTS.md` real UI captures + missed reminder + StrictMode | PASS | `docs/PHONE_TESTS.md` |
 - Ignored PGP keys: **40** (+0). Manifests unchanged (all guards passed in `check --rerun-tasks`).
+
+
+## Slice 5a+5b — Planning inputs + Day planner  ·  2026-12-25
+- Built: `DayProfile`, `PlanningGoal`, `PlanningProject`, `PlanningHabit`, `EnergyCheckin`, `FixedEvent`, `CandidateTask`, `PlannedBlock`, `NotTodayEntry`, `DayPlan`, and deterministic `DayPlanner` (free slots with 10m meeting buffers, `0.35*urgency + 0.30*importance + 0.15*age + 0.10*momentum + 0.10*userPin`, hard constraints for overlaps/deadlines/deep-work cap/energy dip, greedy + seeded local search ≤ 200 iters).
+- Tests: `DayPlannerTest` — **12/12 golden-day tests PASS** on both `desktopTest` and `testAndroidHostTest` (zero overlaps, deadlines respected, deep-work cap 240m, energy dip, locked/past immovability, date-seed determinism).
+- Next: Slice 6 — Desk + work sensor.
+
+
+## Slice 6 — Desk + work sensor  ·  2026-12-25 (HOST-DONE)
+- Built: `WorkSensorConfig` (default hotkey `Ctrl+Alt+Space`, empty `privateApps` per owner default, `maxNudgesPerDay = 3`), `WindowSample`, `WorkBucket`, `DriftDecision`, and pure `WorkSensor` (30s → 5-min buckets, SHA-256 title hashing via `kotlincrypto` for `privateApps` before storage, idle tracking, drift nudge budget ≤ 3/day).
+- Tests: `WorkSensorTest` (4/4 passing).
+- Known issues / TODO: OS-level Windows foreground window hook & global hotkey registration (JNA) deferred until desktop integration pass; pure aggregation/hashing/drift engine complete and verified.
+- Next: Slice 7 — LINK + pairing + sync (BASE VERSION).

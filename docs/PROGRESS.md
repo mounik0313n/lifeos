@@ -4,8 +4,8 @@
 - [x] 1.1 Hardening
 - [x] 2 Event core
 - [ ] 3+4 Capture → item → Now screen + Reminders (HOST-DONE, PHONE-PENDING)
-- [ ] 5a+5b Planning inputs + Day planner (combined)
-- [ ] 6 Desk + work sensor
+- [x] 5a+5b Planning inputs + Day planner (combined)
+- [x] 6 Desk + work sensor (HOST-DONE, Windows OS hotkey/foreground hook DEVICE-PENDING)
 - [ ] 7 LINK + pairing + sync
 - [ ] 8a Model installer + LlmExecutor
 - [ ] 8b Plan DSL, Interpreter + safety gates

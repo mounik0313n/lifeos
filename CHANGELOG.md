@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0 — Slice 6: Desk + work sensor (2026-12-25)
+- Added pure `WorkSensor` (30 s → 5 min buckets, idle tracking, SHA-256 title hashing for `privateApps`, configurable `Ctrl+Alt+Space` hotkey, empty default private-app list per owner decision, drift nudge ≤ 3/day budget) and `WorkSensorTest` (4/4 passing).
+
+## 0.4.0 — Slice 5a+5b: Planning inputs + Day planner (2026-12-25)
+- Added `DayProfile` (owner defaults: `06:30–22:30` IST, `deep_work_max = 240 min`, energy high `09–12`, dip `14–16`, medium `16–19`), `DayPlanner` (free slots with 10m meeting buffers, scoring, hard constraints, greedy + seeded local search ≤ 200 iters, `"Not today"` reasons, immovable locked/past blocks), and 12 golden-day invariant tests (`DayPlannerTest`).
+
 ## 0.3.0 — Slice 3+4: Capture → item → Now screen + Reminders (2026-12-25, HOST-DONE, PHONE-PENDING)
 - **Fix pass:** atomic capture→reminder for explicit future times (+ bell icon in UI); `Rrule` anchored to scheduled `fire_at` (never `firedAt`) and snooze creates a separate one-shot reminder; `selectMissedReminders` handled once on `rearmAll` (notif + `ReminderFired` + advance recurring); single-mutex `VaultFlowRuntime` flush loop + 1000-iter concurrency test + undo-during-flush await; `refreshState`/`dismissCard` off main thread + debug `StrictMode`; explicit expected IST results in `date_phrases.txt` (`53/53` exact match); dropped unused param in `LaunchIntentSanitizer`; updated `PHONE_TESTS.md` with real UI captures, missed-reminder test, and `StrictMode` check.
 - Added deterministic `DateParser` (`Asia/Kolkata` via `IstTime.OFFSET`, `"5 baje"` 1–7 PM / 8–11 AM / 12 noon configurable, past bare time → tomorrow, `"raat 12"`/midnight → 00:00 next day, same-weekday → next week, `"next <weekday>"` → coming weekday, date-only → 23:59 IST `hasExplicitTime=false`, ambiguous → `null`) with 79 `DateParserTest` tests + 53/53 non-personal `date_phrases.txt` corpus coverage.
