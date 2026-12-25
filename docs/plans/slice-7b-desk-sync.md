@@ -54,7 +54,7 @@ Date: 2026-12-25 · Spec: ARCHITECTURE §3, §9, §19, §20 · Builds on Slice 7
   - the last served session;
   - held, quarantined and conflict notes with Retry and Dismiss, behind the `HeldSyncResolver` interface so
     H2 can replace it.
-- **Storage:** `Sync.sq` plus migration **11.sqm** (additive). The coordinator assigned the numbers: 9 = Slice 9c, 10 = H2. SQLDelight rejects gaps, so `9.sqm` and `10.sqm` are comment-only **placeholders** that 9c and H2 replace on merge. Schema.version = 12:
+- **Storage:** `Sync.sq` plus migration **10.sqm** (additive; renumbered by the lead at merge, after 8d = 8.sqm and 9c = 9.sqm; no placeholder migrations). Schema.version = 11:
   - `local_sync_identity` (Noise static key, in SQLCipher; H1 wraps it);
   - `local_sync_peer_secrets` (session PSK, lan_hint).
   - Neither table is synced or wiped by `rebuildProjections()`.
@@ -161,4 +161,4 @@ Date: 2026-12-25 · Spec: ARCHITECTURE §3, §9, §19, §20 · Builds on Slice 7
 - `DeskApp.kt` / `Main.kt` / `DeskSelfTest.kt`
 - `desk/build.gradle.kts`, `libs.versions.toml`, `verification-metadata.xml`
 - `DesktopDbMigrationTest.kt` (Schema.version 12; version asserts made relative)
-- `11.sqm`, placeholders `9.sqm` and `10.sqm`
+- `10.sqm`

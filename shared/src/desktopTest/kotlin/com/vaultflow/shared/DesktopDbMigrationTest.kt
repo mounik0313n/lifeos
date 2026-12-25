@@ -595,6 +595,6 @@ class DesktopDbMigrationTest {
         )
 
         /** Schema version after the latest migration (Slice 9c: 9.sqm migrates 9 -> 10). Bump with every new .sqm. */
-        const val EXPECTED_SCHEMA_VERSION = 12L // 11.sqm = Slice 7b sync; 10.sqm placeholder for H2
+        const val EXPECTED_SCHEMA_VERSION = 11L // 10.sqm = Slice 7b sync
     }
 }
