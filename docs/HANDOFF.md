@@ -1,5 +1,59 @@
 # VaultFlow — Handoff (read this first in any new chat)
-Last updated: 2026-12-25 evening IST · by: Claude Code (docs audit) · reflects `main` @ `6bd1266` (brain quality fix round 2; see `git log -1`)
+Last updated: 2026-12-26 04:20 IST · by: Claude Code (overnight run) · reflects `main` @ `c8706d6` (see `git log -1`)
+
+## 0. MORNING REPORT — overnight 2026-12-25 → 26 (read this first)
+main @ `c8706d6` · every commit below passed the full `gradlew check` in the pre-commit hook · pushed to GitHub.
+
+**One-line verdict:** the laptop (Desk) works end to end on the merged code; nothing on the phone has run on a real phone yet.
+
+### What landed tonight (19 commits, in merge order)
+| Area | Commit | What you get |
+|---|---|---|
+| Phone architecture | `8fd4ccd` | Sync over LINK (shared initiator + contract test), UPI listener → rules, phone Guardian, Keystore DB key |
+| Phone UI + widgets | `50b3631` | Bottom-nav phone layout, minimal Now, Next action / Day ring / Agenda / Capture widgets, Telugu/Hindi renders |
+| Connectors | `7ce48be` | Phone Calendar, Health Connect, usage stats → planner, Morning Pack, stats (no internet) |
+| Brain round 5 | `fce472b` | Warm start, Telugu/Tenglish dates, guardrails, context-full retry |
+| Audit fixes A + B | `0a58103`, `d0081ea` | Portable backups, reminders follow done/edit/undo/sync, one approval decision; sync batches, skew, gap/fork, pairing recovery |
+| Phone model installer | `cb4b992` | §3.1 pinned-hash installer, "Install model" in Ask, "Stop suggesting this", phone smoke test |
+| Brain wave 2 | `7be6f7a` | 16k context with q8 KV, idle unload after 15 min, max 6 threads, positional step refs, Tenglish routing |
+| Life areas + coach | `621c656` | Medications (Done = taken, Skip, adherence, missed/refill cards), fitness, skills, coach nudges, Life screen; recurring-reminder fix |
+| Google Takeout | `cf6cab2` | Offline import of Tasks, Calendar (.ics), Keep, Fit, Contacts; undo import |
+| Skill map + MCP | `5738e85` | Skills screen with gaps + weekly practice draft; `VaultFlow.exe --mcp` (stdio, OFF by default, every effect needs approval) |
+| Guide | `fa1c45c` | "What should I do now" + why, I'm stuck, day-doesn't-fit, morning/midday/shutdown/weekly routines, close the day, work-life score |
+| Dashboard, food, ideal week | `66084f5` | 7-day dashboard, offline food log (~160 foods, estimates), ideal-week slots the planner respects |
+| Health + companion | `c377790` | Profile, BMI (Asian/WHO), conditions, vitals + quick log ("bp 130/85"), condition reminders, check-ins; consent-gated for the AI |
+| Money + export | `c5ed9b2` | ₹ spend from UPI, categories + budgets; readable export (sensitive data OFF by default) |
+| Onboarding | `94843ca` | 3-minute setup feeding planner hours; sidebar "Health" → "System"; Reschedule on notifications; plain-word dates/priorities |
+| Final audit fixes | `939ef69` | Guide sees meds/slots/pins; export health leak fixed; dashboard feeds wired; "book cricket ground 2 h" is a task again |
+| Polish | `c8706d6` | Desk sidebar 23 → 7 (Now · Plan · Inbox · Ask · Life · Vault · More); quieter idle (MCP relay + focus watcher use file watching); unusual vitals ask before saving; packaged `guardian` selftest SKIPs with a reason |
+
+### Verified tonight (laptop, synthetic data)
+- Every Desk selftest phase PASS on fresh temp profiles. On the rebuilt `C:\Dev\VaultFlow\VaultFlow.exe` (from `c8706d6`, 04:13): security, rules, life, guide, onboarding, money, export, mcp PASS; guardian SKIP (test helper not shipped). Previous app kept in `C:\Dev\VaultFlow-prev`.
+- Upgrade path: a v13 profile built with `d0081ea` opens on main; migrations 13–17 apply, data intact.
+- Tests: `:shared:desktopTest` 854 + `:desk:test` 31, 0 failed; guards (no internet, no outbound intents, wiring, audit) PASS.
+- Real AI (Qwen3-8B on the RTX 4060): golden 131/150, safety 132/132, EN/TE/HI 30-request set 28/30, 0 leaks; Ask p50 1.95 s, p90 3.3 s; VRAM 6.4 GB, GPU peak 78.7 °C.
+- Speed: capture → row p50 21 ms (1000 captures); cold start 2.2 s; idle RAM 612 MB.
+- Full report: `docs/qa/final-audit-2026-12-26.md`. Product review: `docs/review/product-review-2026-12-26.md`.
+
+### Not working / not verified (honest)
+- **Phone: everything is DEVICE-PENDING**: widgets, notifications Done/Snooze/Reschedule, UPI capture, Calendar/Health Connect, phone↔laptop sync on real Wi-Fi, phone Dashboard/Life/Health/Money screens.
+- **No AI on the phone** until you approve the model + LiteRT-LM download; Ask says "use Desk".
+- Telugu script still weak: "అమ్మకు ఫోన్" got the title "Call the salesperson".
+- Voice: slow (~8 s reply) and Telugu speech-to-text needs a better model (download approval).
+- UI text is English only; the language choice in setup is stored but buttons are not translated yet.
+- Food numbers are rough estimates; health/medication features never give dosing or diagnosis.
+- No Bluetooth sync, no live Gmail/Drive (needs internet; see `docs/plans/connectors-google.md`).
+- Idle CPU: steady idle about 0.5% of one core; the first minutes after a first start are about 10% (JVM warm-up, not a loop).
+
+### Your 07:00 checklist (about 15 min + phone time)
+1. Open `C:\Dev\VaultFlow\VaultFlow.exe` → run the 3-minute setup → try: "lunch 2 roti dal", "bp 130/85", "gym 45 min", "call amma tomorrow 6pm", Ask "what should I do now".
+2. Plug in the phone (USB debugging) and run `powershell -ExecutionPolicy Bypass -File scripts/phone-test.ps1 -Smoke` (about 5 min). I'll fix what fails.
+3. First real Wi-Fi sync: pair with the QR in Desk → Sync; allow the Windows firewall prompt for **Private** networks only.
+4. Decide (each one is a yes/no):
+   - downloads for phone AI + Telugu voice (list in `docs/research/latest-stack-2026-12.md`);
+   - live Google (Gmail/Drive) needs internet: yes/no (`docs/plans/connectors-google.md`);
+   - Telugu/Hindi button translation next (review pick #3).
+5. Housekeeping: delete `%USERPROFILE%\.gradle\gradle.properties` when you no longer need the low-heat build settings.
 
 ## 1. What this is
 VaultFlow (repo: github.com/mounik0313n/lifeos, private) is a personal, offline-first,
@@ -57,7 +111,7 @@ and life. Runs only on the owner's devices: OnePlus 13 (Android), Windows laptop
 - docs/SETUP.md — fresh machine setup & Gradle wrapper download workaround
 - docs/SIGNING.md — release signing instructions (deferred until H3)
 
-## 4. Current status (main @ `3b19f08`, end of 2026-12-25)
+## 4. Current status (older: main @ `3b19f08`, end of 2026-12-25; tonight's status is section 0)
 **End-of-day update (read this first tomorrow):**
 - Merged after `6bd1266`: security residuals (`377104e`), UI redesign (`efa10e4`), app lock OFF by default (`0afd5ad`),
   Night Mind F/H + Desk app image (`70ddd7f`), docs truth pass (`504e5f9`), unknown `--phase` fails loudly (`4f66600`),
