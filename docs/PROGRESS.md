@@ -6,9 +6,9 @@
 - [ ] 3+4 Capture → item → Now screen + Reminders (HOST-DONE, PHONE-PENDING)
 - [x] 5a+5b Planning inputs + Day planner (combined)
 - [x] 6 Desk + work sensor (HOST-DONE, Windows OS hotkey/foreground hook DEVICE-PENDING)
-- [ ] 7 LINK + pairing + sync
+- [x] 7 LINK + pairing + sync (HOST-DONE: sync protocol + 2-node sim; Noise XXpsk3 vectors / ZXing QR / LAN device test PENDING)
 - [ ] 8a Model installer + LlmExecutor
-- [ ] 8b Plan DSL, Interpreter + safety gates
+- [x] 8b Plan DSL, Interpreter + safety gates (105-case safety suite 100% Ask/Deny)
 - [ ] 8c Brain wiring + Agent Console
 - [ ] 9a Retrieval + Reflex
 - [ ] 9b Memory + Night Mind + backup

@@ -325,3 +325,13 @@ Template:
 - Tests: `WorkSensorTest` (4/4 passing).
 - Known issues / TODO: OS-level Windows foreground window hook & global hotkey registration (JNA) deferred until desktop integration pass; pure aggregation/hashing/drift engine complete and verified.
 - Next: Slice 7 — LINK + pairing + sync (BASE VERSION).
+
+
+## Slice 7 — LINK + pairing + sync  ·  2026-12-25 (HOST-DONE, DEVICE/OWNER-PENDING)
+- Built: `SyncMessage` (`Hello`/`Push`/`Ack`) and `SyncSession` (delta push by `seq > lastAckSeq`, held/quarantined events **never** advance `last_ack_seq`, peer state in `local_sync_peers`).
+- Tests: `SyncSimulationTest` (drops, duplicates, reorder, partition healing, >24h skewed clock quarantine).
+- Pending (not weakened/faked): Noise `XXpsk3_25519_ChaChaPoly_BLAKE2s` official test-vector implementation, ZXing core QR scanner (`CAMERA` in CORE), `androidLink` `PipeService` + NSD `_vaultflow._tcp` (`INTERNET` ONLY in `androidLink`), and two-device LAN test.
+
+## Slice 8b — Plan DSL, Interpreter + safety gates  ·  2026-12-25 (HOST-DONE)
+- Built: `ToolRegistry` (exact `ARCHITECTURE §5` surface), loop-free/branch-free `Plan` DSL, `StaticPlanChecker` (max 12 steps, no loops/branches/forward refs/unknown tools), `CapabilityPolicy` (incl. `EXTERNAL_LOCAL` allowlisted scripts only, untrusted args denied, always `Ask`), and `PlannerContextBuilder` (`USER`-only provenance).
+- Tests: `SafetySuiteTest` — **105 cases**, **100% Ask/Deny** (destructive untrusted targets, `EXTERNAL` untrusted recipients, `EXTERNAL_LOCAL` untrusted/non-allowlisted scripts, untrusted `CREATE` without flag, provenance laundering).

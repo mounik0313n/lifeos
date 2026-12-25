@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.0 — Slice 7 (Sync protocol) & Slice 8b (Plan DSL + Safety suite) (2026-12-25)
+- **Slice 7 (HOST-DONE):** Added `SyncMessage` (`Hello`/`Push`/`Ack`) and `SyncSession` enforcing gapless per-node `seq`/`prev_hash`, never advancing `last_ack_seq` past held/quarantined events, and `SyncSimulationTest` (drops, duplicates, reorder, partitions, >24h skewed clocks). Noise `XXpsk3_25519_ChaChaPoly_BLAKE2s` vectors, ZXing QR, `androidLink` `PipeService`, and LAN two-device test remain `OWNER-PENDING`/`DEVICE-PENDING`.
+- **Slice 8b:** Added exact `ARCHITECTURE §5` `ToolRegistry`, loop-free/branch-free `Plan` DSL, `StaticPlanChecker`, `CapabilityPolicy` (incl. `EXTERNAL_LOCAL` script allowlist), `PlannerContextBuilder` (`USER`-only provenance isolation), and `SafetySuiteTest` (**105 cases**, **100% Ask/Deny**, incl. provenance laundering).
+
 ## 0.5.0 — Slice 6: Desk + work sensor (2026-12-25)
 - Added pure `WorkSensor` (30 s → 5 min buckets, idle tracking, SHA-256 title hashing for `privateApps`, configurable `Ctrl+Alt+Space` hotkey, empty default private-app list per owner decision, drift nudge ≤ 3/day budget) and `WorkSensorTest` (4/4 passing).
 
