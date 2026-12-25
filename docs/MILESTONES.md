@@ -2,13 +2,17 @@
 Append one entry per completed slice. Never edit past entries.
 
 Template:
-## Slice N — <title>  ·  <YYYY-MM-DD HH:mm IST>  ·  commit <short-hash>
+## Slice N — <title>  ·  <YYYY-MM-DD HH:mm IST from git log>  ·  commit <short-hash>
 - Built: <bullet list of what now works>
 - Files/modules touched: <list>
-- Tests: <counts, all passing? key test names>
-- Acceptance check: <each DONE WHEN item → PASS/FAIL + evidence>
+- Check output (last 20 lines of `gradlew check --rerun-tasks`):
+  <raw output>
+- Tests (from `build/test-results` XML): <counts per suite, 0 failures/errors/skipped, key test names>
+- Negative tests (for any guard touched): <guard → command → expected fail + restore pass>
+- Acceptance check: <each DONE WHEN item → PASS/FAIL + test name or command>
+- Hostile self-review: <diff grep results (java./android. in commonMain, now() in Projector, direct writes, untrusted planner text, guard regexes, unverified deps, experimental opt-ins) + stubs/TODOs>
 - New dependencies: <name:version — why>  (or "none")
-- Security checks: verifyNoInternet PASS · no telemetry deps · no state bypassing EventStore
+- Security checks: verifyNoInternet PASS · verifyNoOutboundIntents PASS · verifyBackupDisabled PASS · no telemetry deps · no state bypassing EventStore
 - Known issues / TODO: <list>
 - Next: <next slice>
 
@@ -82,4 +86,23 @@ Template:
 - New dependencies: `org.gradle.kotlin.kotlin-dsl` `6.7.13` (Gradle bundled DSL plugin) + transitive Kotlin DSL artifacts recorded in `gradle/verification-metadata.xml` (48 lines + ignored key `51FBF517CE6D6B80`, SHA-256 verified).
 - Security checks: verifyNoInternet PASS · verifyBackupDisabled PASS · verifyNoOutboundIntents PASS · no telemetry deps
 - Known issues / TODO: KGP `2.4.21` emits `KotlinNativeBundleArtifactsTypes` Gradle 9 deprecation warning (fixed in KGP `2.5.0+`).
+- Next: Slice 2 — Event core
+
+## Plan realignment v2  ·  2026-12-25 09:01 IST  ·  docs only
+- Built: Docs-only realignment (no app code).
+  - Recorded owner decisions in `docs/HANDOFF.md` §2/§7: Koog dropped (`LlmExecutor` interface: `LiteRtLmExecutor` on Android, `LlamaCppExecutor` on Desk), persistent keystore debug signing for CORE/LINK (`check` works without keystore), SQLCipher from Slice 2 behind `DbFactory` with dev passphrase, keystore USB backup pending (owner manual).
+  - Cleaned up `docs/HANDOFF.md` §6 (merged ignored PGP keys line, updated config-cache line to ENABLED by default at commit `02afd21`, added AGP analytics opt-out note, filled in last commit `02afd21`).
+  - Event model: `sealed interface Event` split into `Undoable` (abstract `inverse(): Undoable`) and `Irreversible`; per-field `before`/`after` pure undo with `ConflictNote` mismatch refusal; `seq` + `v` + upcaster registry; canonical header + exact stored payload hash; JSON payloads via `kotlinx.serialization`; fixed-width HLC text; 24h clock-skew quarantine; Projector derives timestamps from event HLC (never `now()`); shuffled replay test; no experimental/opt-in Kotlin APIs; UUIDv7 in `commonMain` with stable KMP CSPRNG.
+  - Local vs synced state: device-local `local_*` tables (`local_alarm_registry`, `local_jobs`, `local_health`, `local_incidents`, `local_models`, `local_sync_peers`, `local_cards_dismissed`) separated from event-sourced synced read models; `os_registered` removed from `reminders`, `device_affinity` (default `'phone'`) added.
+  - Search/DB: standalone `items_fts(id UNINDEXED, title, body)` maintained by Projector; SQLCipher from Slice 2 (on-device + Desk proof required in Slice 2).
+  - Provenance: `caps` on `items`, `episodes`, `facts`, few-shot examples, Morning Pack entries; planner context builder accepts only `USER` provenance; loop/branch-free Plan DSL; explicit `EXTERNAL-local` policy; structural-only Judge with owner approval before shadow.
+  - `cards` read model added (Slice 3).
+  - Slice splits/updates: Slice 5a (Planning inputs) + 5b (Day planner); Slice 8a (Model installer + `LlmExecutor`) + 8b (Plan DSL, Interpreter + safety gates) + 8c (Brain wiring + Agent Console); H1 reduced to key wrapping + app lock + `FLAG_SECURE`; iOS shell after Slice 5b everywhere.
+  - Process: hostile self-review added to `.agents/workflows/build.md`; milestone template updated for raw last 20 lines of `gradlew check --rerun-tasks`, XML test counts, negative tests, and `git log` timestamps; `docs/REVIEW_CHECKLIST.md` expanded for Slices 5a–H4.
+- Files/modules touched: `docs/HANDOFF.md`, `docs/ARCHITECTURE.md`, `docs/BUILD_PLAN.md`, `docs/PROGRESS.md`, `docs/REVIEW_CHECKLIST.md`, `.agents/workflows/build.md`, `CHANGELOG.md`, `docs/MILESTONES.md`
+- Tests: `.\gradlew.bat check` (run after edits; docs-only change).
+- Acceptance check: All realignment v2 items reflected consistently across the 8 target docs.
+- New dependencies: none
+- Security checks: Existing guards retained (`verifyNoInternet`, `verifyNoOutboundIntents`, `verifyBackupDisabled`, strict lint, dependency verification).
+- Known issues / TODO: Keystore USB backup pending (owner manual); phone may still have release-signed CORE (uninstall before debug install); `AGENTS.md` still has pre-v2 phrasing ("every Event type must implement inverse()" / "Koog") — left untouched per DOCS ONLY scope.
 - Next: Slice 2 — Event core

@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.4 — Docs realignment v2 (2026-12-25)
+- Docs-only realignment: dropped Koog in favor of our own `LlmExecutor` interface (`LiteRtLmExecutor`, `LlamaCppExecutor`); adopted persistent keystore debug signing for CORE/LINK (`check` works without keystore) and SQLCipher from Slice 2 with a dev passphrase; redesigned Event model (`Undoable`/`Irreversible`, pure `before`/`after` undo, `seq` + `v` + upcaster registry, JSON payloads, canonical hash, fixed-width HLC, skew quarantine, shuffled replay test); split device-local `local_*` tables from synced event-sourced read models; switched `items_fts` to standalone FTS5; added `caps` provenance isolation for planner context and `cards` read model; split Slices 5→5a/5b and 8→8a/8b/8c; reduced H1 scope; aligned iOS shell after Slice 5b; added hostile self-review and milestone raw-output/XML requirements.
+
 ## 0.1.3 — Chore: build-logic convention plugins + audit gaps (2026-12-25)
 - Extracted `verifyNoInternet`, `verifyNoOutboundIntents`, `verifyBackupDisabled`, `verifyReleaseSigning`, and `archiveReleaseMapping` into `build-logic/` convention plugins (`vaultflow.android.app-common`, `vaultflow.android.core-guards`), slimming `androidCore`/`androidLink` build scripts. Made all custom tasks configuration-cache compatible (verified via `--configuration-cache`, not enabled by default), recorded `kotlin-dsl` plugin checksums + unreachable key `51FBF517CE6D6B80`, and documented KGP `2.4.21` deprecation in `docs/HANDOFF.md`.
 

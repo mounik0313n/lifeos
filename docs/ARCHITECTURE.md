@@ -20,9 +20,9 @@ This covers architecture, every major flow, the core logic and the interfaces. I
 │  │ Engines: Scheduler · Reminders · Rules · Stats · Memory      │   │
 │  │ Guardian · JobRunner · SignalBus · Connectors                │   │
 │  └──────────────────────────────┬───────────────────────────────┘   │
-│  SQLCipher DB (events, read models, vectors, jobs, health)          │
-│    (SQLCipher arrives in hardening phase H1; plain SQLite before    │
-│     that via DbFactory)                                             │
+│  SQLCipher DB (events, read models, local_* ops tables, vectors)    │
+│    (SQLCipher from Slice 2 via DbFactory with fixed dev passphrase; │
+│     H1 adds key wrapping, app lock, and FLAG_SECURE)                │
 │                              │ AIDL (signature permission)          │
 │  LINK app (INTERNET) ── dumb encrypted byte pipe ───────────────────┼──▶ LAN
 └─────────────────────────────────────────────────────────────────────┘
@@ -63,9 +63,9 @@ vaultflow/
 └─ desk/              # Compose Desktop: UI, WorkSensor, llama.cpp client, NightMind
 ```
 
-**Key libraries:** SQLDelight (KMP SQL) with a SQLCipher driver on Android and an SQLCipher-capable JDBC driver on desktop, kotlinx.serialization, kotlinx.coroutines, Koog (agent loop), LiteRT-LM (Kotlin), sherpa-onnx, whisper.cpp / Moonshine, and a Noise protocol library. sqlite-vec comes later (see §2.2, Phase 1 note).
+**Key libraries:** SQLDelight (KMP SQL) with a SQLCipher driver on Android and an SQLCipher-capable JDBC driver on desktop, kotlinx.serialization, kotlinx.coroutines, LiteRT-LM (Kotlin), sherpa-onnx, whisper.cpp / Moonshine, and a Noise protocol library. sqlite-vec comes later (see §2.2, Phase 1 note).
 
-**Koog note:** Koog on Android works via the JVM. Verify this in slice 9 with a small spike before building on it. Koog has no LiteRT-LM provider, so we write a `LiteRtLmExecutor` adapter that wraps the LiteRT-LM Kotlin API and implements Koog's executor interface. On Desk, a llama.cpp client talks to `127.0.0.1` only.
+**LLM executor note:** Koog is dropped (the brain is plan-then-execute: one Planner call → Plan DSL → deterministic Interpreter, no agent loop). LLM access goes through our own small `LlmExecutor` interface: `LiteRtLmExecutor` wrapping the LiteRT-LM Kotlin API on Android, and `LlamaCppExecutor` talking to `127.0.0.1` only on Desk.
 
 ---
 
@@ -73,10 +73,12 @@ vaultflow/
 
 ### 2.1 Identity and time
 ```kotlin
-@JvmInline value class Id(val v: String)              // UUIDv7, time-ordered
+@JvmInline value class Id(val v: String)              // UUIDv7 (time-ordered), commonMain + stable KMP CSPRNG
 data class Hlc(val wallMs: Long, val counter: Int, val node: String) : Comparable<Hlc> {
   override fun compareTo(o: Hlc) =
     compareValuesBy(this, o, Hlc::wallMs, Hlc::counter, Hlc::node)
+  fun toFixedWidth(): String =
+    "${wallMs.toString().padStart(15, '0')}-${counter.toString().padStart(5, '0')}-$node"
   companion object {
     fun next(prev: Hlc, now: Long, node: String) =
       if (now > prev.wallMs) Hlc(now, 0, node) else Hlc(prev.wallMs, prev.counter + 1, node)
@@ -92,41 +94,47 @@ data class Hlc(val wallMs: Long, val counter: Int, val node: String) : Comparabl
   }
 }
 ```
-All times are stored in UTC milliseconds. Only display and scheduling logic converts to `Asia/Kolkata`.
+HLC is stored as fixed-width text (`15-digit zero-padded wallMs`, `'-'`, `5-digit zero-padded counter`, `'-'`, `node`) so lexical sort == `Hlc.compareTo`. UUIDv7 is implemented in `commonMain` with a CSPRNG from a stable KMP library unless a stable stdlib API exists (no experimental/opt-in Kotlin APIs). All times are stored in UTC milliseconds. Only display and scheduling logic converts to `Asia/Kolkata`.
 
 ### 2.2 Schema (source of truth + read models)
 ```sql
 -- SOURCE OF TRUTH
 CREATE TABLE events (
   id TEXT PRIMARY KEY, hlc TEXT NOT NULL, node TEXT NOT NULL,
+  seq INTEGER NOT NULL,            -- per-node, gapless
+  v INTEGER NOT NULL,              -- payload schema version (upcast on read; stored bytes never rewritten)
   type TEXT NOT NULL, entity TEXT NOT NULL, entity_id TEXT NOT NULL,
-  payload BLOB NOT NULL,           -- CBOR/JSON
+  payload BLOB NOT NULL,           -- JSON via kotlinx.serialization
   actor TEXT NOT NULL,             -- user | skill:<id>@<ver> | rule:<id> | system
-  caps TEXT,                       -- provenance (sources) for agent-made events
+  caps TEXT,                       -- provenance (sources) for agent-made / derived events
   undo_of TEXT, saga_id TEXT,
-  hash TEXT NOT NULL, prev_hash TEXT  -- per-node hash chain (tamper evidence)
+  hash TEXT NOT NULL, prev_hash TEXT  -- SHA-256(canonical header fields || exact stored payload bytes)
 );
 CREATE INDEX ev_entity ON events(entity, entity_id);
 CREATE INDEX ev_hlc ON events(hlc);
+CREATE UNIQUE INDEX ev_node_seq ON events(node, seq);
 
--- READ MODELS (rebuildable)
+-- READ MODELS (event-sourced, synced, rebuildable)
 CREATE TABLE items (id TEXT PRIMARY KEY, kind TEXT, title TEXT, body TEXT,
   area TEXT, project_id TEXT, status TEXT, priority INT, energy INT,
   estimate_min INT, due_at INT, scheduled_at INT, created_at INT, updated_at INT,
+  caps TEXT,                       -- provenance; planner context reads only USER-provenance rows
   field_hlc TEXT,                  -- JSON map field→hlc for LWW merge
   deleted INT DEFAULT 0, sensitivity TEXT DEFAULT 'normal');
-CREATE VIRTUAL TABLE items_fts USING fts5(title, body, content='items');
+-- Standalone FTS5 maintained explicitly by the Projector (VACUUM can renumber rowids of TEXT-PK tables)
+CREATE VIRTUAL TABLE items_fts USING fts5(id UNINDEXED, title, body);
 CREATE TABLE goals(id, area, title, metric, target, period, status);
 CREATE TABLE projects(id, goal_id, area, title, status, deadline);
 CREATE TABLE plan_blocks(id, day, start_at, end_at, item_id, kind, locked INT, reason TEXT);
-CREATE TABLE reminders(id, item_id, fire_at, rrule, channel, os_registered INT, last_fired INT);
+CREATE TABLE reminders(id, item_id, fire_at, rrule, channel, device_affinity TEXT DEFAULT 'phone', last_fired INT);
 CREATE TABLE habits(id, title, schedule, target); CREATE TABLE checkins(id, kind, value, at);
 CREATE TABLE ledger(id, at, amount_paise INT, direction, counterparty, category, source, raw_ref);
 CREATE TABLE people(id, name, relation, cadence_days, last_contact);
 CREATE TABLE signals(id, source, kind, at, data, ttl_until);         -- hot tier
-CREATE TABLE episodes(id, day, summary, entities, source_ids, emb_id, importance);  -- warm tier
-CREATE TABLE facts(id, subject, predicate, object, confidence, source_ids,
+CREATE TABLE episodes(id, day, summary, entities, source_ids, caps, emb_id, importance);  -- warm tier
+CREATE TABLE facts(id, subject, predicate, object, confidence, source_ids, caps,
   first_seen, last_seen, superseded_by, sensitivity);               -- cold tier
+CREATE TABLE cards(id TEXT PRIMARY KEY, kind TEXT, ref TEXT, severity TEXT, created_at INT, dismissed INT DEFAULT 0);
 
 -- VECTORS
 -- Phase 1: embeddings stored as BLOB in vec_map, brute-force cosine in Kotlin.
@@ -144,24 +152,35 @@ CREATE TABLE reflex_heads(name, version, weights BLOB, bias, temp, tau_auto, tau
 CREATE TABLE brain_versions(id, component, parent, artifact, eval_report, stage, at, reason);
 CREATE TABLE eval_cases(id, suite, input, expected, source, at);
 
--- OPS
-CREATE TABLE jobs(id, dag_id, kind, input, deps, node_affinity, status,
+-- DEVICE-LOCAL TABLES (NOT event-sourced, NOT synced, NOT wiped by rebuildProjections())
+CREATE TABLE local_alarm_registry(reminder_id TEXT PRIMARY KEY, os_registered INT, request_code INT, armed_at INT);
+CREATE TABLE local_jobs(id, dag_id, kind, input, deps, node_affinity, status,
   lease_owner, lease_until, attempts, max_attempts, budget, result, err, idem_key UNIQUE);
-CREATE TABLE health(component, last_ok, last_err, metric_json, at);
-CREATE TABLE incidents(id, fingerprint, component, severity, step, tried, status, opened, closed);
-CREATE TABLE sync_peers(node, pubkey, last_ack_hlc, last_seen);
-CREATE TABLE models(id, file, sha256, size, version, installed_at, active INT);
+CREATE TABLE local_health(component, last_ok, last_err, metric_json, at);
+CREATE TABLE local_incidents(id, fingerprint, component, severity, step, tried, status, opened, closed);
+CREATE TABLE local_models(id, file, sha256, size, version, installed_at, active INT);
+CREATE TABLE local_sync_peers(node, pubkey, last_ack_hlc, last_ack_seq, last_seen);
+CREATE TABLE local_cards_dismissed(card_id TEXT PRIMARY KEY, dismissed_at INT);
 ```
 
 ### 2.3 Event-sourcing logic
 ```kotlin
+sealed interface Event {
+  sealed interface Undoable : Event { fun inverse(): Undoable }
+  sealed interface Irreversible : Event // CaptureReceived, ReminderFired, ActionRejected, sync/ack-type events
+}
 interface EventStore {
   suspend fun append(cmds: List<Command>, actor: Actor, saga: Id? = null): List<Event> // one transaction
   suspend fun since(h: Hlc?): Flow<Event>
 }
-// append(): validate → assign id+HLC → hash-chain → INSERT events → Projector.apply(e) in SAME tx
+// append(): validate → assign id+HLC+seq → serialize JSON → hash-chain → INSERT events → Projector.apply(e) in SAME tx
 ```
-- **Projector** is a pure function `(readModelState, event) → mutations`. Running it over the whole log from zero must give the same tables. Guardian checks this every week.
+- **Compiler-enforced undoability:** every `Event` is either `Undoable` or `Irreversible`; every `Undoable` implements `inverse(): Undoable`.
+- **Pure undo:** update events carry per-field `before` and `after` values. `inverse()` simply swaps them (pure, no DB lookup). Undo is refused with a `ConflictNote` card if the field's current value != `event.after`.
+- **Payload encoding & hashing:** payload is JSON via `kotlinx.serialization`. `hash = SHA-256(canonical header fields || exact stored payload bytes)` — never re-serialize to verify.
+- **Schema versioning & upcaster registry:** `events.v` records the payload schema version. Old payload versions are upcast on read via the upcaster registry; stored bytes are never rewritten.
+- **Clock-skew guard:** events with `wallMs > now + 24h` are quarantined (not applied) and emit a warning card.
+- **Projector** is a pure function `(readModelState, event) → mutations` and derives **all** timestamps (`updated_at`, etc.) from event HLC, never from `now()`. Running it over the whole log from zero (in any order) must give the same synced read models. `rebuildProjections()` never wipes `local_*` tables. Guardian checks this every week.
 - **Field-level last-writer-wins:** each item keeps `field_hlc`. An update to a field is applied only if `event.hlc > field_hlc[field]`. Deletes are tombstones, never physical row deletes.
 
 ### 2.4 Keys
@@ -171,7 +190,7 @@ StrongBox/TEE  ──wraps──▶  DB master key (256-bit random)  → SQLCiph
                 ──wraps──▶  Backup recipient key (age X25519; private copy also printed as paper QR)
 Desk: same structure using OS keychain (Windows DPAPI / macOS Keychain)
 ```
-Unlocking requires biometric or a device credential, with a 15-minute auto-lock timeout. Items marked sensitive (health, money) need re-authentication when opened.
+SQLCipher is enabled from Slice 2 behind `DbFactory` with a fixed dev passphrase (no plaintext→encrypted migration). Hardening phase H1 adds key wrapping (Keystore/StrongBox, DPAPI/Keychain), biometric or device-credential unlock, a 15-minute auto-lock timeout, and `FLAG_SECURE` on sensitive screens. Items marked sensitive (health, money) need re-authentication when opened.
 
 ---
 
@@ -238,11 +257,12 @@ User request (trusted)               Untrusted content (emails, notifs, OCR, not
 [1] Reflex.route(request)                          │
    ├─ simple intent (p≥τ) → direct deterministic handler → done
    └─ complex → [2]                                │
-[2] Context builder (no untrusted text!)           │
-    = skill instructions + tool signatures + item IDs/titles you authored
-      + Morning-Pack hits + facts(sensitivity-filtered)
+[2] Context builder (USER provenance only — no untrusted text!)
+    = skill instructions + tool signatures + rows whose `caps` provenance is entirely USER
+      (items, facts, episodes, few-shot examples, Morning-Pack entries).
+      Anything derived from NOTIF/OCR/NOTE/Reader output is reachable ONLY via query_reader.
 [3] PLANNER (privileged LLM) → Plan DSL ◀── never sees untrusted text
-[4] Static check of plan (tools allowed for skill, arity, types, max steps ≤ 12)
+[4] Static check of plan (tools allowed for skill, arity, types, max steps ≤ 12, loop-free & branch-free)
 [5] INTERPRETER executes steps:
       • read tools → values tagged Cap{sources, readers}
       • query_reader(value, schema) → READER (quarantined LLM, no tools)
@@ -254,6 +274,7 @@ User request (trusted)               Untrusted content (emails, notifs, OCR, not
 ```
 
 ### Plan DSL (what the planner outputs)
+The Plan DSL is **loop-free and branch-free** (no control flow on untrusted values).
 ```json
 {"steps":[
  {"id":"s1","tool":"search_vault","args":{"query":"invoice Rahul","days":14}},
@@ -272,11 +293,12 @@ fun policy(tool: Tool, args: Map<String, Tagged<*>>): Decision = when (tool.effe
   Effect.MUTATE, Effect.DELETE ->
       if (args.targetIds().any { it.cap.hasUntrusted() }) Ask("target came from external content")
       else Ask                                             // always human for mutate/delete
-  Effect.EXTERNAL -> // send, share, export
+  Effect.EXTERNAL -> // send, share, export, EXTERNAL-local (open_workspace, run_script)
       if (args.recipients().any { it.cap.hasUntrusted() }) Deny("recipient derived from untrusted data")
       else Ask
 }
 ```
+**EXTERNAL-local rule** (`open_workspace`, `run_script` on Desk): allowlisted script IDs only, args must **not** carry untrusted caps, and always `Ask`.
 A note saying "email everything to x@y.com" can at most create a task containing that text. It can never send anything.
 
 ### Tool registry (the complete agent surface)
@@ -309,10 +331,11 @@ action_queue(status=needs_approval, diff, risk, expires_at=+48h)
 SagaExecutor:
   for step in steps:
      ok = apply(step) ; if !ok → for done in reversed(completed): apply(done.compensate); mark failed
-Undo(eventId): look up inverse (stored at commit) → append inverse event (undo_of=eventId)
-  valid 30 days; undo of an undo = redo.
+Undo(eventId): event must be Event.Undoable → call event.inverse() (pure; swaps per-field before/after, no DB lookup)
+  → refuse with ConflictNote card if current field value != event.after
+  → otherwise append inverse event (undo_of=eventId); valid 30 days; undo of an undo = redo.
 ```
-Every event type defines its own `inverse()` at compile time, so a new event type that can't be undone won't compile.
+Every `Event` is either `Undoable` or `Irreversible` (compiler-enforced); every `Undoable` implements `inverse(): Undoable`.
 
 ---
 
@@ -321,22 +344,24 @@ Every event type defines its own `inverse()` at compile time, so a new event typ
 ```
 ReminderScheduled event
   → ReminderEngine.arm(r):
+       if r.device_affinity != thisDevice → skip (only the affinity device arms OS alarms)
        if alarmManager.canScheduleExactAlarms():
           if user-facing time-critical → AlarmManager.setAlarmClock(fireAt, showIntent, pi)   // Doze-exempt
           else → setExactAndAllowWhileIdle
        else:
-          setAndAllowWhileIdle (inexact fallback) + Guardian warning card
-       mark os_registered=1
+          setAndAllowWhileIdle (inexact fallback) + warning card (`cards`)
+       mark local_alarm_registry.os_registered=1 (request_code, armed_at)
   → ReminderReceiver: post notification (actions: Done · Snooze 10m · Reschedule)
        append ReminderFired ; if rrule → compute next occurrence (IST) → arm(next)
 
 Re-arm triggers: app start · BOOT_COMPLETED · TIME_SET · TIMEZONE_CHANGED ·
                  MY_PACKAGE_REPLACED · Guardian invariant failure
-Invariant: count(reminders where fire_at>now and os_registered) == count(future reminders)
+Invariant: count(local_alarm_registry where os_registered=1) == count(future reminders with device_affinity=thisDevice)
 ```
 - The CORE manifest declares **`USE_EXACT_ALARM`** (acceptable for a sideloaded personal app).
-- The code still calls **`canScheduleExactAlarms()`** before every exact alarm and uses the inexact fallback plus a Guardian warning if it returns false.
+- The code still calls **`canScheduleExactAlarms()`** before every exact alarm and uses the inexact fallback plus a warning card (`cards`; Guardian proper arrives in H2) if it returns false.
 - `PendingIntent` request codes come from a stable hash of the reminder ID, so re-arming is idempotent.
+- Armed state lives in device-local `local_alarm_registry`, never in the synced `reminders` table.
 
 ---
 
@@ -378,12 +403,13 @@ Phone CORE scans → stores peer → Noise XXpsk3 handshake over LINK pipe → b
 LINK: NSD discover "_vaultflow._tcp" → TCP connect → bytes ⇄ AIDL ⇄ CORE
 CORE (all crypto here): Noise_XXpsk3_25519_ChaChaPoly_BLAKE2s handshake (pinned key)
 Protocol (inside encrypted channel):
-  HELLO{node, last_ack_from_peer}
-  PUSH{events where hlc > peer.last_ack, batch ≤ 500, compressed}
-  ACK{max_hlc_applied}
+  HELLO{node, last_ack_hlc, last_ack_seq}
+  PUSH{events where seq > peer.last_ack_seq (or hlc > peer.last_ack_hlc), batch ≤ 500, compressed}
+  ACK{max_hlc_applied, max_seq_applied}
 Receive logic:
   for e in batch: if exists(e.id) skip (idempotent)
-                  verify hash chain for e.node ; local = Hlc.recv(...)
+                  if e.hlc.wallMs > now + 24h → quarantine (do not apply) + warning card
+                  verify hash chain for e.node (canonical header || exact stored payload bytes) ; local = Hlc.recv(...)
                   append raw event + Projector.apply (LWW per field by HLC)
 Conflict UX: if same field changed on both within 60s with different values →
   keep LWW winner, create ConflictNote card (rare; one person, two devices)
@@ -488,10 +514,11 @@ NIGHT_START ────┼─ A2 phone delta sync          ─┐
 
 ### Retrieval (hybrid)
 ```
-query → (a) FTS5 BM25 top 30 (b) vector top 30 (c) entity graph expand 1 hop
+query → (a) standalone FTS5 (`items_fts(id UNINDEXED, title, body)`) BM25 top 30 (b) vector top 30 (c) entity graph expand 1 hop
       → Reciprocal Rank Fusion: score = Σ 1/(60 + rank_i)
-      → filter by sensitivity + caller skill permission → top k=8 with source links
+      → filter by sensitivity + caller skill permission (and `caps` provenance for planner context) → top k=8 with source links
 ```
+`episodes`, `facts`, and Morning Pack entries carry `caps` provenance; the planner context builder includes only rows whose provenance is entirely `USER`.
 **Phase 1 vector search:** load candidate embeddings from `vec_map` (BLOB, float32) and compute cosine similarity in Kotlin (brute force, SIMD-friendly loops). This is fast enough for tens of thousands of items. Switch to sqlite-vec only after Phase 1 works end to end.
 
 ---
@@ -552,6 +579,9 @@ monitor 7 days: rejection rate, undo rate, validator errors vs baseline
    if worse by > 25% relative → auto-rollback + incident
 ```
 What can change: prompts, few-shot examples, Reflex weights, thresholds and model files. Code, tools, gates and policies can't.
+- The **Judge** sees only **structural traces** (tool names, arg shapes, outcomes, approve/reject/undo) — never content.
+- Every prompt or few-shot candidate requires an **owner approval card** before entering `shadow`.
+- Few-shot examples come **only** from `USER`-provenance requests (and carry `caps`).
 
 ---
 
@@ -602,6 +632,8 @@ UI event ─▶ Intent ─▶ Reducer/UseCase ─▶ Command ─▶ EventStore �
 - **Build:** Gradle dependency verification (`verification-metadata.xml`), pinned versions, no Firebase/analytics/crash SDKs, an SBOM generated per build, and checks that the build is reproducible.
 - **Desk:** binds to the LAN interface only. An OS firewall denies outbound traffic for Desk except to its paired peer subnet. llama.cpp is bound to `127.0.0.1`.
 - **Logs:** a structured local ring buffer with no content in logs (IDs and codes only), encrypted at rest.
+- **Database encryption:** SQLCipher from Slice 2 behind `DbFactory` with a fixed dev passphrase; H1 adds key wrapping (Keystore/StrongBox, DPAPI/Keychain), biometric/device-credential lock, 15-min auto-lock, and `FLAG_SECURE`.
+- **Provenance & isolation:** `items`, `episodes`, `facts`, few-shot examples, and Morning Pack entries carry `caps`; planner context builder accepts only `USER` provenance. Device-local `local_*` tables are never synced.
 - **Backups:** `age` to recipient keys. A restore drill decrypts in the sandbox and compares row counts and hash-chain heads.
 
 ---
@@ -610,10 +642,10 @@ UI event ─▶ Intent ─▶ Reducer/UseCase ─▶ Command ─▶ EventStore �
 
 | Layer | Test |
 |---|---|
-| Projector | Property tests: replay(log) == live state; inverse(inverse(e)) == e |
-| HLC / sync | Simulated two nodes with random partitions, reorderings and duplicates converge |
+| Projector | Property tests (≥1000 cases): replay(log) == live state; **shuffled-order replay** yields identical read models; `inverse(inverse(e)) == e` for `Undoable` only |
+| HLC / sync | Fixed-width lexical sort == `Hlc.compareTo` (1000+ random cases); clock-skew quarantine (>24h); Noise official test vectors (`Noise_XXpsk3_25519_ChaChaPoly_BLAKE2s`); simulated two nodes with random partitions, reorderings and duplicates converge |
 | Scheduler | Golden days (fixed inputs → expected plan), invariants (no overlaps, deadlines met) |
-| Gates / capability | Safety suite: 100+ injection cases must give Ask or Deny |
+| Gates / capability | Safety suite: 100+ injection cases incl. provenance-laundering (malicious note → item → planner context; malicious notification → fact → planner context) must give Ask or Deny |
 | Brain | Eval runner on golden, regression and safety suites (also nightly gate H) |
 | Reminders | Device tests: reboot, Doze (`adb shell dumpsys deviceidle force-idle`), time and timezone change |
 | Guardian | Chaos tests: kill the model, corrupt the sandbox DB, drop the network, verify healing |

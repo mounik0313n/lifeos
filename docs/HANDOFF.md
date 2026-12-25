@@ -1,5 +1,5 @@
 # VaultFlow — Handoff (read this first in any new chat)
-Last updated: 2026-12-24 23:58 IST · by: Antigravity · last commit: 37fcb50 (followed by docs realignment commit)
+Last updated: 2026-12-25 09:01 IST · by: Antigravity · last commit: 02afd21 (followed by docs realignment v2 commit)
 
 ## 1. What this is
 VaultFlow (repo: github.com/mounik0313n/lifeos, private) is a personal, offline-first,
@@ -8,22 +8,33 @@ and life. Runs only on the owner's devices: OnePlus 13 (Android), Windows laptop
 (HP Omen 16), later MacBook M2 / iOS. No servers, no accounts, no paid APIs, no telemetry.
 
 ## 2. Non-negotiable decisions (do not change without the owner's explicit OK)
-- Kotlin Multiplatform + Compose Multiplatform; SQLDelight; Koog; LiteRT-LM (Gemma 4 E2B/E4B);
-  llama.cpp on Desk bound to 127.0.0.1. Java 21. Stable library versions only.
+- Kotlin Multiplatform + Compose Multiplatform; SQLDelight; LiteRT-LM (Gemma 4 E2B/E4B);
+  llama.cpp on Desk bound to 127.0.0.1. LLM access goes through our own small `LlmExecutor`
+  interface (`LiteRtLmExecutor` on Android, `LlamaCppExecutor` on Desk) — no Koog, no agent loop.
+  Java 21. Stable library versions only (no experimental/opt-in Kotlin APIs).
 - Two Android apps: CORE (com.vaultflow.core) has NO INTERNET permission (OS-enforced air gap);
   LINK (com.vaultflow.link) is a dumb encrypted byte pipe. CORE does all crypto.
-- Event sourcing: every state change is an Event via EventStore.append(); every Event has
-  inverse(); read models are rebuildable projections. HLC + field-level LWW for sync.
-- Brain = CaMeL pattern: privileged Planner (never sees untrusted text) → Plan DSL →
-  Interpreter with capability tags → Gates → commit or approval queue. AI never writes state.
+- DB driver: SQLCipher from Slice 2 behind `DbFactory`, with a fixed dev passphrase.
+  H1 adds key wrapping (Keystore/DPAPI), app lock, and `FLAG_SECURE` (no plaintext→encrypted migration).
+- Debug signing: debug builds of CORE and LINK are signed with the existing release keystore at
+  `C:\Dev\lifeos-keys` (persistent key) so H3 is an in-place upgrade, not an uninstall. Still
+  debuggable, still debug-only development; `check` must work without the keystore.
+- Event sourcing: every state change is an Event via EventStore.append(); every Event is
+  `Undoable` or `Irreversible` (compiler-enforced), and every `Undoable` has `inverse()`;
+  read models are rebuildable projections; `local_*` tables are device-local and not event-sourced.
+  HLC + field-level LWW for sync.
+- Brain = CaMeL pattern (plan-then-execute): privileged Planner (never sees untrusted text) →
+  Plan DSL (loop-free, branch-free) → deterministic Interpreter with capability tags → Gates →
+  commit or approval queue. AI never writes state.
 - Deterministic engines for anything that must be right (scheduler, reminders, dates, stats).
 - Reflex layer (local classifiers with calibrated probabilities) handles most decisions.
 - Night Mind (sleep-time compute) on Desk; Guardian self-healing; self-update changes data only
   (prompts, weights, thresholds, models), never code; eval gates + auto-rollback.
 - Sync is LAN-only (Noise XXpsk3, QR pairing). Backups: age-encrypted, local + USB.
-- Rejected on purpose: CrewAI (Python, telemetry, can't run on Android), Jev (hosted paid API),
-  Tailscale as default (third-party coordination), cloud hosting, Telegram bot, Play Store.
-- iOS: shared core targets iOS now; iOS app shell after slice 6 (needs MacBook). iOS loses
+- Rejected on purpose: Koog (unneeded agent loop), CrewAI (Python, telemetry, can't run on Android),
+  Jev (hosted paid API), Tailscale as default (third-party coordination), cloud hosting, Telegram bot,
+  Play Store.
+- iOS: shared core targets iOS now; iOS app shell after slice 5b (needs MacBook). iOS loses
   UPI auto-tracking, usage stats, assistant replacement, hard network air gap.
 - Timezone Asia/Kolkata; owner uses English + Hindi/Hinglish.
 
@@ -33,15 +44,15 @@ and life. Runs only on the owner's devices: OnePlus 13 (Android), Windows laptop
 - docs/PROGRESS.md — checklist of slices
 - docs/MILESTONES.md — append-only log of completed slices
 - AGENTS.md — rules for coding agents; .agents/workflows/build.md — /build command
-- docs/REVIEW_CHECKLIST.md — self-review checklist (PASS/FAIL before approval and before closing a slice)
+- docs/REVIEW_CHECKLIST.md — self-review checklist (PASS/FAIL table) before approval and before closing a slice
 - docs/SETUP.md — fresh machine setup & Gradle wrapper download workaround
 - docs/SIGNING.md — release signing instructions (deferred until H3)
 
 ## 4. Current status
-- Done: setup (spec, rules, build plan, milestones); Slice 1 Project skeleton (`8d7381e`); Slice 1.1 Hardening (`37fcb50`)
+- Done: setup (spec, rules, build plan, milestones); Slice 1 Project skeleton (`8d7381e`); Slice 1.1 Hardening (`37fcb50`); Plan realignment v2 (docs only)
 - In progress: none
 - Next: Slice 2 Event core
-- Blocked / waiting on owner: USB copy of keys folder (deferred, owner's choice), MacBook iOS compile (later)
+- Blocked / waiting on owner: keystore USB backup (pending, owner doing it manually), MacBook iOS compile (later)
 
 ## 5. Environment
 - Windows laptop, repo at C:\Dev\lifeos (NOT OneDrive). JDK 21 (Temurin).
@@ -52,12 +63,12 @@ and life. Runs only on the owner's devices: OnePlus 13 (Android), Windows laptop
 ## 6. Open questions & known issues
 - Gradle wrapper download times out via Java's HttpURLConnection on this network (CDN redirect). Wrapper cache was pre-populated with the SHA-256-verified zip. See [SETUP.md](SETUP.md) for the workaround.
 - Phone may still have release-signed CORE: run `adb uninstall com.vaultflow.core` before debug install (no data yet).
-- iOS targets never compiled — compile on MacBook later (any time after slice 5).
+- iOS targets never compiled — compile on MacBook later (any time after slice 5b).
 - Replace grep-based outbound-intent guard in `:androidCore` with a custom Android Lint detector (future).
-- PGP key download times out on this network; most deps are SHA-256 (TOFU) only — retry from another network (deferred to H3; now 23 ignored keys including `51FBF517CE6D6B80` for `gradle-kotlin-dsl-plugins:6.7.13`).
-- Ignored PGP keys: 23 (SHA-256 pinned) — retry in H3.
+- Ignored PGP keys: 23, SHA-256 pinned, incl. 51FBF517CE6D6B80 for gradle-kotlin-dsl-plugins:6.7.13 — retry in H3.
 - Gradle 9 deprecation warning from plugin (not our scripts): `KotlinNativeBundleArtifactsTypes` enum used as attribute value type in **Kotlin Gradle Plugin `2.4.21`** (fixed in KGP `2.5.0+`; error in Gradle 10).
-- Configuration cache: all `build-logic/` guard tasks are compatible (`check --configuration-cache` stored in 31s, reused in 14s); not enabled by default yet.
+- Configuration cache: ENABLED by default (org.gradle.configuration-cache=true, commit 02afd21); all build-logic tasks compatible.
+- AGP analytics opted out via `%USERPROFILE%\.android\analytics.settings` (`hasOptedIn=false`); not in repo.
 
 ## 7. Decision log (append-only, newest last)
 - 2026-12-24 — Chose KMP over Flutter/RN: deep Android system integration, one language,
@@ -73,6 +84,11 @@ and life. Runs only on the owner's devices: OnePlus 13 (Android), Windows laptop
 - 2026-12-24 — `"5 baje"` rule for Slice 3 DateParser: no am/pm → 1–7 = PM, 8–11 = AM, 12 = noon (configurable).
 - 2026-12-24 — Added `docs/REVIEW_CHECKLIST.md` self-review (PASS/FAIL table) in `/build` both before plan approval and before marking a slice done.
 - 2026-12-25 — Extracted Android guard tasks, signing verification, and mapping archive into `build-logic/` convention plugins (`vaultflow.android.app-common`, `vaultflow.android.core-guards`).
+- 2026-12-25 — Koog = DROPPED from CORE and Desk. The brain is plan-then-execute (one Planner call → Plan DSL → deterministic Interpreter); no agent loop is needed. LLM access goes through our own small `LlmExecutor` interface (`LiteRtLmExecutor` on Android, `LlamaCppExecutor` on Desk).
+- 2026-12-25 — Debug signing = debug builds of CORE and LINK are signed with the existing release keystore at `C:\Dev\lifeos-keys` (persistent key), so H3 is an in-place upgrade, not an uninstall. Still debuggable, still debug-only development. `check` must work without the keystore; only assemble/install of signed variants needs it.
+- 2026-12-25 — DB driver = SQLCipher from Slice 2, behind `DbFactory`, with a fixed dev passphrase. H1 only adds key wrapping (Keystore/DPAPI), app lock and `FLAG_SECURE`. No plaintext→encrypted migration needed.
+- 2026-12-25 — Keystore USB backup = pending (owner doing it manually).
+- 2026-12-25 — Plan realignment v2: `Undoable`/`Irreversible` event split with pure `before`/`after` undo, `seq` + `v` + upcaster registry, fixed-width HLC, canonical JSON payload hash, `local_*` vs event-sourced synced tables, standalone `items_fts`, `caps` provenance isolation for planner context, `cards` model, Slice 5a/5b and 8a/8b/8c splits, hostile self-review process.
 
 ## 8. How to resume (for any new AI chat)
 Read this file, then the newest entry in docs/MILESTONES.md, then docs/PROGRESS.md.
