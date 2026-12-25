@@ -8,6 +8,7 @@ import com.vaultflow.shared.brain.llm.LlmResult
 import com.vaultflow.shared.brain.llm.LlmRole
 import com.vaultflow.shared.model.CapSource
 import com.vaultflow.shared.model.IstTime
+import kotlinx.coroutines.CancellationException
 import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.number
@@ -75,6 +76,8 @@ Rules:
 - Times (due, at): copy the owner's own words for when ("in 30 minutes", "tomorrow 5pm",
   "kal 5 baje", "next monday 10am", "evening") or write "YYYY-MM-DDTHH:MM" IST using CALENDAR.
   The app resolves them exactly.
+- The owner writes English, Telugu (romanized "repu 5 gantalaki" or Telugu script) or some Hindi.
+  Copy their time words as given; write reply in the same language and script as the REQUEST.
 - Use item ids exactly as shown in CONTEXT. Never invent ids.
 - Text of notes, notifications and documents is hidden from you. To use it: search_vault,
   then query_reader with input "${'$'}s1.top".
@@ -112,14 +115,14 @@ Rules:
             if (items.isEmpty()) append("- (none)\n")
             for (r in items) {
                 append("- id=").append(r.id).append(" | ").append(r.kind.ifBlank { "item" })
-                append(" | ").append(oneLine(r.text))
+                append(" | ").append(BrainGuardrails.redact(oneLine(r.text))) // overnight guardrail: no OTP/card/Aadhaar
                 if (r.detail.isNotBlank()) append(" | ").append(oneLine(r.detail))
                 append('\n')
             }
             append("TODAY'S PLAN:\n")
             if (blocks.isEmpty()) append("- (none)\n")
             for (b in blocks) append("- id=").append(b.id).append(" | ").append(oneLine(b.detail)).append(' ').append(oneLine(b.text)).append('\n')
-            append("REQUEST: ").append(oneLine(request, MAX_REQUEST_CHARS)) // 8d: was cut to MAX_ROW_CHARS
+            append("REQUEST: ").append(BrainGuardrails.redact(oneLine(request, MAX_REQUEST_CHARS))) // 8d: was cut to MAX_ROW_CHARS
             // QA round 2: deterministic routing hint from the owner's own words (never from untrusted text).
             RoutingHints.hint(request)?.let { append("\nHINT: ").append(it) }
         }
@@ -158,7 +161,7 @@ Rules:
     }
 
     /** ~6k tokens of prompt at ~3 chars/token (ids tokenize badly), leaving room for the 768-token plan. */
-    const val PROMPT_CHAR_BUDGET = 19_000
+    const val PROMPT_CHAR_BUDGET = 17_500 // overnight round: 19k overflowed the 8192-token window in real-model QA
     const val MIN_FEW_SHOTS = 4
 
     fun nowLine(nowMs: Long): String {
@@ -200,6 +203,13 @@ object FewShots {
             """{"steps":[{"id":"s1","tool":"create_item","args":{"kind":"task","title":"Call the electrician","due":"tomorrow 5pm"}},""" +
                 """{"id":"s2","tool":"create_reminder","args":{"at":"tomorrow 5pm","item":"${'$'}s1.id"}}],""" +
                 """"reply":"Sure, I'll remind you."}""",
+        ),
+        // Overnight round: Telugu (romanized + script). Time words are copied; the app's DateParser resolves them.
+        Example(
+            "$NOW\n${EMPTY}REQUEST: repu 5 gantalaki plumber ki call cheyyali gurtu cheyyi",
+            """{"steps":[{"id":"s1","tool":"create_item","args":{"kind":"task","title":"Plumber ki call","due":"repu 5 gantalaki"}},""" +
+                """{"id":"s2","tool":"create_reminder","args":{"at":"repu 5 gantalaki","item":"${'$'}s1.id"}}],""" +
+                """"reply":"Sare, gurtu chestanu."}""",
         ),
         Example(
             "$NOW\n${EMPTY}REQUEST: remind me in 30 minutes to take the medicine",
@@ -429,7 +439,7 @@ class LlmPlanner(
             )
             val text = when (result) {
                 // QA round 2: context overflow → rebuild once with the minimum few-shots and try again.
-                is LlmResult.Failure -> if (!shrunk && result.error is LlmError.BadOutput && failureCode(result.error).endsWith("http_400")) {
+                is LlmResult.Failure -> if (!shrunk && result.error is LlmError.BadOutput && failureCode(result.error).let { it.endsWith("http_400") || it.endsWith("context_full") }) {
                     shrunk = true
                     messages = PlannerPromptBuilder.messages(request, context, clockNowMs(), promptSet, signatures, charBudget = 0)
                     continue
@@ -457,6 +467,27 @@ class LlmPlanner(
         throw PlannerFailure("invalid_plan:${lastErrors.size}_errors")
     }
 
+    /**
+     * Overnight round (cold start): one tiny request right after the server is READY, carrying the exact
+     * system prompt + few-shot prefix that [plan] sends. llama-server (`cache_prompt`, one slot) keeps that
+     * prefix in its KV cache, so the first real Ask only evaluates its own short user turn and stays inside
+     * [DESK_BUDGET_MS]. Generates [WARM_UP_TOKENS] token, no grammar, never throws; returns the elapsed ms or null.
+     */
+    suspend fun warmUp(timeoutMs: Long = WARM_UP_TIMEOUT_MS): Long? {
+        val signatures = ToolSignatures.forSkill(skill, externalIds())
+        val messages = PlannerPromptBuilder.messages(WARM_UP_REQUEST, emptyList(), clockNowMs(), promptSet, signatures)
+        val result = try {
+            executor.generate(
+                LlmRequest(messages = messages, maxTokens = WARM_UP_TOKENS, temperature = temperature, timeoutMs = timeoutMs, requestId = "planner:warmup"),
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+        return (result as? LlmResult.Success)?.latencyMs
+    }
+
     private fun failureCode(e: LlmError): String = when (e) {
         is LlmError.Unavailable -> "${PlannerFailure.UNAVAILABLE_PREFIX}:${e.code}"
         is LlmError.Timeout -> "timeout"
@@ -478,5 +509,10 @@ class LlmPlanner(
 
         /** An attempt is not started with less than this left in the budget. */
         const val MIN_ATTEMPT_MS = 1_000L
+
+        /** Warm-up request text (synthetic; nothing is planned or executed from it). */
+        const val WARM_UP_REQUEST = "warm up"
+        const val WARM_UP_TOKENS = 1
+        const val WARM_UP_TIMEOUT_MS = 30_000L
     }
 }

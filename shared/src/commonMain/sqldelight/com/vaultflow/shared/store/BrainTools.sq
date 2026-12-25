@@ -66,3 +66,8 @@ ORDER BY start_at ASC, id ASC;
 -- Real-model QA: get_stats reports items captured in the range (created_at derives from event HLC).
 countItemsCreatedBetween:
 SELECT COUNT(*) FROM items WHERE deleted = 0 AND created_at >= ? AND created_at < ?;
+
+-- Overnight round guardrail: agent auto-created items/habits since an HLC prefix (IST day start), undo events excluded.
+countAgentAutoCreatesSince:
+SELECT COUNT(*) FROM events
+WHERE actor = 'brain:interpreter' AND undo_of IS NULL AND hlc >= ? AND type IN ('item.created', 'habit.created');

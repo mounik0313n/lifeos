@@ -68,6 +68,17 @@ class LlamaCppExecutorTest {
     }
 
     @Test
+    fun generationCutByTheContextWindowIsAContextFullFailure() = runBlockingTest {
+        FakeLlamaServer(respond = { "{\"steps\":[{\"id\"" }, stopType = "limit").use { srv ->
+            val r = assertIs<LlmResult.Failure>(LlamaCppExecutor(srv.baseUrl, "qwen").generate(req))
+            assertEquals(LlmError.BadOutput(LlamaCppExecutor.CONTEXT_FULL), r.error)
+        }
+        FakeLlamaServer(respond = { "{}" }, stopType = "eos").use { srv ->
+            assertIs<LlmResult.Success>(LlamaCppExecutor(srv.baseUrl, "qwen").generate(req))
+        }
+    }
+
+    @Test
     fun jsonSchemaIsSentAsObject() = runBlockingTest {
         FakeLlamaServer(respond = { "{}" }).use { srv ->
             LlamaCppExecutor(srv.baseUrl, "qwen").generate(req.copy(grammar = null, jsonSchema = """{"type":"object"}"""))

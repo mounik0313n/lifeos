@@ -167,16 +167,22 @@ class LlamaCppExecutor(
         val resp = client.sendAsync(http, HttpResponse.BodyHandlers.ofString()).await()
         val ms = elapsed(start)
         return when (resp.statusCode()) {
-            200 -> parse(resp.body(), ms)
+            200 -> parse(resp.body(), ms, request.maxTokens)
             401, 403 -> LlmResult.Failure(LlmError.Unavailable("unauthorized"), ms)
             503 -> LlmResult.Failure(LlmError.Unavailable("loading"), ms)
             else -> LlmResult.Failure(LlmError.BadOutput("http_${resp.statusCode()}"), ms)
         }
     }
 
-    private fun parse(body: String, ms: Long): LlmResult {
+    private fun parse(body: String, ms: Long, maxTokens: Int): LlmResult {
         val obj: JsonObject = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
             ?: return LlmResult.Failure(LlmError.BadOutput("body_not_json"), ms)
+        // Overnight round (real-model QA): a generation cut by the context window (stop_type "limit" before n_predict,
+        // or a truncated prompt) is not a model answer; the planner shrinks its prompt and retries.
+        val stopType = (obj["stop_type"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        val predicted = obj["tokens_predicted"]?.jsonPrimitive?.intOrNull ?: 0
+        val truncated = (obj["truncated"] as? JsonPrimitive)?.content == "true"
+        if (truncated || (stopType == "limit" && predicted < maxTokens)) return LlmResult.Failure(LlmError.BadOutput(CONTEXT_FULL), ms)
         val content = (obj["content"] as? JsonPrimitive)?.takeIf { it.isString }?.content
             ?: return LlmResult.Failure(LlmError.BadOutput("no_content"), ms)
         val timings = obj["timings"] as? JsonObject
@@ -196,6 +202,9 @@ class LlamaCppExecutor(
 
         /** Failure code when the Desk composition has no server of its own running (never sent anywhere). */
         const val SERVER_NOT_OWNED = "server_not_owned"
+
+        /** Failure code: the prompt filled the context window (treated like HTTP 400 by the planner: shrink + retry). */
+        const val CONTEXT_FULL = "context_full"
         internal const val NOT_OWNED = "\u0000not-owned"
 
         /** Throws [IllegalArgumentException] unless [url] is `http://127.0.0.1[:port]` or `http://[::1][:port]`. */

@@ -28,6 +28,8 @@ class FakeLlamaServer(
     var completionCode: Int = 200,
     var delayMs: Long = 0,
     var respond: (JsonObject) -> String = { "{}" },
+    /** llama-server `stop_type` to report (null = field absent, like older builds). */
+    var stopType: String? = null,
 ) : AutoCloseable {
     val bodies = CopyOnWriteArrayList<JsonObject>()
     @Volatile var requiredKey: String? = null
@@ -76,6 +78,7 @@ class FakeLlamaServer(
             val out = buildString {
                 append("{\"content\":")
                 append(Json.encodeToString(String.serializer(), content))
+                stopType?.let { append(",\"stop_type\":\"").append(it).append('"') }
                 append(",\"tokens_predicted\":17,\"tokens_evaluated\":420,\"timings\":{\"predicted_per_second\":31.5}}")
             }.toByteArray()
             ex.sendResponseHeaders(completionCode, out.size.toLong())

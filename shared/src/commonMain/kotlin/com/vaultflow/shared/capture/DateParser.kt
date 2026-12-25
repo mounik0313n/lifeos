@@ -33,6 +33,15 @@ import kotlinx.datetime.toLocalDateTime
  *   about to start: at 00:30 on the 26th, "kal" = the 26th (how people speak before sleeping), "parso" = the 27th.
  *   English `"tomorrow"` stays calendar-literal (00:30 on the 26th → the 27th).
  * - `"note:"` / `"idea:"` text is never stripped by [DateParser.parseAndStrip] (notes keep their dates as text).
+ *
+ * Overnight round 2026-12-26: Telugu (romanized "Tenglish" and Telugu script) + Telugu/Devanagari digits:
+ * - day words: repu/రేపు = tomorrow, ellundi/ఎల్లుండి = day after, ee roju/ఈ రోజు/ivala/ఇవాళ = today,
+ *   ninna/నిన్న = yesterday (never a due date), vachhe vaaram/వచ్చే వారం = next week (+7 days, date-only);
+ *   repu/ellundi follow the same late-night rule as "kal"/"parso".
+ * - weekdays Somavaram … Aadivaram (+ Telugu script), "vachhe <weekday>" = the coming one.
+ * - times: "N gantalaki"/"N గంటలకు", "5:30 ki"; part-of-day words poddunna/udayam (morning),
+ *   madhyaanam (afternoon), saayantram (evening), raatri (night) and their Telugu-script forms set AM/PM.
+ * - Telugu-script words use a "no Telugu letter before" boundary (`` is not reliable for Telugu vowel signs).
  */
 data class DateParserConfig(
     val utcOffset: UtcOffset = IstTime.OFFSET,
@@ -107,10 +116,12 @@ class DateParser(
                 impliedTonight = tonight
             }
         }
+        var thisWeekdayToday = false
         if (date == null) {
             parseWeekday(lower, today)?.let { (d, range) ->
                 date = d
                 spans.add(range)
+                thisWeekdayToday = d == today // only "this <today's weekday>" resolves to today
             }
         }
 
@@ -175,7 +186,8 @@ class DateParser(
                 }
             }
             if (epochMs <= nowMs) {
-                resolvedDate = resolvedDate.plus(DatePeriod(days = 1))
+                // "this friday 9am" said on Friday at noon -> next Friday, not Saturday.
+                resolvedDate = resolvedDate.plus(DatePeriod(days = if (thisWeekdayToday) 7 else 1))
                 epochMs = LocalDateTime(resolvedDate, resolvedTime).toInstant(config.utcOffset).toEpochMilliseconds()
                 rolledForward = true
             }
@@ -259,11 +271,12 @@ class DateParser(
         DAY_AFTER_TOMORROW_RE.find(lower)?.let { return Triple(today.plus(DatePeriod(days = 2)), it.range, false) }
         PARSO_RE.find(lower)?.let { return Triple(today.plus(DatePeriod(days = 2 - hinglishShift)), it.range, false) }
         TOMORROW_RE.find(lower)?.let {
-            val shift = if (it.value == "kal") hinglishShift else 0
+            val shift = if (it.value == "tomorrow" || it.value == "tmrw" || it.value == "tmr") 0 else hinglishShift
             return Triple(today.plus(DatePeriod(days = 1 - shift)), it.range, false)
         }
         TONIGHT_RE.find(lower)?.let { return Triple(today, it.range, true) }
         TODAY_RE.find(lower)?.let { return Triple(today, it.range, false) }
+        NEXT_WEEK_RE.find(lower)?.let { return Triple(today.plus(DatePeriod(days = 7)), it.range, false) }
         return null
     }
 
@@ -276,6 +289,10 @@ class DateParser(
     }
 
     private fun parseWeekday(lower: String, today: LocalDate): Pair<LocalDate, IntRange>? {
+        TELUGU_WEEKDAY_RE.find(lower)?.let { m ->
+            val dow = teluguDayOfWeek(m.value) ?: return@let
+            return comingWeekday(today, dow) to m.range
+        }
         // Bare 'sat'/'sun' are ordinary English words ("sat with Rahul", "sun cream"): only a weekday
         // with this/next/coming or a preceding "on".
         val m = WEEKDAY_RE.findAll(lower).firstOrNull { c ->
@@ -288,13 +305,30 @@ class DateParser(
         val currentIso = today.dayOfWeek.ordinal + 1 // Mon=1..Sun=7
         val targetIso = targetDow.ordinal + 1
         var delta = (targetIso - currentIso + 7) % 7
-        if (delta == 0 && config.sameWeekdayNextWeek) {
+        if (delta == 0 && config.sameWeekdayNextWeek && prefix != "this") {
             delta = 7
         }
         if (prefix == "next" && !config.nextWeekdayIsComing && delta < 7) {
             delta += 7
         }
         return today.plus(DatePeriod(days = delta)) to m.range
+    }
+
+    private fun comingWeekday(today: LocalDate, targetDow: DayOfWeek): LocalDate {
+        var delta = (targetDow.ordinal - today.dayOfWeek.ordinal + 7) % 7
+        if (delta == 0 && config.sameWeekdayNextWeek) delta = 7
+        return today.plus(DatePeriod(days = delta))
+    }
+
+    private fun teluguDayOfWeek(token: String): DayOfWeek? = when {
+        token.contains("soma") || token.contains("సోమ") -> DayOfWeek.MONDAY
+        token.contains("mangala") || token.contains("మంగళ") -> DayOfWeek.TUESDAY
+        token.contains("budha") || token.contains("budh") || token.contains("బుధ") -> DayOfWeek.WEDNESDAY
+        token.contains("guru") || token.contains("గురు") || token.contains("lakshmi") -> DayOfWeek.THURSDAY
+        token.contains("sukra") || token.contains("shukra") || token.contains("sukhra") || token.contains("శుక్ర") -> DayOfWeek.FRIDAY
+        token.contains("shani") || token.contains("sani") || token.contains("శని") -> DayOfWeek.SATURDAY
+        token.contains("aadi") || token.contains("adi") || token.contains("ఆది") -> DayOfWeek.SUNDAY
+        else -> null
     }
 
     private fun parseExplicitDate(lower: String, today: LocalDate): Pair<LocalDate, IntRange>? {
@@ -343,7 +377,7 @@ class DateParser(
             val period = m.groupValues[1].trim()
             val rawHour = m.groupValues[2].toIntOrNull() ?: return@let
             val minute = m.groupValues[3].toIntOrNull() ?: 0
-            if (rawHour !in 1..12 || minute !in 0..59) return null
+            if (rawHour !in 1..12 || minute !in 0..59) return@let
             val hour24 = when (period) {
                 "subah", "savere" -> if (rawHour == 12) 0 else rawHour
                 "dopahar", "shaam", "sham", "raat" -> if (rawHour == 12) 12 else rawHour + 12
@@ -356,12 +390,26 @@ class DateParser(
             return TimeMatch(LocalTime(hour24, minute), m.range, false, ambiguousHour = period.isEmpty() && rawHour != 12)
         }
 
+        // Telugu "<H>(:<MM>)? gantalaki / గంటలకు", "5:30 ki" (bare "N ki" only with a day or part-of-day in the text).
+        TELUGU_TIME_RE.findAll(lower).firstOrNull { it.groupValues[2].isNotEmpty() || it.groupValues[3] != "ki" || allowBareAt }?.let { m ->
+            val rawHour = m.groupValues[1].toIntOrNull() ?: return@let
+            val minute = m.groupValues[2].toIntOrNull() ?: 0
+            if (rawHour !in 0..23 || minute !in 0..59) return@let
+            if (rawHour > 12 || rawHour == 0) return TimeMatch(LocalTime(rawHour, minute), m.range, false, false)
+            val hour24 = when {
+                rawHour == 12 -> 12
+                rawHour in config.ambiguousHourPmRange -> rawHour + 12
+                else -> rawHour
+            }
+            return TimeMatch(LocalTime(hour24, minute), m.range, false, ambiguousHour = rawHour != 12)
+        }
+
         // 12-hour with am/pm ("at 6pm", "6:30 pm", "10am")
         AMPM_TIME_RE.find(lower)?.let { m ->
             val rawHour = m.groupValues[1].toIntOrNull() ?: return@let
             val minute = m.groupValues[2].toIntOrNull() ?: 0
             val ampm = m.groupValues[3]
-            if (rawHour !in 1..12 || minute !in 0..59) return null
+            if (rawHour !in 1..12 || minute !in 0..59) return@let
             val hour24 = when {
                 ampm == "am" && rawHour == 12 -> 0
                 ampm == "am" -> rawHour
@@ -375,8 +423,18 @@ class DateParser(
         H24_TIME_RE.find(lower)?.let { m ->
             val hour = m.groupValues[1].toIntOrNull() ?: return@let
             val minute = m.groupValues[2].toIntOrNull() ?: return@let
-            if (hour !in 0..23 || minute !in 0..59) return null
-            return TimeMatch(LocalTime(hour, minute), m.range, false, false)
+            if (hour !in 0..23 || minute !in 0..59) return@let
+            // Overnight round: "saayantram 5:30" / "evening 5:30" -> 17:30 (an hour 1..11 follows a period hint).
+            return TimeMatch(LocalTime(hour, minute), m.range, false, ambiguousHour = hour in 1..11)
+        }
+
+        if (allowBareAt) {
+            H24_DOT_TIME_RE.find(lower)?.let { m ->
+                val hour = m.groupValues[1].toIntOrNull() ?: return@let
+                val minute = m.groupValues[2].toIntOrNull() ?: return@let
+                if (hour !in 0..23 || minute !in 0..59) return@let
+                return TimeMatch(LocalTime(hour, minute), m.range, false, ambiguousHour = hour in 1..11)
+            }
         }
 
         // Bare "at N" / "at N:MM" ("tonight at 8", "tomorrow at 11"): only with a day or part-of-day in the text.
@@ -401,6 +459,16 @@ class DateParser(
                 "evening" -> LocalTime(18, 0)
                 "night" -> LocalTime(21, 0)
                 else -> return null
+            }
+            return TimeMatch(t, m.range, false, false)
+        }
+        TELUGU_PERIOD_RE.find(lower)?.let { m ->
+            val v = m.value
+            val t = when {
+                AM_HINT_RE.containsMatchIn(v) -> LocalTime(9, 0)
+                v.contains("madhya") || v.contains("మధ్యా") -> LocalTime(14, 0)
+                v.contains("saay") || v.contains("saya") || v.contains("సాయం") -> LocalTime(18, 0)
+                else -> LocalTime(21, 0)
             }
             return TimeMatch(t, m.range, false, false)
         }
@@ -441,28 +509,31 @@ class DateParser(
     private companion object {
         const val TONIGHT_DEFAULT_HOUR = 21
 
-        val YESTERDAY_RE = Regex("""\b(yesterday|kal\s+raat\s+ko\s+(?:kiya|gaya|hua))\b""")
+        val YESTERDAY_RE = Regex("""\b(yesterday|kal\s+raat\s+ko\s+(?:kiya|gaya|hua)|ninna|monna)\b|${TE}(నిన్న|మొన్న)""")
         val KAL_RE = Regex("""\bkal\b""")
 
         /** Hindi/Hinglish past-tense markers. Future forms ("karna", "hai", "dena", "jaana") are not here. */
         val PAST_TENSE_RE = Regex(
             """\b(kiya|kia|kiye|kari\s+thi|tha|thi|thhe|gaya|gayi|gaye|gya|gyi|hua|hui|hue|huye|liya|liye|diya|diye|aaya|aya|aayi|ayi|mila|mili|dekha|dekhi|khaya|khayi|bola|boli|suna|kya\s+hua)\b""",
         )
-        val PM_HINT_RE = Regex("""\b(evening|night|raat|shaam|sham|afternoon|dopahar)\b""")
-        val AM_HINT_RE = Regex("""\b(morning|subah|savere)\b""")
+        val PM_HINT_RE = Regex(
+            """\b(evening|night|raat|shaam|sham|afternoon|dopahar|saayantram|sayantram|saayanthram|sayanthram|raatri|ratri|rathri|madhyaanam|madhyanam|madhyahnam|madhyaahnam)\b|${TE}(సాయంత్రం|రాత్రి|మధ్యాహ్నం)""",
+        )
+        val AM_HINT_RE = Regex("""\b(morning|subah|savere|poddunna|podduna|poddhunna|udayam|udhayam|tellavarujamuna)\b|${TE}(ఉదయం|పొద్దున్న|పొద్దున)""")
         val AT_BARE_HOUR_RE = Regex("""\bat\s+(\d{1,2})\b(?![:/.\-]\d)""")
         val BARE_AT_SUFFIX_RE = Regex(
             """^\s*(?:%|st\b|nd\b|rd\b|th\b|am\b|pm\b|baje|people|persons?|places?|km|kg|rs\b|inr|rupees?|percent|times?|items?|pages?|mins?|minutes?|hrs?|hours?|days?)""",
         )
-        private val AMBIGUOUS_PHRASE_RE = Regex("""\b(sometime|maybe|perhaps|whenever|eventually|kal\s+ya\s+parso|aaj\s+ya\s+kal|not\s+sure)\b""")
+        private val AMBIGUOUS_PHRASE_RE = Regex("""\b(sometime|maybe|perhaps|whenever|eventually|kal\s+ya\s+parso|aaj\s+ya\s+kal|not\s+sure|repu\s+leda\s+ellundi|eppudaina|eppudo)\b|${TE}(రేపు\s*లేదా|ఎప్పుడైనా)""")
         val HALF_HOUR_RE = Regex("""\bin\s+(?:a\s+)?half\s+(?:an\s+)?hour\b""")
         val AN_HOUR_RE = Regex("""\bin\s+an\s+hour\b""")
         val REL_NUM_RE = Regex("""\bin\s+(\d+)\s+(secs?|seconds?|mins?|minutes?|hrs?|hours?|days?|weeks?)\b""")
         val DAY_AFTER_TOMORROW_RE = Regex("""\bday\s+after\s+tomorrow\b""")
-        val PARSO_RE = Regex("""\bparso[n]?\b""")
-        val TOMORROW_RE = Regex("""\b(tomorrow|tmrw|tmr|kal)\b""")
-        val TONIGHT_RE = Regex("""\btonight\b""")
-        val TODAY_RE = Regex("""\b(today|aaj)\b""")
+        val PARSO_RE = Regex("""\b(?:parso[n]?|ellundi|elundi)\b|${TE}ఎల్లుండి""")
+        val TOMORROW_RE = Regex("""\b(tomorrow|tmrw|tmr|kal|repu|reppu)\b|${TE}రేపు""")
+        val TONIGHT_RE = Regex("""\btonight\b|\bee\s+raatri\b|${TE}ఈ\s*రాత్రి""")
+        val TODAY_RE = Regex("""\b(today|aaj|ee\s*roju|ivala|ivvala|ivaala|ivaala)\b|${TE}(ఈ\s*రోజు|ఇవాళ|ఇవ్వాళ|ఈవేళ)""")
+        val NEXT_WEEK_RE = Regex("""\b(?:next\s+week|vachhe\s+vaaram|vache\s+vaaram|vacche\s+vaaram|vachhe\s+varam|vache\s+varam|vacche\s+varam)\b|${TE}వచ్చే\s*వారం""")
         val WEEKDAY_RE = Regex("""\b(?:(this|next|coming)\s+)?(monday|mon|tuesday|tues|tue|wednesday|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat|sunday|sun)\b""")
         private val AMBIGUOUS_WEEKDAY_TOKENS = setOf("sat", "sun")
 
@@ -471,27 +542,58 @@ class DateParser(
             """^\s*(?:am|pm|a\.m|p\.m|baje|bje|times?|x\b|reps?|sets?|mins?|minutes?|hrs?|hours?|h\b|days?|weeks?|months?|km|kg|people|pages?)""",
         )
 
+        /** Lowercases and maps Telugu (U+0C66..) and Devanagari (U+0966..) digits to ASCII, one char for one char. */
         private fun lowercasePreservingLength(text: String): String =
-            buildString(text.length) { for (c in text) append(c.lowercaseChar()) }
+            buildString(text.length) {
+                for (c in text) {
+                    append(
+                        when (c) {
+                            in '\u0C66'..'\u0C6F' -> '0' + (c - '\u0C66')
+                            in '\u0966'..'\u096F' -> '0' + (c - '\u0966')
+                            else -> c.lowercaseChar()
+                        },
+                    )
+                }
+            }
 
         private fun isPlausibleNumericDate(lower: String, m: MatchResult): Boolean {
             val hasYear = m.groupValues[3].isNotEmpty()
             if (!hasYear && m.value == "24/7") return false // "24/7 support" is not 24 July
             val usesDash = m.value.contains('-')
             if (usesDash && !hasYear && RANGE_SUFFIX_RE.containsMatchIn(lower.substring(m.range.last + 1))) return false
+            // Audit 2026-12-26: "1/2 kg", "3/4 cup" are quantities, not dates.
+            if (!hasYear && QUANTITY_SUFFIX_RE.containsMatchIn(lower.substring(m.range.last + 1))) return false
             return true
         }
 
+        private val QUANTITY_SUFFIX_RE = Regex(
+            """^\s*(?:kg|kgs|kilos?|g\b|gm|gms|grams?|l\b|ltr|litres?|liters?|ml|cups?|tsp|tbsp|spoons?|dozen|pcs|pieces?|packets?|plates?|kilo)""",
+        )
         val NUMERIC_DATE_RE = Regex("""\b(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2,4}))?\b""")
         val DAY_MONTH_RE = Regex("""\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b""")
         val MONTH_DAY_RE = Regex("""\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{1,2})(?:st|nd|rd|th)?\b""")
         val RAAT_12_RE = Regex("""\braat\s+12(?::00)?(?:\s*baje)?\b""")
         val MIDNIGHT_RE = Regex("""\b(?:at\s+)?midnight\b""")
         val NOON_RE = Regex("""\b(?:at\s+)?noon\b""")
-        val BAJE_RE = Regex("""\b(?:(subah|savere|dopahar|shaam|sham|raat)\s+)?(\d{1,2})(?::(\d{2}))?\s*baje\b""")
-        val AMPM_TIME_RE = Regex("""\b(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b""")
-        val H24_TIME_RE = Regex("""\b(?:at\s+)?(\d{1,2}):(\d{2})\b""")
+        // Audit 2026-12-26 (HIGH): "5.30pm" / "17.30" / "5.30 baje" are times; the hour never starts after a digit or '.'/':'.
+        val BAJE_RE = Regex("""(?<![\d.:])\b(?:(subah|savere|dopahar|shaam|sham|raat)\s+)?(\d{1,2})(?:[:.](\d{2}))?\s*baje\b""")
+        val AMPM_TIME_RE = Regex("""(?<![\d.:])\b(?:at\s+)?(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)\b""")
+        val H24_TIME_RE = Regex("""(?<![\d.:])\b(?:at\s+)?(\d{1,2}):(\d{2})\b(?![.:]\d)""")
+        /** "17.30" / "5.30": a dot time only with a day or part-of-day in the text (never "rs 2.50"). */
+        val H24_DOT_TIME_RE = Regex("""(?<![\d.:])\b(?:at\s+)?(\d{1,2})\.(\d{2})\b(?![.:]\d)""")
         val NAMED_PERIOD_RE = Regex("""\b(morning|afternoon|evening|night)\b""")
+
+        /** "No Telugu letter right before": `\b` is unreliable around Telugu vowel signs (combining marks). */
+        const val TE = "(?<![\\u0C00-\\u0C7F])"
+        val TELUGU_PERIOD_RE = Regex(
+            """\b(poddunna|podduna|poddhunna|udayam|udhayam|madhyaanam|madhyanam|madhyahnam|madhyaahnam|saayantram|sayantram|saayanthram|sayanthram|raatri|ratri|rathri)\b|${TE}(ఉదయం|పొద్దున్న|పొద్దున|మధ్యాహ్నం|సాయంత్రం|రాత్రి)""",
+        )
+        val TELUGU_TIME_RE = Regex(
+            """(?<![\d.:])\b(\d{1,2})(?:[:.](\d{2}))?\s*(gantalaki|gantalaku|gantaki|gantaku|gantala\s*ki|ganta\s*ki|గంటలకు|గంటకు|గంటల\s*కి|కి|ki\b)""",
+        )
+        val TELUGU_WEEKDAY_RE = Regex(
+            """\b(?:(?:vachhe|vache|vacche|ee)\s+)?(soma|mangala|budha|budh|guru|lakshmi|sukra|shukra|sukhra|shani|sani|aadi|adi)\s*va+ra(?:m|mu)?\b|${TE}(?:వచ్చే\s*|ఈ\s*)?(సోమ|మంగళ|బుధ|గురు|శుక్ర|శని|ఆది)\s*వారం""",
+        )
         val TRAILING_PREP_RE = Regex("""\s+\b(at|on|by)\b\s*$""", RegexOption.IGNORE_CASE)
         val MULTI_SPACE_RE = Regex("""\s+""")
     }

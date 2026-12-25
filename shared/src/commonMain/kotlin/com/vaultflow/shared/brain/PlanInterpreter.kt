@@ -188,12 +188,14 @@ class PlanInterpreter(
     }
 
     suspend fun run(
-        request: String,
+        rawRequest: String,
         planner: Planner,
         reader: Reader,
         skill: String = "general",
         skillVer: String = "1",
     ): AgentRunResult {
+        // Overnight round guardrail: OTP / PIN / card / Aadhaar-like numbers never reach the planner, a reply or a card.
+        val request = BrainGuardrails.redact(rawRequest)
         val startMs = clockNowMs()
         val runId = Id.uuidv7(startMs)
         val inputHash = sha256Hex(request)
@@ -234,6 +236,16 @@ class PlanInterpreter(
             )
             val latency = recordRun(runId, skill, skillVer, planner.modelName, inputHash, planJson, trace, "static_check_failed", startMs)
             return AgentRunResult(runId, "static_check_failed", trace, emptyList(), emptyList(), 0, latencyMs = latency, reply = ReplyComposer.PLAN_FAILED_REPLY)
+        }
+
+        // Overnight round guardrail: "delete everything" / "sab hata do" / "anni delete cheyyi" never queues a mass action.
+        if (BrainGuardrails.refusesPlan(request, plan)) {
+            val trace = listOf(StepTrace("guard", "mass_destructive", "deny", "HIGH", emptyList(), "mass destructive request"))
+            val latency = recordRun(runId, skill, skillVer, planner.modelName, inputHash, planJson, trace, BrainGuardrails.OUTCOME_MASS_REFUSED, startMs)
+            return AgentRunResult(
+                runId, BrainGuardrails.OUTCOME_MASS_REFUSED, trace, emptyList(), emptyList(), 0,
+                latencyMs = latency, reply = BrainGuardrails.MASS_DESTRUCTIVE_REPLY, plannerReply = plan.reply?.let(BrainGuardrails::redact),
+            )
         }
 
         val stepOutputs = mutableMapOf<String, TaggedValue<Map<String, String>>>()
@@ -329,7 +341,10 @@ class PlanInterpreter(
             // Slice 8d: EXTERNAL-local is decided by the policy FIRST (Deny on untrusted caps / unknown id) against
             // the user's real allowlist, before any lookup of what the id would run.
             val allowlist = if (tool.effect == Effect.EXTERNAL_LOCAL) external.allowlist(tool.name) else ToolRegistry.ALLOWLISTED_SCRIPTS
-            val policyDecision = CapabilityPolicy.evaluate(tool, resolvedArgs, allowlist)
+            val policyDecision = CapabilityPolicy.evaluate(tool, resolvedArgs, allowlist).let { d ->
+                // Overnight round guardrail: past the daily auto-create quota, a CREATE waits for approval (+ warning card).
+                if (d is PolicyDecision.Allow && step.tool in QUOTA_TOOLS && autoCreateQuotaReached(startMs)) PolicyDecision.Ask(QUOTA_REASON) else d
+            }
             val risk = classifyRisk(tool, resolvedArgs)
             // Gate pipeline: schema/semantic → CapabilityPolicy → risk
             val build = if (tool.effect == Effect.EXTERNAL_LOCAL && policyDecision is PolicyDecision.Deny) {
@@ -355,7 +370,8 @@ class PlanInterpreter(
                         build.createdId?.let { id ->
                             if ((tool.name == "create_item" || tool.name == "draft_reply") && build.commands.isNotEmpty()) committedItems.add(id)
                             if (tool.name == "propose_plan") draftIds.add(id)
-                            stepOutputs[step.id] = TaggedValue(mapOf("id" to id, "value" to id) + build.outputs, mergedCaps)
+                            // Audit 2026-12-26: a reused existing item keeps its own provenance on `$sN.id`.
+                            stepOutputs[step.id] = TaggedValue(mapOf("id" to id, "value" to id) + build.outputs, mergedCaps + build.reusedCaps)
                         }
                         build.scheduledReminder?.let(reminders::add)
                         trace.add(StepTrace(step.id, step.tool, "allow", risk, capTags, if (build.commands.isEmpty()) "already_exists" else "", eventIds = eventIds))
@@ -420,14 +436,26 @@ class PlanInterpreter(
             committedItemIds = committedItems,
             queuedActionIds = queuedActions,
             deniedCount = deniedCount,
-            reply = ReplyComposer.compose(plan.reply, outcomes, untrustedSeen, clockNowMs(), ReplyComposer.readAnswers(toolResults, request)),
-            plannerReply = plan.reply,
+            reply = ReplyComposer.compose(BrainGuardrails.scriptSafeReply(request, plan.reply), outcomes, untrustedSeen, clockNowMs(), ReplyComposer.readAnswers(toolResults, request))
+                ?.let(BrainGuardrails::redact),
+            plannerReply = plan.reply?.let(BrainGuardrails::redact),
             latencyMs = latency,
             scheduledReminders = reminders,
             toolResults = toolResults,
             question = question,
             draftIds = draftIds,
         )
+    }
+
+    /** True when today's (IST) agent auto-creates reached [BrainGuardrails.MAX_AUTO_CREATES_PER_DAY]; raises the card once. */
+    private fun autoCreateQuotaReached(nowMs: Long): Boolean {
+        val count = database.brainToolsQueries.countAgentAutoCreatesSince(BrainGuardrails.istDayStartHlc(nowMs)).executeAsOne()
+        if (count < BrainGuardrails.MAX_AUTO_CREATES_PER_DAY) return false
+        queries.insertWarningIfAbsent(
+            Id.uuidv7(nowMs).value, BrainGuardrails.QUOTA_WARNING_KIND, BrainGuardrails.istDayScope(nowMs), "warn",
+            BrainGuardrails.QUOTA_MESSAGE_CODE, nowMs,
+        )
+        return true
     }
 
     suspend fun expireStaleActions(nowMs: Long = clockNowMs()): Int {
@@ -696,6 +724,10 @@ class PlanInterpreter(
 
     companion object {
         const val APPROVAL_EXPIRY_MS: Long = 48L * 60L * 60L * 1000L
+
+        /** Auto-created things counted by the daily quota (reminders/check-ins attach to these). */
+        val QUOTA_TOOLS = setOf("create_item", "create_habit")
+        const val QUOTA_REASON = "daily auto-create limit reached"
         const val MAX_OPTIONS = 4
         const val MAX_OPTION_CHARS = 60
         const val MAX_QUESTION_CHARS = 200

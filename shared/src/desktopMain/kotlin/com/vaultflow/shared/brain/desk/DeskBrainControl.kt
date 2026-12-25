@@ -56,8 +56,8 @@ class DeskBrainControl(
         /** Slice 8d: EXTERNAL-local ids configured by the owner (Desk settings); shown to the planner only if any. */
         external: ExternalActions = NoExternalActions,
         clock: () -> Long = System::currentTimeMillis,
-    ): BrainWiring = BrainWiring(
-        planner = LlmPlanner(
+    ): BrainWiring {
+        val planner = LlmPlanner(
             executor,
             clock,
             maxTokens = LlmPlanner.DESK_MAX_TOKENS,
@@ -67,11 +67,24 @@ class DeskBrainControl(
                 listOf(ProcessExternalActions.TOOL_RUN_SCRIPT, ProcessExternalActions.TOOL_OPEN_WORKSPACE)
                     .associateWith { external.allowlist(it).toList() }
             },
-        ),
-        reader = LlmReader(executor),
-        control = this,
-        skill = SkillRegistry.ASSISTANT_DESK,
-    )
+        )
+        warmPlanner = planner
+        return BrainWiring(
+            planner = planner,
+            reader = LlmReader(executor),
+            control = this,
+            skill = SkillRegistry.ASSISTANT_DESK,
+        )
+    }
+
+    /** Planner whose prompt prefix is warmed after every start (the one handed to the runtime). */
+    @Volatile
+    private var warmPlanner: LlmPlanner? = null
+
+    /** Last warm-up time in ms (null = not run or failed). Selftests and the perf audit read it. */
+    @Volatile
+    var lastWarmUpMs: Long? = null
+        private set
 
     /** App start: cheap model check + health probe; optional auto-start. */
     suspend fun initialize() {
@@ -88,7 +101,12 @@ class DeskBrainControl(
         }
         _status.update { it.copy(server = ServerStatus.STARTING, detail = null) }
         when (val r = withContext(Dispatchers.IO) { manager.start() }) {
-            is ServerStart.Started -> _status.update { it.copy(server = ServerStatus.READY, attached = false, detail = "load_ms=${r.loadMs}") }
+            is ServerStart.Started -> {
+                // Overnight round: prime the planner prefix in llama-server's KV cache so the first Ask is warm.
+                lastWarmUpMs = (warmPlanner ?: (wiring().planner as LlmPlanner)).warmUp()
+                val warm = lastWarmUpMs?.let { ";warm_ms=$it" } ?: ""
+                _status.update { it.copy(server = ServerStatus.READY, attached = false, detail = "load_ms=${r.loadMs}$warm") }
+            }
             is ServerStart.Failed -> _status.update { it.copy(server = ServerStatus.FAILED, attached = false, detail = LlamaServerManager.describe(r.code)) }
         }
         _status.value

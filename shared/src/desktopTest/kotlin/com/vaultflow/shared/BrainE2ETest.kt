@@ -119,11 +119,16 @@ class BrainE2ETest {
                 assertEquals(31.5, runtime.uiState.value.ask.brain?.lastTokensPerSecond)
 
                 // The prompt the model saw: USER rows only, IST now line, no untrusted text.
-                val firstPrompt = srv.bodies.first()["prompt"]!!.jsonPrimitive.content
+                // Overnight round: the first request after READY is the 1-token warm-up of the same prompt prefix.
+                val warm = srv.bodies.first()
+                assertFalse(warm.containsKey("grammar"))
+                assertEquals("1", warm["n_predict"]!!.jsonPrimitive.content)
+                assertTrue(runtime.uiState.value.ask.brain?.detail.orEmpty().contains("warm_ms="))
+                val planBody = srv.bodies.first { it.containsKey("grammar") }
+                val firstPrompt = planBody["prompt"]!!.jsonPrimitive.content
                 assertTrue(firstPrompt.contains("Renew passport"))
                 assertTrue(firstPrompt.contains("2026-01-05T10:00"))
                 assertFalse(firstPrompt.contains(evil) || firstPrompt.contains("Pasted email"))
-                assertTrue(srv.bodies.first().containsKey("grammar"))
                 assertTrue(srv.authHeaders.isNotEmpty() && srv.authHeaders.all { it == "Bearer $key" }, "every request carries the per-launch key")
 
                 // 2) MUTATE → approval card → approve (saga) → due changed → undo saga → restored.

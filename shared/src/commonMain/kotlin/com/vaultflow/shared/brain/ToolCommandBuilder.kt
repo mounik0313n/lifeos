@@ -92,6 +92,8 @@ sealed interface EffectBuild {
         val external: ExternalEntry? = null,
         /** QA fix: owner-facing description for the templated reply (times via [FriendlyTime], never model text). */
         val describe: String = "",
+        /** Audit 2026-12-26: provenance of an EXISTING entity this step reused (its `$sN.id` carries these caps). */
+        val reusedCaps: List<CapSource> = emptyList(),
     ) : EffectBuild
 
     data class Invalid(val code: String) : EffectBuild
@@ -188,13 +190,13 @@ class ToolCommandBuilder(
         return when (m) {
             is DayPlanService.MoveBuild.Invalid -> EffectBuild.Invalid(m.code)
             is DayPlanService.MoveBuild.Ready -> {
-                val title = blockTitle(block.item_id, block.kind)
+                val (title, titleCaps) = blockTitle(block.item_id, block.kind)
                 val slot = "${hhmm(m.newStart)}-${hhmm(m.newEnd)}"
                 EffectBuild.Ready(
                     commands = listOf(Command.UpdatePlanBlock(blockId, m.changes, caps)),
                     before = listOf("$title: ${hhmm(block.start_at)}-${hhmm(block.end_at)}"),
                     after = listOf("$title: $slot (locked)"),
-                    describe = "move the ${quote(title, caps)} block to $slot ${FriendlyTime.format(m.newStart, nowMs).substringBefore(' ')}$passedNote",
+                    describe = "move the ${quote(title, caps + titleCaps)} block to $slot ${FriendlyTime.format(m.newStart, nowMs).substringBefore(' ')}$passedNote",
                 )
             }
         }
@@ -212,7 +214,9 @@ class ToolCommandBuilder(
         }
         val live = rems.filter { it.fire_at >= nowMs || !it.rrule.isNullOrBlank() }
         if (live.isEmpty()) return EffectBuild.Invalid("no_active_reminder")
-        val title = live.first().item_id?.let { activeItem(it)?.title } ?: "reminder"
+        val titleRow = live.first().item_id?.let { activeItem(it) }
+        val title = titleRow?.title ?: "reminder"
+        val titleCaps = titleRow?.let { EventCodec.decodeCaps(it.caps) }.orEmpty()
         return EffectBuild.Ready(
             commands = live.map { r ->
                 Command.CancelReminder(
@@ -223,16 +227,18 @@ class ToolCommandBuilder(
             },
             before = live.map { "reminder ${fmt(it.fire_at)}" },
             after = listOf("(cancelled, undoable)"),
-            describe = "cancel the reminder for ${quote(title, caps)} at " + live.joinToString(", ") { FriendlyTime.format(it.fire_at, nowMs) },
+            describe = "cancel the reminder for ${quote(title, caps + titleCaps)} at " + live.joinToString(", ") { FriendlyTime.format(it.fire_at, nowMs) },
         )
     }
 
-    private fun blockTitle(sourceId: String?, kind: String): String {
-        val src = sourceId ?: return "block"
+    /** Title of the block's source plus that source's own provenance (audit 2026-12-26: quote only USER titles). */
+    private fun blockTitle(sourceId: String?, kind: String): Pair<String, List<CapSource>> {
+        val src = sourceId ?: return "block" to emptyList()
         return if (kind == DayPlanService.KIND_HABIT) {
-            goalsQueries?.selectHabitById(src)?.executeAsOneOrNull()?.title ?: "habit"
+            (goalsQueries?.selectHabitById(src)?.executeAsOneOrNull()?.title ?: "habit") to emptyList()
         } else {
-            queries.selectItemById(src).executeAsOneOrNull()?.title ?: "task"
+            val row = queries.selectItemById(src).executeAsOneOrNull()
+            (row?.title ?: "task") to row?.let { EventCodec.decodeCaps(it.caps) }.orEmpty()
         }
     }
 
@@ -336,6 +342,7 @@ class ToolCommandBuilder(
                     after = listOf("(already exists)"),
                     describe = "you already have ${quote(dup.title, caps + EventCodec.decodeCaps(dup.caps))} " +
                         FriendlyTime.format(dup.due_at ?: dueAt, nowMs).removePrefix("by "),
+                    reusedCaps = EventCodec.decodeCaps(dup.caps),
                 )
             }
         }
