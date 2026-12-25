@@ -217,7 +217,11 @@ class PlanInterpreter(
             val latency = recordRun(runId, skill, skillVer, planner.modelName, inputHash, "{}", trace, outcome, startMs)
             return AgentRunResult(
                 runId, outcome, trace, emptyList(), emptyList(), 0, failure = code, latencyMs = latency,
-                reply = if (outcome == AgentRunResult.OUTCOME_PLANNER_FAILED) ReplyComposer.PLAN_FAILED_REPLY else null,
+                reply = when {
+                    outcome != AgentRunResult.OUTCOME_PLANNER_FAILED -> null
+                    code == "timeout" -> ReplyComposer.PLAN_TIMEOUT_REPLY
+                    else -> ReplyComposer.PLAN_FAILED_REPLY
+                },
             )
         }
         val planJson = EventCodec.json.encodeToString(plan)
@@ -308,7 +312,8 @@ class PlanInterpreter(
                         }
                         TargetMatcher.Verdict.NoMatch -> {
                             trace.add(StepTrace(step.id, step.tool, "gate_reject", "HIGH", capTags, "target_mismatch"))
-                            outcomes += StepOutcome(step.tool, "gate_reject", code = "target_mismatch")
+                            // QA round 4 (#4): the reply names what the OWNER asked for (request words only, USER text).
+                            outcomes += StepOutcome(step.tool, "gate_reject", describe = TargetMatcher.tokens(request).joinToString(" "), code = "target_mismatch")
                             continue
                         }
                     }
@@ -334,7 +339,9 @@ class PlanInterpreter(
             }
             if (build is EffectBuild.Invalid) {
                 trace.add(StepTrace(step.id, step.tool, "gate_reject", "HIGH", capTags, build.code))
-                outcomes += StepOutcome(step.tool, "gate_reject", code = build.code)
+                // QA round 4 (#2): the reply names the part of the day that had nothing left (a fixed word list, USER args only).
+                val scope = if (step.tool == "propose_plan") plainArgs["scope"]?.trim()?.lowercase()?.takeIf { it in ReplyComposer.PLAN_SCOPES }.orEmpty() else ""
+                outcomes += StepOutcome(step.tool, "gate_reject", describe = scope, code = build.code)
                 continue
             }
             val describe = (build as? EffectBuild.Ready)?.describe.orEmpty()
@@ -520,10 +527,29 @@ class PlanInterpreter(
      * untrusted rows only a "[from note]" / "[from notification]" label, never their text. Display only: never fed
      * back to the planner.
      */
+    /** Cuts at a word boundary and marks the cut ("… Jan 5 and…" instead of "… and re"). */
+    private fun clip(s: String, max: Int): String {
+        if (s.length <= max) return s
+        val cut = s.take(max).substringBeforeLast(' ').ifBlank { s.take(max) }
+        return cut.trimEnd(' ', ',', ';', ':') + "…"
+    }
+
     private suspend fun searchDisplay(stepId: String, query: String): ToolResult? {
         val r = retriever ?: return null
         val hits = r.search(query, RetrievalCaller.skill("search_vault")).hits.take(3)
-        if (hits.isEmpty()) return null
+        if (hits.isEmpty()) {
+            return ToolResult(stepId, "search_vault", "No matches", emptyList(), answer = "I found nothing matching that in your vault.")
+        }
+        // QA round 4 (#6): the reply is built here too: "Found N: <title> — <snippet>"; untrusted rows only as a label.
+        val answer = "Found ${hits.size}: " + hits.joinToString("; ") { h ->
+            if (CapSource.isTrustedOnly(h.caps)) {
+                val title = clip(h.row.title, 60)
+                val snip = clip(h.row.body.replace('\n', ' ').trim(), 80)
+                if (snip.isEmpty() || snip.equals(title, ignoreCase = true) || snip.startsWith(title, ignoreCase = true) && snip.length <= title.length + 3) title else "$title — $snip"
+            } else {
+                "[from " + (if (h.caps.any { it.tag.startsWith("NOTIF:") }) "notification" else "note") + "]"
+            }
+        } + "."
         val lines = hits.map { h ->
             if (CapSource.isTrustedOnly(h.caps)) {
                 val snip = h.row.body.replace('\n', ' ').trim().take(100)
@@ -533,7 +559,7 @@ class PlanInterpreter(
                 ToolResultLine("[from $src]", trusted = false)
             }
         }
-        return ToolResult(stepId, "search_vault", "Top ${lines.size} match" + (if (lines.size == 1) "" else "es"), lines)
+        return ToolResult(stepId, "search_vault", "Top ${lines.size} match" + (if (lines.size == 1) "" else "es"), lines, answer = answer)
     }
 
     private suspend fun executeLegacyRead(

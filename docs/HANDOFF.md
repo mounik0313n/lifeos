@@ -71,9 +71,10 @@ and life. Runs only on the owner's devices: OnePlus 13 (Android), Windows laptop
   125/150, safety 117/117; capture -> reminder -> Ask -> approve -> undo verified end to end.
 - Runnable app: `C:\Dev\VaultFlow\VaultFlow.exe` (built from `3b19f08`; `createDistributable -x :downloadWix -x :unzipWix --offline`
   with an empty `build\wix311`). MSI is OWNER-PENDING (WiX download).
-- In flight, NOT on main: brain round 4 (urgent pick prefers tasks, planner time cap for failures, plain refusals,
-  code-built search replies, "plan tomorrow" offer) in worktree `.claude/worktrees/agent-ab67d7feab8841dcc`.
-  If it is not on main tomorrow, re-run its targeted tests, then commit and merge it.
+- Brain round 4 merged on top (urgent pick prefers tasks, Desk planner budget 6 s / n_predict 448, plain refusals,
+  code-built search replies, "plan tomorrow" offer): Ask 4.45/5, latency median 1.47 s / max 6.0 s, golden 125/150,
+  safety 117/117. Risk to watch: the 6 s budget also covers the first (cold) Ask after launch; add a warm-up request
+  at brain start if "That took too long" shows up on the first question.
 - Known gaps: voice TTS ~8 s and Hinglish STT 0.30; sync never tried on a real LAN; mutual watchdog stub;
   `Ctrl+Alt+Space` taken on the owner's PC (fallback `Ctrl+Alt+Shift+F11`); light theme plainer than dark.
   Phone side paused until the phone is reconnected.

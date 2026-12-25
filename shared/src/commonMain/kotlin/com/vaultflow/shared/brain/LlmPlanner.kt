@@ -376,13 +376,19 @@ class LlmPlanner(
     val skill: String = SkillRegistry.ASSISTANT,
     /** Slice 8d: user-configured EXTERNAL-local ids per tool (Desk settings), re-read per plan. */
     private val externalIds: () -> Map<String, List<String>> = { emptyMap() },
+    /**
+     * Real-model QA round 4 (#24 took 12 s to fail): wall-clock budget for one whole [plan] call (all attempts).
+     * Each attempt's client timeout is the budget left, so llama.cpp's request is aborted at the deadline.
+     * `null` = no budget (phone / tests); Desk sets [DESK_BUDGET_MS].
+     */
+    private val budgetMs: Long? = null,
 ) : VersionedPlanner {
     override val modelName: String get() = executor.modelName
 
     override val promptTag: String get() = promptSet.tag
 
     override fun withPrompt(set: PlannerPromptSet, temperature: Double?, clock: (() -> Long)?): Planner =
-        LlmPlanner(executor, clock ?: clockNowMs, maxTokens, timeoutMs, set, temperature ?: this.temperature, skill, externalIds)
+        LlmPlanner(executor, clock ?: clockNowMs, maxTokens, timeoutMs, set, temperature ?: this.temperature, skill, externalIds, budgetMs)
 
     /** Messages of the most recent attempt (tests/selftest only; never logged). */
     var lastMessages: List<LlmMessage> = emptyList()
@@ -404,6 +410,11 @@ class LlmPlanner(
             // Real-model QA (#24 took 11 s to fail): retry a bad plan only when the first try was quick, so a failure
             // ends in about 6 s at most.
             if (lastErrors.isNotEmpty() && clockNowMs() - startedMs > RETRY_ONLY_WITHIN_MS) break
+            val left = budgetMs?.let { it - (clockNowMs() - startedMs) }
+            if (left != null && left < MIN_ATTEMPT_MS) {
+                if (lastErrors.isNotEmpty()) break
+                throw PlannerFailure("timeout")
+            }
             lastMessages = messages
             lastAttempts = attempt
             val result = executor.generate(
@@ -412,7 +423,7 @@ class LlmPlanner(
                     grammar = grammar,
                     maxTokens = maxTokens,
                     temperature = temperature,
-                    timeoutMs = timeoutMs,
+                    timeoutMs = if (left != null) minOf(timeoutMs, left) else timeoutMs,
                     requestId = "planner:$attempt",
                 ),
             )
@@ -458,5 +469,14 @@ class LlmPlanner(
 
         /** A parse-error retry runs only if the first attempt finished within this time. */
         const val RETRY_ONLY_WITHIN_MS = 3_000L
+
+        /** Desk: one Ask plan (both attempts) finishes within this, failing safely at the deadline. */
+        const val DESK_BUDGET_MS = 6_000L
+
+        /** Desk: plan JSON token cap (`n_predict`); the longest real plan seen in QA is ~150 tokens. */
+        const val DESK_MAX_TOKENS = 448
+
+        /** An attempt is not started with less than this left in the budget. */
+        const val MIN_ATTEMPT_MS = 1_000L
     }
 }

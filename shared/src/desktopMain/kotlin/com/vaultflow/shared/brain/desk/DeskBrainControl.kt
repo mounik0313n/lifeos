@@ -60,6 +60,8 @@ class DeskBrainControl(
         planner = LlmPlanner(
             executor,
             clock,
+            maxTokens = LlmPlanner.DESK_MAX_TOKENS,
+            budgetMs = LlmPlanner.DESK_BUDGET_MS,
             skill = SkillRegistry.ASSISTANT_DESK,
             externalIds = {
                 listOf(ProcessExternalActions.TOOL_RUN_SCRIPT, ProcessExternalActions.TOOL_OPEN_WORKSPACE)

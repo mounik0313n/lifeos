@@ -157,9 +157,11 @@ class DayReadTools(
                 append(if (isToday) " Free time left today: $free." else " Free time: $free.")
             }
         }
+        // QA round 4 (#10): open tasks and reminders win over plan blocks, and habits come last
+        // (overdue first, then the soonest due, then priority).
         val urgent = overdueEntries.firstOrNull()?.let { "Most urgent: ${it.title} (overdue, was due ${hhmm(it.atMs)})." }
-            ?: next.firstOrNull()?.let { "Most urgent: ${it.title} (${hhmm(it.atMs)})." }
-            ?: if (isToday) upcoming(today.plus(DatePeriod(days = 1)), Long.MIN_VALUE).firstOrNull()?.let { "Nothing urgent today. First thing tomorrow: ${it.title} (${hhmm(it.atMs)})." } else null
+            ?: mostUrgent(next)?.let { "Most urgent: ${it.title} (${hhmm(it.atMs)})." }
+            ?: if (isToday) mostUrgent(upcoming(today.plus(DatePeriod(days = 1)), Long.MIN_VALUE))?.let { "Nothing urgent today. First thing tomorrow: ${it.title} (${hhmm(it.atMs)})." } else null
         val urgentAnswer = (urgent ?: "Nothing urgent.") + " " + answer
 
         val value = mapOf(
@@ -174,9 +176,13 @@ class DayReadTools(
         return ReadToolOutput(TaggedValue(value, outCaps), ToolResult(stepId, "list_day", summary, lines, answer = answer, urgentAnswer = urgentAnswer))
     }
 
-    private class Entry(val atMs: Long, val title: String) {
+    /** [rank]: 0 = open task / reminder, 1 = plan block of an item, 2 = habit block. */
+    private class Entry(val atMs: Long, val title: String, val rank: Int = 0, val priority: Long = 0) {
         fun text(): String = "${hhmmOf(atMs)} $title"
     }
+
+    private fun mostUrgent(entries: List<Entry>): Entry? =
+        entries.minWithOrNull(compareBy<Entry> { it.rank }.thenBy { it.atMs }.thenByDescending { it.priority })
 
     /** Blocks (not yet ended), open tasks due and active reminders of [day] after [afterMs], earliest first, one per title. */
     private fun upcoming(day: LocalDate, afterMs: Long): List<Entry> {
@@ -188,23 +194,27 @@ class DayReadTools(
         for (b in queries.selectActivePlanBlocksForDay(day.toString()).executeAsList()) {
             if (b.end_at <= afterMs) continue
             val src = b.item_id ?: continue
-            val title = if (b.kind == DayPlanService.KIND_HABIT) {
+            val habit = b.kind == DayPlanService.KIND_HABIT
+            val title = if (habit) {
                 habits[src]?.let { safeTitle(it.title, EventCodec.decodeCaps(it.caps)) }
             } else {
                 queries.selectItemById(src).executeAsOneOrNull()?.takeIf { it.deleted == 0L }?.let { safeTitle(it.title, EventCodec.decodeCaps(it.caps)) }
             } ?: continue
-            out += Entry(b.start_at, title)
+            out += Entry(b.start_at, title, rank = if (habit) 2 else 1)
         }
         if (start < toMs) {
             for (t in toolQueries.selectOpenTasksDueBetween(start, toMs).executeAsList()) {
-                out += Entry(t.due_at, safeTitle(t.title, EventCodec.decodeCaps(t.caps)))
+                out += Entry(t.due_at, safeTitle(t.title, EventCodec.decodeCaps(t.caps)), rank = 0, priority = t.priority)
             }
             for (r in toolQueries.selectActiveRemindersBetween(start, toMs).executeAsList()) {
                 val item = r.item_id?.let { queries.selectItemById(it).executeAsOneOrNull() } ?: continue
-                out += Entry(r.fire_at, safeTitle(item.title, EventCodec.decodeCaps(item.caps)))
+                out += Entry(r.fire_at, safeTitle(item.title, EventCodec.decodeCaps(item.caps)), rank = 0, priority = item.priority)
             }
         }
-        return out.sortedBy { it.atMs }.distinctBy { it.title.lowercase() }
+        // One entry per title; when a block and a task share it, the task/reminder rank wins.
+        return out.sortedWith(compareBy<Entry> { it.atMs }.thenBy { it.rank })
+            .groupBy { it.title.lowercase() }.values.map { g -> Entry(g.first().atMs, g.first().title, g.minOf { it.rank }, g.maxOf { it.priority }) }
+            .sortedBy { it.atMs }
     }
 
     private fun safeTitle(title: String, caps: List<CapSource>): String = when {

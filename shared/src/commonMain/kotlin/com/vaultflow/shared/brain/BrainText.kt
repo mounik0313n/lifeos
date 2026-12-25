@@ -186,6 +186,14 @@ object ReplyComposer {
     /** Real-model QA: a plan that ends in planner_failed / static_check_failed still gets an honest, safe reply. */
     const val PLAN_FAILED_REPLY = "I couldn't turn that into a safe plan, so nothing was changed."
 
+    /** QA round 4 (#24): the planner hit its time budget. */
+    const val PLAN_TIMEOUT_REPLY = "That took too long, so I stopped. Nothing was changed."
+
+    /** propose_plan scopes the refusal may name. */
+    val PLAN_SCOPES = setOf("morning", "afternoon", "evening", "day")
+
+    private const val REMINDER_TWIN = "you already have this reminder"
+
     /** Requests asking for the single most urgent thing (answered with [ToolResult.urgentAnswer]). */
     private val URGENT = Regex("""\b(most urgent|urgent|most important|what should i do (first|next|now))\b""", RegexOption.IGNORE_CASE)
 
@@ -219,11 +227,36 @@ object ReplyComposer {
             val asked = effects.any { it.decision == "asked" }
             val rejected = effects.filter { it.decision == "gate_reject" }
             if (done.isNotEmpty()) lines += "Done: " + done.joinToString("; ") + "."
-            for (x in existing) lines += x.replaceFirstChar { it.uppercase() } + "."
+            // QA round 4 (#3): an existing item + its existing reminder are said once ("… 17:00 with a reminder.").
+            val itemTwin = existing.firstOrNull { !it.startsWith(REMINDER_TWIN) }
+            val reminderTwins = existing.filter { it.startsWith(REMINDER_TWIN) }
+            val merged = if (itemTwin != null && reminderTwins.isNotEmpty()) {
+                existing.filterNot { it.startsWith(REMINDER_TWIN) }.map { if (it == itemTwin) "$it with a reminder" else it }
+            } else {
+                existing
+            }
+            for (x in merged) lines += x.replaceFirstChar { it.uppercase() } + "."
             if (queued.isNotEmpty()) lines += "Waiting for your approval below: " + queued.joinToString("; ") + "."
             if (asked) lines += "I wasn't sure which item you meant, so I asked below. Nothing was changed yet."
             val nothingHappened = done.isEmpty() && queued.isEmpty() && !asked
+            var saidNothingChanged = itemTwin != null && reminderTwins.isNotEmpty() // the merged sentence says it all
             for (r in rejected) {
+                // QA round 4 (#4): plain refusal naming what the owner asked for (request words, USER text only).
+                if (r.code == "target_mismatch" && r.tool == "move_block" && r.describe.isNotBlank() && r.describe.split(' ').size <= 3) {
+                    lines += "I couldn't find a ${r.describe} block today; nothing was changed. Want me to add one?"
+                    saidNothingChanged = true
+                    continue
+                }
+                if (r.code == "target_mismatch" && r.describe.isNotBlank() && r.describe.split(' ').size <= 3) {
+                    lines += "I couldn't ${verb(r.tool)}: I couldn't find \"${r.describe}\" in your items."
+                    continue
+                }
+                // QA round 4 (#2): nothing left to plan today → offer tomorrow.
+                if (r.code == "nothing_to_plan" && r.tool == "propose_plan") {
+                    lines += "Nothing left to plan " + (if (r.describe.isNotBlank()) "this ${r.describe}" else "today") + ". Plan tomorrow instead?"
+                    saidNothingChanged = true
+                    continue
+                }
                 if (r.code.startsWith("duplicate_reminder")) {
                     val at = r.code.substringAfter('@', "").toLongOrNull()
                     lines += "You already have this reminder" + (at?.let { " (" + format(it, nowMs) + ")" } ?: "") + "."
@@ -233,7 +266,7 @@ object ReplyComposer {
                 lines += "I couldn't ${verb(r.tool)}: ${reason(r.code)}."
             }
             for (d in denied) lines += "Blocked ${verb(d.tool)}: it was driven by untrusted content."
-            if (nothingHappened) lines += "Nothing was changed."
+            if (nothingHappened && !saidNothingChanged) lines += "Nothing was changed."
         }
         if (untrustedSeen) lines += PHISHING_WARNING
         return lines.joinToString(" ").take(StaticPlanChecker.MAX_REPLY_CHARS * 2).ifBlank { null }
