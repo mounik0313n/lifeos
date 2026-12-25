@@ -1,4 +1,4 @@
-# dependency baseline written by final-audit.ps1 on 2026-12-25 at 93ef45b (163 components)
+# dependency baseline written by final-audit.ps1 on 2026-12-25 at 4f66600 (164 components)
 androidx.activity:activity:1.13.1
 androidx.activity:activity-compose:1.13.1
 androidx.activity:activity-ktx:1.13.1
@@ -100,6 +100,7 @@ app.cash.sqldelight:jdbc-driver:2.4.1
 app.cash.sqldelight:runtime-jvm:2.4.1
 app.cash.sqldelight:sqlite-driver:2.4.1
 com.google.guava:listenablefuture:1.0
+com.google.zxing:core:3.5.4
 io.github.willena:sqlite-jdbc:3.53.4.0
 net.java.dev.jna:jna:5.19.1
 net.java.dev.jna:jna-platform:5.19.1
