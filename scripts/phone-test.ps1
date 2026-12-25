@@ -1,13 +1,15 @@
 <#
 .SYNOPSIS
   Automated VaultFlow CORE phone test harness (DEBUG build on OnePlus 13).
-  Prints a PASS/FAIL summary table and saves docs/phone-results/<date>.md.
+  Prints a PASS/FAIL/MANUAL/SKIP summary table and saves docs/phone-results/<date>.md.
 
 .USAGE
   powershell -ExecutionPolicy Bypass -File scripts/phone-test.ps1
 #>
 param(
-    [switch]$SkipReboot
+    [switch]$SkipReboot,
+    [string]$ResultsDir = "",
+    [string]$JsonOut = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -29,21 +31,35 @@ if (-not $AdbCmd) {
 
 $Pkg = "com.vaultflow.core"
 $MainActivity = "$Pkg/.MainActivity"
+$TileComponent = "$Pkg/.CaptureTileService"
 $Results = New-Object System.Collections.Generic.List[object]
+$ScriptCreatedReminders = New-Object System.Collections.Generic.List[object]
 $DateStamp = (Get-Date).ToString("yyyy-MM-dd")
-$OutDir = "docs/phone-results"
-$OutFile = "$OutDir/$DateStamp.md"
+$OutDir = if ($ResultsDir) { $ResultsDir } else { "docs/phone-results" }
+$ShotDir = Join-Path $OutDir $DateStamp
+$OutFile = Join-Path $OutDir "$DateStamp.md"
+New-Item -ItemType Directory -Force -Path $ShotDir | Out-Null
 
 function Add-Result($Name, $Status, $Detail) {
     $Results.Add([PSCustomObject]@{ Check = $Name; Status = $Status; Detail = $Detail })
-    $color = if ($Status -eq "PASS") { "Green" } elseif ($Status -eq "SKIP") { "Yellow" } else { "Red" }
+    $color = switch ($Status) {
+        "PASS"   { "Green" }
+        "MANUAL" { "Magenta" }
+        "SKIP"   { "Yellow" }
+        default  { "Red" }
+    }
     Write-Host ("[{0}] {1} - {2}" -f $Status, $Name, $Detail) -ForegroundColor $color
+}
+
+function Save-Screenshot($FileName) {
+    $target = Join-Path $ShotDir $FileName
+    cmd /c "adb exec-out screencap -p > `"$target`"" 2>$null
+    return (Test-Path $target)
 }
 
 function Get-UiDump {
     adb shell uiautomator dump /sdcard/vf_ui.xml *> $null
-    $xml = (adb shell cat /sdcard/vf_ui.xml 2>$null) -join "`n"
-    return $xml
+    return (adb shell cat /sdcard/vf_ui.xml 2>$null) -join "`n"
 }
 
 function Get-NodeBounds($Xml, $Pattern) {
@@ -124,12 +140,8 @@ function Get-RemindersDump {
     return $list
 }
 
-$ScriptCreatedReminders = New-Object System.Collections.Generic.List[object]
-
 function Track-Reminder($Rem) {
-    if ($null -ne $Rem) {
-        $ScriptCreatedReminders.Add($Rem) | Out-Null
-    }
+    if ($null -ne $Rem) { $ScriptCreatedReminders.Add($Rem) | Out-Null }
 }
 
 function Is-KeyguardLocked {
@@ -149,6 +161,9 @@ function Wake-And-Unlock {
 function Restore-And-Cleanup {
     try { adb shell dumpsys deviceidle unforce *> $null } catch {}
     try { adb shell dumpsys battery reset *> $null } catch {}
+    try { adb shell cmd deviceidle whitelist -$Pkg *> $null } catch {}
+    try { adb shell cmd appops set $Pkg RUN_ANY_IN_BACKGROUND default *> $null } catch {}
+    try { adb shell cmd statusbar remove-tile $TileComponent *> $null } catch {}
     try { adb shell input keyevent KEYCODE_WAKEUP *> $null } catch {}
     try {
         $idsCsv = ($ScriptCreatedReminders | ForEach-Object { $_.Id } | Select-Object -Unique) -join ","
@@ -162,7 +177,56 @@ function Restore-And-Cleanup {
     } catch {}
 }
 
-# 1. Device, unlock, install, INTERNET check
+function Run-DozeModeTest($ModeLabel, $SetupCmd, $TeardownCmd) {
+    Wake-And-Unlock
+    Broadcast-Debug "com.vaultflow.core.debug.CANCEL_NOTIFICATIONS"
+    $beforeIds = @((Get-RemindersDump) | ForEach-Object { $_.Id })
+    Submit-CaptureText "vf doze $ModeLabel in 2 minutes"
+    Start-Sleep -Milliseconds 500
+    $rem = (Get-RemindersDump) | Where-Object { $beforeIds -notcontains $_.Id -and $_.Cancelled -eq 0 } | Select-Object -First 1
+    if ($null -eq $rem) {
+        Add-Result "Doze fire ($ModeLabel)" "FAIL" "No reminder created"
+        return
+    }
+    Track-Reminder $rem
+    try {
+        if ($SetupCmd) { & $SetupCmd }
+        adb shell input keyevent KEYCODE_SLEEP | Out-Null
+        adb shell dumpsys battery unplug | Out-Null
+        adb shell dumpsys deviceidle force-idle | Out-Null
+        Start-Sleep -Seconds 2
+        $deepState = (adb shell dumpsys deviceidle get deep 2>$null).Trim()
+        if ($deepState -ne "IDLE") {
+            Add-Result "Doze fire ($ModeLabel)" "FAIL" "Expected deep=IDLE, got '$deepState'"
+            return
+        }
+        $deadline = [datetimeoffset]::FromUnixTimeMilliseconds($rem.FireAt + 60000).UtcDateTime
+        $firedOk = $false
+        $firedAtMs = 0L
+        while ((Get-Date).ToUniversalTime() -lt $deadline) {
+            Start-Sleep -Seconds 10
+            $cur = (Get-RemindersDump) | Where-Object { $_.Id -eq $rem.Id } | Select-Object -First 1
+            if ($null -ne $cur -and $cur.Fired -gt 0L -and $cur.Fired -le ($rem.FireAt + 60000)) {
+                $firedOk = $true
+                $firedAtMs = $cur.Fired
+                break
+            }
+        }
+        $delaySec = if ($firedAtMs -gt 0) { [math]::Round(($firedAtMs - $rem.FireAt) / 1000.0, 1) } else { -1 }
+        if ($ModeLabel -eq "default" -and $firedOk) {
+            Save-Screenshot "reminder_notif.png" | Out-Null
+        }
+        Add-Result "Doze fire ($ModeLabel)" ($(if ($firedOk) { "PASS" } else { "FAIL" })) "id=$($rem.Id) deep=$deepState delay=${delaySec}s"
+    } finally {
+        adb shell dumpsys deviceidle unforce *> $null
+        adb shell dumpsys battery reset *> $null
+        if ($TeardownCmd) { & $TeardownCmd }
+        adb shell input keyevent KEYCODE_WAKEUP *> $null
+        Start-Sleep -Milliseconds 500
+    }
+}
+
+# 1. Device, unlock, install, INTERNET, POST_NOTIFICATIONS
 $devs = (adb devices) -join "`n"
 if ($devs -notmatch "\tdevice(\r|\n|$)") {
     Add-Result "Device connected" "FAIL" "No authorized adb device found"
@@ -192,7 +256,7 @@ if ($pkgDump -match "android\.permission\.INTERNET") {
 Add-Result "No INTERNET permission" "PASS" "No INTERNET in dumpsys package"
 
 if ($pkgDump -notmatch "android\.permission\.POST_NOTIFICATIONS:\s*granted=true") {
-    Add-Result "POST_NOTIFICATIONS granted" "FAIL" "Grant notification permission in Settings (or open app and Allow) before running"
+    Add-Result "POST_NOTIFICATIONS granted" "FAIL" "Grant notification permission before running"
     exit 1
 }
 Add-Result "POST_NOTIFICATIONS granted" "PASS" "granted=true"
@@ -206,22 +270,14 @@ try {
     adb shell am start -n $MainActivity -a android.intent.action.SEND --es android.intent.extra.TEXT "spoofed cold" | Out-Null
     Start-Sleep -Milliseconds 1200
     $spoofColdXml = Get-UiDump
-    if ($spoofColdXml -match "spoofed cold") {
-        Add-Result "Spoof test (cold)" "FAIL" "Spoofed text appeared in UI"
-    } else {
-        Add-Result "Spoof test (cold)" "PASS" "Ignored ACTION_SEND text extra"
-    }
+    Add-Result "Spoof test (cold)" ($(if ($spoofColdXml -match "spoofed cold") { "FAIL" } else { "PASS" })) "Ignored ACTION_SEND text extra"
 
     adb shell am start -n $MainActivity -a android.intent.action.SEND --es android.intent.extra.TEXT "spoofed warm" | Out-Null
     Start-Sleep -Milliseconds 800
     $spoofWarmXml = Get-UiDump
-    if ($spoofWarmXml -match "spoofed warm") {
-        Add-Result "Spoof test (warm)" "FAIL" "Spoofed text appeared in UI"
-    } else {
-        Add-Result "Spoof test (warm)" "PASS" "Ignored ACTION_SEND text extra"
-    }
+    Add-Result "Spoof test (warm)" ($(if ($spoofWarmXml -match "spoofed warm") { "FAIL" } else { "PASS" })) "Ignored ACTION_SEND text extra"
 
-    # 3. Cold/Warm start timings (3 each via am start -W)
+    # 3. Cold/Warm start timings (3 each, TotalTime only)
     $coldMs = @()
     for ($i = 1; $i -le 3; $i++) {
         adb shell am force-stop $Pkg | Out-Null
@@ -247,7 +303,48 @@ try {
     Add-Result "Cold start (am start -W, 3x)" ($(if ($coldMed -gt 0 -and $coldMed -lt 1000) { "PASS" } else { "FAIL" })) "median=${coldMed}ms [$($coldMs -join ',')]"
     Add-Result "Warm start (am start -W, 3x)" ($(if ($warmMed -gt 0 -and $warmMed -lt 300) { "PASS" } else { "FAIL" })) "median=${warmMed}ms [$($warmMs -join ',')]"
 
-    # 4. 20 captures + reliable ring-buffer latency
+    # 4. QS Tile test (add -> click -> verify focus -> remove)
+    try {
+        adb shell input keyevent KEYCODE_HOME | Out-Null
+        adb shell cmd statusbar add-tile $TileComponent | Out-Null
+        Start-Sleep -Milliseconds 400
+        adb shell cmd statusbar click-tile $TileComponent | Out-Null
+        $tileXml = Wait-ForCaptureFieldFocus 8
+        $tileOk = ($null -ne $tileXml) -and ($tileXml -match 'class="android\.widget\.EditText"[^>]*focused="true"')
+        Add-Result "QS tile capture focus" ($(if ($tileOk) { "PASS" } else { "FAIL" })) ($(if ($tileOk) { "Tile opened app and focused input" } else { "Tile click did not focus EditText" }))
+    } finally {
+        adb shell cmd statusbar remove-tile $TileComponent *> $null
+    }
+
+    # 5. Widget on-device check (if placed, tap twice; else MANUAL — never PASS)
+    $appWidgetDump = (adb shell dumpsys appwidget 2>$null) -join "`n"
+    if ($appWidgetDump -match "com\.vaultflow\.core/.CaptureWidgetReceiver") {
+        Broadcast-Debug "com.vaultflow.core.debug.CLEAR_LATENCY"
+        $wTimes = @()
+        for ($t = 1; $t -le 2; $t++) {
+            adb shell input keyevent KEYCODE_HOME | Out-Null
+            Start-Sleep -Milliseconds 500
+            $homeXml = Get-UiDump
+            $wPt = Get-NodeBounds $homeXml 'text="\+ Capture"'
+            if ($null -ne $wPt) {
+                adb shell input tap $wPt.X $wPt.Y | Out-Null
+                Start-Sleep -Milliseconds 800
+            }
+        }
+        adb logcat -c | Out-Null
+        Broadcast-Debug "com.vaultflow.core.debug.DUMP_LATENCY"
+        $wLog = (adb logcat -d -s VF_DEBUG:I) -join "`n"
+        foreach ($m in [regex]::Matches($wLog, "LAT kind=TAP_TO_INPUT source=widget.*?ms=([\d\.]+)")) {
+            $wTimes += [double]$m.Groups[1].Value
+        }
+        $wOk = $wTimes.Count -ge 2
+        Add-Result "Widget tap (fresh TAP_TO_INPUT)" ($(if ($wOk) { "PASS" } else { "FAIL" })) "samples=$($wTimes.Count) [$($wTimes -join ',')]"
+    } else {
+        Add-Result "Widget tap (fresh TAP_TO_INPUT)" "MANUAL" "MANUAL: place VaultFlow Capture widget once on home screen"
+    }
+
+    # 6. 20 captures + reliable ring-buffer latency + Now/Inbox screenshots
+    adb shell am start -n $MainActivity | Out-Null
     Broadcast-Debug "com.vaultflow.core.debug.CLEAR_LATENCY"
     $capturedOk = 0
     for ($i = 1; $i -le 20; $i++) {
@@ -255,10 +352,20 @@ try {
         $capturedOk++
     }
     Start-Sleep -Milliseconds 500
+    Save-Screenshot "now.png" | Out-Null
+    $uiNow = Get-UiDump
+    $inboxPt = Get-NodeBounds $uiNow 'text="Inbox'
+    if ($null -ne $inboxPt) {
+        adb shell input tap $inboxPt.X $inboxPt.Y | Out-Null
+        Start-Sleep -Milliseconds 400
+    }
+    Save-Screenshot "inbox.png" | Out-Null
+    $nowPt = Get-NodeBounds (Get-UiDump) 'text="Now'
+    if ($null -ne $nowPt) { adb shell input tap $nowPt.X $nowPt.Y | Out-Null }
+
     adb logcat -c | Out-Null
     Broadcast-Debug "com.vaultflow.core.debug.DUMP_LATENCY"
     $dbgLog = (adb logcat -d -s VF_DEBUG:I) -join "`n"
-
     $latSamples = @()
     foreach ($m in [regex]::Matches($dbgLog, "LAT kind=SUBMIT_TO_ROW.*?ms=([\d\.]+)")) {
         $latSamples += [double]$m.Groups[1].Value
@@ -268,7 +375,7 @@ try {
     Add-Result "20 captures saved" ($(if ($capturedOk -eq 20) { "PASS" } else { "FAIL" })) "$capturedOk/20 submitted"
     Add-Result "SUBMIT_TO_ROW latency" ($(if ($latSamples.Count -ge 20 -and $med -lt 300 -and $p95 -lt 300) { "PASS" } else { "FAIL" })) "samples=$($latSamples.Count) median=${med}ms p95=${p95}ms"
 
-    # 5. Reminder DateParser E2E correctness (4/4 exact, expectation computed at each submit time)
+    # 7. Reminder DateParser E2E (4/4 exact UTC math)
     $phraseSpecs = @(
         @{ Text = "vf test in 2 minutes"; Calc = { param($t) $t.AddMinutes(2) }; TolSec = 90 },
         @{ Text = "vf test kal 5 baje"; Calc = { param($t) $t.Date.AddDays(1).AddHours(17) }; TolSec = 60 },
@@ -292,63 +399,21 @@ try {
         } else {
             Track-Reminder $newRem
             $diffSec = [math]::Abs(($newRem.FireAt - $expectUtcMs) / 1000.0)
-            $ok = $diffSec -le $spec.TolSec
-            if ($ok) { $e2eMatched++ }
+            if ($diffSec -le $spec.TolSec) { $e2eMatched++ }
             $e2eDetails += "'$($spec.Text)': exp=$($expectIst.ToString('dd/MM HH:mm')) act=$($newRem.Ist) diff=$([math]::Round($diffSec))s"
         }
     }
     Add-Result "Reminder DateParser E2E (4/4)" ($(if ($e2eMatched -eq 4) { "PASS" } else { "FAIL" })) "$e2eMatched/4 | $($e2eDetails -join '; ')"
 
-    # 6. Forced Doze fire (SPECIFIC reminder id, cleared notifs, locked screen, deep IDLE verified)
-    Broadcast-Debug "com.vaultflow.core.debug.CANCEL_NOTIFICATIONS"
-    $beforeDozeIds = @((Get-RemindersDump) | ForEach-Object { $_.Id })
-    Submit-CaptureText "vf doze check in 2 minutes"
-    Start-Sleep -Milliseconds 500
-    $dozeRem = (Get-RemindersDump) | Where-Object { $beforeDozeIds -notcontains $_.Id -and $_.Cancelled -eq 0 } | Select-Object -First 1
-    Track-Reminder $dozeRem
-    if ($null -eq $dozeRem) {
-        Add-Result "Forced Doze fire" "FAIL" "No reminder created for 'vf doze check in 2 minutes'"
-    } else {
-        try {
-            adb shell input keyevent KEYCODE_SLEEP | Out-Null
-            adb shell dumpsys battery unplug | Out-Null
-            adb shell dumpsys deviceidle force-idle | Out-Null
-            Start-Sleep -Seconds 2
-            $deepState = (adb shell dumpsys deviceidle get deep 2>$null).Trim()
-            if ($deepState -ne "IDLE") {
-                Add-Result "Forced Doze fire" "FAIL" "Expected deviceidle deep=IDLE, got '$deepState'"
-            } else {
-                $waitDeadline = [datetimeoffset]::FromUnixTimeMilliseconds($dozeRem.FireAt + 60000).UtcDateTime
-                $firedOk = $false
-                $firedAtMs = 0L
-                while ((Get-Date).ToUniversalTime() -lt $waitDeadline) {
-                    Start-Sleep -Seconds 10
-                    $cur = (Get-RemindersDump) | Where-Object { $_.Id -eq $dozeRem.Id } | Select-Object -First 1
-                    if ($null -ne $cur -and $cur.Fired -gt 0L -and $cur.Fired -le ($dozeRem.FireAt + 60000)) {
-                        $firedOk = $true
-                        $firedAtMs = $cur.Fired
-                        break
-                    }
-                }
-                $delaySec = if ($firedAtMs -gt 0) { [math]::Round(($firedAtMs - $dozeRem.FireAt) / 1000.0, 1) } else { -1 }
-                Add-Result "Forced Doze fire" ($(if ($firedOk) { "PASS" } else { "FAIL" })) "id=$($dozeRem.Id) deep=$deepState delay=${delaySec}s"
-            }
-        } finally {
-            adb shell dumpsys deviceidle unforce *> $null
-            adb shell dumpsys battery reset *> $null
-            adb shell input keyevent KEYCODE_WAKEUP *> $null
-            Start-Sleep -Milliseconds 500
-        }
-    }
+    # 8. Forced Doze reminder tests in 3 battery modes
+    Run-DozeModeTest "default" $null $null
+    Run-DozeModeTest "unoptimized" { adb shell cmd deviceidle whitelist +$Pkg *> $null } { adb shell cmd deviceidle whitelist -$Pkg *> $null }
+    Run-DozeModeTest "restricted" { adb shell cmd appops set $Pkg RUN_ANY_IN_BACKGROUND ignore *> $null } { adb shell cmd appops set $Pkg RUN_ANY_IN_BACKGROUND default *> $null }
 
-    # 7. Reboot survival + missed reminder (SPECIFIC reminder ids)
+    # 9. Reboot direct-boot LOCKED fire + UNLOCKED reconcile + missed reminder
     if (-not $SkipReboot) {
         Wake-And-Unlock
         Broadcast-Debug "com.vaultflow.core.debug.CANCEL_NOTIFICATIONS"
-        $preRebootIds = @((Get-RemindersDump) | ForEach-Object { $_.Id })
-
-        Submit-CaptureText "vf survival check in 5 minutes"
-        Start-Sleep -Milliseconds 400
         $preLockedIds = @((Get-RemindersDump) | ForEach-Object { $_.Id })
         Submit-CaptureText "vf locked fire in 2 minutes"
         Start-Sleep -Milliseconds 400
@@ -371,7 +436,6 @@ try {
         }
         Start-Sleep -Seconds 5
 
-        # Path A: LOCKED direct-boot FIRING check (generic notification while mKeyguardShowing=true)
         $lockedStill = Is-KeyguardLocked
         $lockedNotifOk = $false
         if ($null -ne $lockedRem) {
@@ -393,30 +457,27 @@ try {
             Start-Sleep -Seconds 5
         }
 
-        # Path B: UNLOCKED reconcile + missed-reminder notification
         adb shell am broadcast -a android.intent.action.USER_UNLOCKED -p $Pkg | Out-Null
         Start-Sleep -Seconds 8
         $postRems = Get-RemindersDump
-
         $postLocked = if ($null -ne $lockedRem) { $postRems | Where-Object { $_.Id -eq $lockedRem.Id } | Select-Object -First 1 } else { $null }
-        $lockedDupMissed = (adb shell dumpsys notification --noredact | Select-String "Missed VaultFlow reminder") -join "`n"
         $reconcileOk = ($null -ne $postLocked) -and ($postLocked.Fired -gt 0L)
         Add-Result "Reboot locked fire reconciled" ($(if ($reconcileOk) { "PASS" } else { "FAIL" })) ($(if ($null -ne $postLocked) { "id=$($lockedRem.Id) fired=$($postLocked.Fired)" } else { "missing locked reminder" }))
 
+        $missedNotif = (adb shell dumpsys notification --noredact | Select-String "Missed VaultFlow reminder") -join "`n"
         $postMissed = if ($null -ne $missedRem) { $postRems | Where-Object { $_.Id -eq $missedRem.Id } | Select-Object -First 1 } else { $null }
-        $missedOk = ($null -ne $postMissed) -and ($postMissed.Fired -gt 0L) -and ($lockedDupMissed -match "Missed VaultFlow reminder")
-        Add-Result "Reboot missed reminder (UNLOCKED)" ($(if ($missedOk) { "PASS" } else { "FAIL" })) ($(if ($null -ne $postMissed) { "id=$($missedRem.Id) fired=$($postMissed.Fired) notif=$($lockedDupMissed -match 'Missed')" } else { "missing missed reminder" }))
+        $missedOk = ($null -ne $postMissed) -and ($postMissed.Fired -gt 0L) -and ($missedNotif -match "Missed VaultFlow reminder")
+        Add-Result "Reboot missed reminder (UNLOCKED)" ($(if ($missedOk) { "PASS" } else { "FAIL" })) ($(if ($null -ne $postMissed) { "id=$($missedRem.Id) fired=$($postMissed.Fired) notif=$($missedNotif -match 'Missed')" } else { "missing missed reminder" }))
     } else {
         Add-Result "Reboot LOCKED fire (generic notif)" "SKIP" "-SkipReboot passed"
         Add-Result "Reboot locked fire reconciled" "SKIP" "-SkipReboot passed"
         Add-Result "Reboot missed reminder (UNLOCKED)" "SKIP" "-SkipReboot passed"
     }
 
-    # 8. StrictMode check
+    # 10. StrictMode check
     $strict = (adb logcat -d | Select-String "StrictMode" | Select-String "vaultflow") -join "`n"
     Add-Result "StrictMode (no VF violations)" ($(if ([string]::IsNullOrWhiteSpace($strict)) { "PASS" } else { "FAIL" })) ($(if ([string]::IsNullOrWhiteSpace($strict)) { "0 VaultFlow violations" } else { "Violations found" }))
 } finally {
-    # Always cancel test reminders & notifications and verify no test alarms remain
     Restore-And-Cleanup
     $createdIds = @($ScriptCreatedReminders | ForEach-Object { $_.Id } | Select-Object -Unique)
     $createdCodes = @($ScriptCreatedReminders | ForEach-Object { $_.ReqCode } | Select-Object -Unique)
@@ -424,30 +485,40 @@ try {
     $alarmDumpFinal = (adb shell dumpsys alarm | Select-String $Pkg) -join "`n"
     $leftCodes = @($createdCodes | Where-Object { $_ -and $alarmDumpFinal -match $_ })
     if ($leftover.Count -gt 0 -or $leftCodes.Count -gt 0) {
-        Write-Host "!!! WARNING: TEST ALARMS STILL ACTIVE — CANCEL MANUALLY OR UNINSTALL/REINSTALL (OnePlus blocks pm clear) !!!" -ForegroundColor Red
+        Write-Host "!!! WARNING: TEST ALARMS STILL ACTIVE - CANCEL MANUALLY OR UNINSTALL/REINSTALL (OnePlus blocks pm clear) !!!" -ForegroundColor Red
         foreach ($l in $leftover) { Write-Host "  LEFTOVER: id=$($l.Id) reqCode=$($l.ReqCode) ist=$($l.Ist)" -ForegroundColor Red }
     }
     Add-Result "Test reminder cleanup" ($(if ($leftover.Count -eq 0 -and $leftCodes.Count -eq 0) { "PASS" } else { "FAIL" })) "active_left=$($leftover.Count) alarm_codes_left=$($leftCodes.Count)"
 }
 
-# Save report + print summary
-New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+if ($JsonOut) {
+    $Results | ConvertTo-Json -Depth 4 | Set-Content -Path $JsonOut -Encoding UTF8
+}
+
+$manualItems = @($Results | Where-Object { $_.Status -eq "MANUAL" })
 $lines = @(
     "# Phone Test Results - $DateStamp",
     "",
     "| Check | Status | Detail |",
     "|---|---|---|"
 )
-foreach ($r in $Results) {
-    $lines += "| $($r.Check) | $($r.Status) | $($r.Detail) |"
-}
+foreach ($r in $Results) { $lines += "| $($r.Check) | $($r.Status) | $($r.Detail) |" }
 $lines += ""
-$lines += "## Manual-Only Checks"
-$lines += "- Add **VaultFlow Capture** widget to home screen, tap twice, verify VF_CAPTURE_LAT TAP_TO_INPUT shows distinct timestamps."
-$lines += "- Add **Capture** QS tile to Quick Settings and tap it."
-$lines += "- Toggle OnePlus battery optimization ON vs OFF and verify reminder firing."
+$lines += "Screenshots: ``$ShotDir``"
+$lines += ""
+$lines += "## Manual Items Required"
+if ($manualItems.Count -eq 0) {
+    $lines += "- None"
+} else {
+    foreach ($m in $manualItems) { $lines += "- **$($m.Check):** $($m.Detail)" }
+}
 $lines | Set-Content -Path $OutFile -Encoding UTF8
 
+$p = ($Results | Where-Object { $_.Status -eq "PASS" }).Count
+$f = ($Results | Where-Object { $_.Status -eq "FAIL" }).Count
+$mn = $manualItems.Count
+$s = ($Results | Where-Object { $_.Status -eq "SKIP" }).Count
 Write-Host ""
 $Results | Format-Table -AutoSize
+Write-Host "Summary: PASS=$p FAIL=$f MANUAL=$mn SKIP=$s"
 Write-Host "Saved report to $OutFile"

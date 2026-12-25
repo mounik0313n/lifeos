@@ -133,7 +133,7 @@ DONE WHEN: planner inputs exist and are editable on phone + desk.
 ## Slice 5b — Day planner (§8)
 Depends on 5a. Free slots, scoring, hard constraints, greedy + deterministic local search (seed=date),
 "Not today" with reasons. Plan screen: timeline, drag, lock. Re-plan triggers.
-DONE WHEN: ≥ 10 golden-day tests pass; invariants: no overlaps, deadlines respected.
+DONE WHEN: ≥ 10 golden-day tests pass; invariants: no overlaps, deadlines respected; `scripts/test-all.ps1` stop-point report saved.
 
 ## Slice 6 — Desk + work sensor (§10, §17, §18)
 Configurable hotkey command bar (default `Ctrl+Alt+Space`); JNA pinned for window/hotkey access.
@@ -151,7 +151,7 @@ permission in CORE.
 clock-skew quarantine (>24h) tested.
 Desk listener on LAN interface only. Peer state in `local_sync_peers`.
 DONE WHEN: Noise vectors pass; simulated two-node test with drops/duplicates/reorder/partitions and
-skewed clocks converges/quarantines; item created on phone appears on Desk.
+skewed clocks converges/quarantines; item created on phone appears on Desk; `scripts/test-all.ps1` two-device LAN sync stop-point report saved.
 
 ## Slice 8a — Model installer + LlmExecutor (§1, §3.1)
 Model installer (LINK download or SAF pick, SHA-256 vs `models.json`).

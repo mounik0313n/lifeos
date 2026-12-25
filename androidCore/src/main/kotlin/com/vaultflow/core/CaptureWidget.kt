@@ -47,12 +47,23 @@ class OpenCaptureAction : ActionCallback {
         glanceId: GlanceId,
         parameters: ActionParameters,
     ) {
-        val tapNs = SystemClock.elapsedRealtimeNanos()
+        val extras = LaunchIntentSanitizer.buildOpenCaptureExtras("widget") {
+            SystemClock.elapsedRealtimeNanos()
+        }
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            putExtra(LaunchIntentSanitizer.EXTRA_OPEN_CAPTURE, true)
-            putExtra(LaunchIntentSanitizer.EXTRA_SOURCE, "widget")
-            putExtra(LaunchIntentSanitizer.EXTRA_TAP_START_NS, tapNs)
+            putExtra(
+                LaunchIntentSanitizer.EXTRA_OPEN_CAPTURE,
+                extras[LaunchIntentSanitizer.EXTRA_OPEN_CAPTURE] as Boolean,
+            )
+            putExtra(
+                LaunchIntentSanitizer.EXTRA_SOURCE,
+                extras[LaunchIntentSanitizer.EXTRA_SOURCE] as String,
+            )
+            putExtra(
+                LaunchIntentSanitizer.EXTRA_TAP_START_NS,
+                extras[LaunchIntentSanitizer.EXTRA_TAP_START_NS] as Long,
+            )
         }
         context.startActivity(intent)
     }

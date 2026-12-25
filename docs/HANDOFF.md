@@ -84,6 +84,7 @@ and life. Runs only on the owner's devices: OnePlus 13 (Android), Windows laptop
 - `iOS` app shell is **blocked: needs macOS**.
 - Direct boot (Slice 3+4): `DirectBootReceiver`, `ReminderReceiver`, and `ReminderActionReceiver` are `directBootAware="true"`. While locked, `DirectBootAlarmStore` (device-protected storage, IDs/times/codes/actions only — NO titles/content) lets alarms re-arm and fire with **generic notifications by design** (titles stay encrypted until unlock). Fires and Done/Snooze actions pressed while locked are queued and reconciled once via `DirectBootReconciler` on unlock (`USER_UNLOCKED`/`BOOT_COMPLETED`), before `rearmAll()`.
 - OnePlus 13 blocks `adb shell pm clear`; use uninstall/reinstall when a clean app wipe is needed.
+- Full test automation: `powershell -ExecutionPolicy Bypass -File scripts/test-all.ps1` runs `check --rerun-tasks`, Desk `--selftest`, `scripts/phone-test.ps1`, and writes `docs/test-results/<date>.md` (stop points: end of 5a+5b, end of 7).
 
 ## 7. Decision log (append-only, newest last)
 - 2026-12-24 — Chose KMP over Flutter/RN: deep Android system integration, one language,

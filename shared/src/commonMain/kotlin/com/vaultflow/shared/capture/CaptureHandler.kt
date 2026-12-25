@@ -133,4 +133,11 @@ object LaunchIntentSanitizer {
         }
         return openCaptureFlag
     }
+
+    /** Builds minimal launch extras for widget/tile taps — never includes capture text. */
+    fun buildOpenCaptureExtras(source: String, nowNs: () -> Long): Map<String, Any> = mapOf(
+        EXTRA_OPEN_CAPTURE to true,
+        EXTRA_SOURCE to source,
+        EXTRA_TAP_START_NS to nowNs(),
+    )
 }
