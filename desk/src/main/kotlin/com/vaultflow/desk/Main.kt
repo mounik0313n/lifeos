@@ -77,6 +77,8 @@ private fun runSelfTest(profileDir: File, phase: Int): Int {
             }
             3 -> runBlocking { planSelfTestPhase3(db, nodeId) }
             4 -> planSelfTestPhase4(db)
+            5 -> runBlocking { goalsSelfTestPhase5(db, nodeId) } // Slice 5a (GoalsSelfTest.kt)
+            6 -> goalsSelfTestPhase6(db)
             else -> {
                 println("DESK_SELFTEST=FAIL unknown phase=$phase")
                 1
@@ -114,8 +116,10 @@ private suspend fun planSelfTestPhase3(db: VaultFlowDatabase, nodeId: String): I
 /** Phase 4 (fresh process): the locked block survived reopen and a re-plan did not move it. */
 private fun planSelfTestPhase4(db: VaultFlowDatabase): Int {
     val day = DayPlanService.istDay(selfTestPlanClockMs())
+    // Plan events carry item ids only (provenance audit fix): find the block via its item.
+    val itemIds = db.vaultFlowQueries.selectActiveItems().executeAsList().filter { it.title == PLAN_SELFTEST_TITLE }.map { it.id }.toSet()
     val before = db.vaultFlowQueries.selectActivePlanBlocksForDay(day).executeAsList()
-        .firstOrNull { it.title == PLAN_SELFTEST_TITLE }
+        .firstOrNull { it.item_id in itemIds }
     val ok = before != null && before.locked == 1L &&
         db.vaultFlowQueries.selectPlanDay(day).executeAsOneOrNull() != null
     println("DESK_SELFTEST_PLAN_PHASE4=${if (ok) "PASS" else "FAIL"} block=${before?.id} locked=${before?.locked}")

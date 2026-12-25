@@ -6,12 +6,14 @@ import com.vaultflow.shared.engines.DayProfile
 import com.vaultflow.shared.engines.EnergyCheckin
 import com.vaultflow.shared.engines.FixedEvent
 import com.vaultflow.shared.engines.PlannedBlock
+import com.vaultflow.shared.engines.PlanningHabit
 import com.vaultflow.shared.events.CheckinRecordedPayload
 import com.vaultflow.shared.events.EventCodec
 import com.vaultflow.shared.events.FieldChange
 import com.vaultflow.shared.events.FixedEventSnapshot
 import com.vaultflow.shared.events.NotTodaySnapshot
 import com.vaultflow.shared.events.PlanBlockSnapshot
+import com.vaultflow.shared.events.STATUS_ACTIVE
 import com.vaultflow.shared.model.Actor
 import com.vaultflow.shared.model.CapSource
 import com.vaultflow.shared.model.Id
@@ -45,6 +47,11 @@ data class PlanBlockView(
     val startAtMs: Long,
     val endAtMs: Long,
     val locked: Boolean,
+    // Slice 5a: block kind (task | habit), Start/Done/Skip progress, overdue task flag.
+    val kind: String = DayPlanService.KIND_TASK,
+    val status: String = GoalsProjector.STATUS_PLANNED,
+    val skips: Int = 0,
+    val overdue: Boolean = false,
 )
 
 data class FixedEventView(
@@ -68,6 +75,9 @@ sealed interface PlanEditResult {
  * - A re-plan never supersedes a locked or already-started block.
  * - An unchanged plan appends nothing (no event-log churn on every tab open).
  * - All writes go through [EventStore.append]. Times are UTC ms; IST only for day boundaries.
+ * - Every read-check-append (re-plan, lock, move, fixed events, energy, undo, and Slice 5a block actions via
+ *   [underPlanLock]) runs under ONE mutex, so a concurrent re-plan can never move / supersede a block
+ *   between an edit's read and its append (audit fix).
  */
 class DayPlanService(
     database: VaultFlowDatabase,
@@ -77,6 +87,7 @@ class DayPlanService(
     private val planner: DayPlanner = DayPlanner(profile),
 ) {
     private val queries = database.vaultFlowQueries
+    private val goalsQueries = database.goalsQueries
     private val mutex = Mutex()
 
     fun today(nowMs: Long = clockNowMs()): LocalDate = IstTime.toLocalDateTime(nowMs).date
@@ -85,23 +96,51 @@ class DayPlanService(
     fun atMinute(day: LocalDate, minuteOfDay: Int): Long =
         IstTime.toEpochMs(LocalDateTime(day, LocalTime(minuteOfDay / 60, minuteOfDay % 60)))
 
-    suspend fun ensurePlanned(): PlanOutcome {
+    suspend fun ensurePlanned(): PlanOutcome = mutex.withLock {
         val day = today()
         if (queries.selectPlanDay(day.toString()).executeAsOneOrNull() != null) {
-            return PlanOutcome(changed = false, eventId = null)
+            PlanOutcome(changed = false, eventId = null)
+        } else {
+            planTodayLocked(TRIGGER_DAY_OPEN)
         }
-        return planToday(TRIGGER_DAY_OPEN)
     }
 
-    suspend fun planToday(trigger: String): PlanOutcome = mutex.withLock {
+    suspend fun planToday(trigger: String): PlanOutcome = mutex.withLock { planTodayLocked(trigger) }
+
+    /**
+     * Runs [action] under the plan mutex. [action] gets a `replan(trigger)` that re-plans WITHOUT re-taking the
+     * (non-reentrant) mutex. Used by [BlockActionService] and task / habit done so their read → append → re-plan
+     * is atomic with respect to every other plan edit.
+     */
+    suspend fun <T> underPlanLock(action: suspend (replan: suspend (String) -> PlanOutcome) -> T): T =
+        mutex.withLock { action { trigger -> planTodayLocked(trigger) } }
+
+    private suspend fun planTodayLocked(trigger: String): PlanOutcome {
         val nowMs = clockNowMs()
         val day = today(nowMs)
         val dayStr = day.toString()
         val dayStartMs = atMinute(day, profile.dayStartMin)
         val dayEndMs = atMinute(day, profile.dayEndMin)
 
-        val taskRows = queries.selectPlannableTasks().executeAsList()
-        val titleById = taskRows.associate { it.id to it.title }
+        // Slice 5a inputs: goal links, block progress (Start/Done/Skip), today's habits.
+        val linkedProjectIds = goalsQueries.selectGoalLinkedProjectIds().executeAsList().toSet()
+        val progress = goalsQueries.selectBlockProgressForDay("plan:$dayStr:%").executeAsList().associateBy { it.block_id }
+        val habitsDoneToday = goalsQueries.selectHabitIdsDoneOnDay(dayStr).executeAsList().toSet()
+        val habitRows = goalsQueries.selectVisibleHabits().executeAsList()
+            .filter { it.status == STATUS_ACTIVE && it.id !in habitsDoneToday }
+        fun skips(blockId: String): Long = progress[blockId]?.skips ?: 0L
+
+        val allTaskRows = queries.selectPlannableTasks().executeAsList()
+        val skippedTwice = allTaskRows.filter { skips("plan:$dayStr:${it.id}") >= SKIP_LIMIT }.map { it.id to it.title } +
+            habitRows.filter { skips("plan:$dayStr:habit:${it.id}") >= SKIP_LIMIT }.map { it.id to it.title }
+        val skippedTwiceIds = skippedTwice.map { it.first }.toSet()
+        val taskRows = allTaskRows.filter { it.id !in skippedTwiceIds }
+        val habits = habitRows.filter { it.id !in skippedTwiceIds }
+            .map { PlanningHabit(it.id, it.title, it.duration_min.toInt(), it.schedule) }
+        // Provenance (audit fix): plan events carry ids only, never titles; the event's caps are the union of
+        // the caps of every task / habit it places or lists, so NOTE- or NOTIF-derived inputs are never USER-labelled.
+        val capsById = allTaskRows.associate { it.id to EventCodec.decodeCaps(it.caps) } +
+            habitRows.associate { "habit:" + it.id to EventCodec.decodeCaps(it.caps) }
         val tasks = taskRows.map { row ->
             CandidateTask(
                 id = row.id,
@@ -111,23 +150,43 @@ class DayPlanService(
                 energyNeed = row.energy?.toInt() ?: DEFAULT_ENERGY_NEED,
                 dueAtMs = row.due_at,
                 createdAtMs = row.created_at,
-                goalLinked = row.project_id != null,
+                goalLinked = row.project_id != null && row.project_id in linkedProjectIds,
                 recentlyTouched = row.updated_at >= nowMs - DAY_MS,
             )
         }
         val fixed = fixedEventsBetween(dayStartMs, dayEndMs).map { FixedEvent(it.id, it.title, it.startAtMs, it.endAtMs) }
         val existingRows = queries.selectActivePlanBlocksForDay(dayStr).executeAsList()
-        val existing = existingRows.map { r ->
-            PlannedBlock(r.id, r.day, r.start_at, r.end_at, r.item_id, r.kind, locked = r.locked == 1L, reason = r.reason ?: "")
+        val openTaskIds = allTaskRows.map { it.id }.toSet()
+        val activeHabitIds = habitRows.map { it.id }.toSet()
+        // Immovable = history or the user's explicit choice. A skipped block is free to re-place; a
+        // future block whose task is done / habit is checked in or archived leaves the plan (even if locked);
+        // on an `overrun` re-plan, unlocked never-started blocks that are not over yet are displaced too.
+        val immovableIds = existingRows.filter { r ->
+            val status = progress[r.id]?.status ?: GoalsProjector.STATUS_PLANNED
+            val future = r.start_at > nowMs
+            val gone = when (r.kind) {
+                KIND_HABIT -> r.item_id !in activeHabitIds
+                else -> r.item_id !in openTaskIds
+            }
+            when {
+                status == GoalsProjector.STATUS_SKIPPED -> false
+                status == GoalsProjector.STATUS_DONE || status == GoalsProjector.STATUS_STARTED -> true
+                gone && r.start_at >= nowMs -> false
+                // Overrun: an unlocked block the overrun ran into (never started, not yet over) is displaced, so it may move.
+                trigger == TRIGGER_OVERRUN && r.locked == 0L && r.end_at > nowMs -> false
+                else -> r.locked == 1L || !future
+            }
+        }.map { it.id }.toSet()
+        val existing = existingRows.filter { it.id in immovableIds }.map { r ->
+            PlannedBlock(r.id, r.day, r.start_at, r.end_at, r.item_id, r.kind, locked = true, reason = r.reason ?: "")
         }
         val energy = latestEnergy(day)?.let { listOf(EnergyCheckin(it.second, it.first)) }.orEmpty()
 
-        val plan = planner.plan(day, nowMs, tasks, fixed, existing, energy)
+        val plan = planner.plan(day, nowMs, tasks, fixed, existing, energy, habits)
 
-        val immovableIds = existing.filter { it.locked || it.startAtMs <= nowMs }.map { it.id }.toSet()
         val existingById = existingRows.associateBy { it.id }
         val newBlocks = plan.blocks
-            .filter { it.kind == KIND_TASK && it.id !in immovableIds }
+            .filter { (it.kind == KIND_TASK || it.kind == KIND_HABIT) && it.id !in immovableIds }
             .map { b ->
                 PlanBlockSnapshot(
                     blockId = b.id,
@@ -135,44 +194,65 @@ class DayPlanService(
                     startAt = b.startAtMs,
                     endAt = b.endAtMs,
                     itemId = b.itemId,
-                    kind = KIND_TASK,
-                    title = b.itemId?.let(titleById::get) ?: "",
+                    kind = b.kind,
                     reason = b.reason,
                 )
             }
         val newIds = newBlocks.map { it.blockId }.toSet()
-        val superseded = existing
+        val superseded = existingRows
             .filter { it.id !in immovableIds && it.id !in newIds }
             .map { it.id }
             .sorted()
-        val notToday = plan.notToday.map { NotTodaySnapshot(it.itemId, titleById[it.itemId] ?: "", it.reason) }
+        val notToday = plan.notToday.map { NotTodaySnapshot(itemId = it.itemId, reason = it.reason) } +
+            skippedTwice.map { (id, _) -> NotTodaySnapshot(itemId = id, reason = REASON_SKIPPED_TWICE) }
+        fun capsOf(kind: String, id: String?): List<CapSource> =
+            id?.let { if (kind == KIND_HABIT) capsById["habit:$it"] else capsById[it] }.orEmpty()
+        val planCaps = (
+            newBlocks.flatMap { capsOf(it.kind, it.itemId) } +
+                notToday.flatMap { capsById[it.itemId] ?: capsById["habit:${it.itemId}"].orEmpty() }
+            ).distinct().sortedBy { it.tag }.ifEmpty { listOf(CapSource.USER) }
+        // A re-placed skipped block is planned again (its skip count is kept).
+        val resets = newBlocks
+            .filter { progress[it.blockId]?.status == GoalsProjector.STATUS_SKIPPED }
+            .map { nb ->
+                GoalsCommand.UpdateBlockProgress(
+                    nb.blockId,
+                    mapOf(
+                        "status" to FieldChange(
+                            JsonPrimitive(GoalsProjector.STATUS_SKIPPED),
+                            JsonPrimitive(GoalsProjector.STATUS_PLANNED),
+                        ),
+                    ),
+                    planCaps,
+                )
+            }
 
-        val unchanged = superseded.isEmpty() &&
+        val unchanged = superseded.isEmpty() && resets.isEmpty() &&
             newBlocks.all { nb ->
                 val row = existingById[nb.blockId]
-                row != null && row.start_at == nb.startAt && row.end_at == nb.endAt && row.title == nb.title
+                row != null && row.start_at == nb.startAt && row.end_at == nb.endAt
             } &&
             queries.selectPlanDay(dayStr).executeAsOneOrNull()?.not_today ==
             EventCodec.json.encodeToString<List<NotTodaySnapshot>>(notToday)
         if (unchanged) return PlanOutcome(changed = false, eventId = null)
 
         val out = eventStore.append(
-            listOf(Command.ProposePlan(dayStr, trigger, newBlocks, superseded, notToday)),
+            listOf(Command.ProposePlan(dayStr, trigger, newBlocks, superseded, notToday, caps = planCaps)) + resets,
             Actor.SYSTEM,
-        ).single()
-        PlanOutcome(changed = true, eventId = (out as? AppendOutcome.Applied)?.event?.id)
+        ).first()
+        return PlanOutcome(changed = true, eventId = (out as? AppendOutcome.Applied)?.event?.id)
     }
 
-    suspend fun setLocked(blockId: String, locked: Boolean): PlanEditResult {
+    suspend fun setLocked(blockId: String, locked: Boolean): PlanEditResult = mutex.withLock {
         val row = queries.selectPlanBlockById(blockId).executeAsOneOrNull()
         if (row == null || row.deleted == 1L || row.kind.isEmpty()) return PlanEditResult.Rejected("block_not_found")
         val current = row.locked == 1L
         if (current == locked) return PlanEditResult.Rejected("unchanged")
-        return update(blockId, mapOf("locked" to FieldChange(JsonPrimitive(current), JsonPrimitive(locked))))
+        update(blockId, mapOf("locked" to FieldChange(JsonPrimitive(current), JsonPrimitive(locked))))
     }
 
     /** Moves a block (snapped to the 15-min grid) and locks it so a re-plan keeps the user's choice. */
-    suspend fun moveBlock(blockId: String, requestedStartMs: Long): PlanEditResult {
+    suspend fun moveBlock(blockId: String, requestedStartMs: Long): PlanEditResult = mutex.withLock {
         val nowMs = clockNowMs()
         val row = queries.selectPlanBlockById(blockId).executeAsOneOrNull()
         if (row == null || row.deleted == 1L || row.kind.isEmpty()) return PlanEditResult.Rejected("block_not_found")
@@ -200,10 +280,10 @@ class DayPlanService(
             put("endAt", FieldChange(JsonPrimitive(row.end_at), JsonPrimitive(newEnd)))
             if (row.locked != 1L) put("locked", FieldChange(JsonPrimitive(false), JsonPrimitive(true)))
         }
-        return update(blockId, changes)
+        update(blockId, changes)
     }
 
-    suspend fun addFixedEvent(title: String, startMs: Long, endMs: Long): PlanEditResult {
+    suspend fun addFixedEvent(title: String, startMs: Long, endMs: Long): PlanEditResult = mutex.withLock {
         val clean = title.trim()
         if (clean.isEmpty()) return PlanEditResult.Rejected("title_required")
         if (endMs <= startMs) return PlanEditResult.Rejected("end_before_start")
@@ -212,36 +292,36 @@ class DayPlanService(
             listOf(Command.CreateFixedEvent(id, FixedEventSnapshot(clean, startMs, endMs))),
             Actor.USER,
         ).single()
-        planToday(TRIGGER_FIXED_ADDED)
-        return applied(out)
+        planTodayLocked(TRIGGER_FIXED_ADDED)
+        applied(out)
     }
 
-    suspend fun deleteFixedEvent(fixedEventId: String): PlanEditResult {
+    suspend fun deleteFixedEvent(fixedEventId: String): PlanEditResult = mutex.withLock {
         val row = queries.selectFixedEventById(fixedEventId).executeAsOneOrNull()
         if (row == null || row.deleted == 1L) return PlanEditResult.Rejected("fixed_event_not_found")
         val out = eventStore.append(
             listOf(Command.DeleteFixedEvent(Id(row.id), FixedEventSnapshot(row.title, row.start_at, row.end_at))),
             Actor.USER,
         ).single()
-        planToday(TRIGGER_FIXED_REMOVED)
-        return applied(out)
+        planTodayLocked(TRIGGER_FIXED_REMOVED)
+        applied(out)
     }
 
     /** Records energy 1..5; a low reading (≤ 2) re-plans the rest of the day. */
-    suspend fun logEnergy(value: Int): PlanEditResult {
+    suspend fun logEnergy(value: Int): PlanEditResult = mutex.withLock {
         if (value !in 1..5) return PlanEditResult.Rejected("energy_out_of_range")
         val nowMs = clockNowMs()
         val out = eventStore.append(
             listOf(Command.RecordCheckin(Id.uuidv7(nowMs), CheckinRecordedPayload.KIND_ENERGY, value, nowMs)),
             Actor.USER,
         ).single()
-        if (value <= LOW_ENERGY_MAX) planToday(TRIGGER_LOW_ENERGY)
-        return applied(out)
+        if (value <= LOW_ENERGY_MAX) planTodayLocked(TRIGGER_LOW_ENERGY)
+        applied(out)
     }
 
-    suspend fun undo(eventId: Id): PlanEditResult {
+    suspend fun undo(eventId: Id): PlanEditResult = mutex.withLock {
         val out = eventStore.append(listOf(Command.Undo(eventId)), Actor.USER).single()
-        return when (out) {
+        when (out) {
             is AppendOutcome.Applied -> PlanEditResult.Applied(out.event.id)
             is AppendOutcome.Conflict -> PlanEditResult.Rejected("undo_conflict")
             is AppendOutcome.Refused -> PlanEditResult.Rejected("undo_refused")
@@ -254,13 +334,34 @@ class DayPlanService(
         val dayStartMs = atMinute(day, profile.dayStartMin)
         val dayEndMs = atMinute(day, profile.dayEndMin)
         val planDay = queries.selectPlanDay(dayStr).executeAsOneOrNull()
+        // Titles are joined from the source rows by id (plan events never carry them; legacy titles are a fallback).
+        fun habitTitle(id: String?) = id?.let { goalsQueries.selectHabitById(it).executeAsOneOrNull()?.title }
+        fun itemTitle(id: String?) = id?.let { queries.selectItemById(it).executeAsOneOrNull()?.title }
         val notToday = planDay?.not_today?.let { EventCodec.json.decodeFromString<List<NotTodaySnapshot>>(it) }.orEmpty()
+            .map { n -> n.copy(title = itemTitle(n.itemId) ?: habitTitle(n.itemId) ?: n.title) }
+        val progress = goalsQueries.selectBlockProgressForDay("plan:$dayStr:%").executeAsList().associateBy { it.block_id }
+        fun overdue(itemId: String?): Boolean {
+            val item = itemId?.let { queries.selectItemById(it).executeAsOneOrNull() } ?: return false
+            return item.status != STATUS_DONE && item.due_at != null && item.due_at <= nowMs
+        }
         return PlanView(
             day = dayStr,
             dayStartMs = dayStartMs,
             dayEndMs = dayEndMs,
             blocks = queries.selectActivePlanBlocksForDay(dayStr).executeAsList().map {
-                PlanBlockView(it.id, it.item_id, it.title, it.start_at, it.end_at, it.locked == 1L)
+                val p = progress[it.id]
+                PlanBlockView(
+                    id = it.id,
+                    itemId = it.item_id,
+                    title = (if (it.kind == KIND_HABIT) habitTitle(it.item_id) else itemTitle(it.item_id)) ?: it.title,
+                    startAtMs = it.start_at,
+                    endAtMs = it.end_at,
+                    locked = it.locked == 1L,
+                    kind = it.kind,
+                    status = p?.status ?: GoalsProjector.STATUS_PLANNED,
+                    skips = (p?.skips ?: 0L).toInt(),
+                    overdue = it.kind == KIND_TASK && overdue(it.item_id),
+                )
             },
             fixedEvents = fixedEventsBetween(dayStartMs, dayEndMs),
             notToday = notToday,
@@ -298,6 +399,10 @@ class DayPlanService(
 
     companion object {
         const val KIND_TASK = "task"
+        const val KIND_HABIT = "habit"
+        const val STATUS_DONE = "done"
+        const val SKIP_LIMIT = 2L
+        const val REASON_SKIPPED_TWICE = "skipped_twice"
         const val DEFAULT_ENERGY_NEED = 3
         const val LOW_ENERGY_MAX = 2
         const val DAY_MS = 86_400_000L
@@ -307,6 +412,9 @@ class DayPlanService(
         const val TRIGGER_FIXED_ADDED = "fixed_event_added"
         const val TRIGGER_FIXED_REMOVED = "fixed_event_removed"
         const val TRIGGER_LOW_ENERGY = "low_energy"
+        const val TRIGGER_OVERRUN = "overrun"
+        const val TRIGGER_SKIPPED_TWICE = "skipped_twice"
+        const val TRIGGER_TASK_DONE = "task_done"
 
         /** IST calendar day of [nowMs] as `YYYY-MM-DD`. */
         fun istDay(nowMs: Long): String = IstTime.toLocalDateTime(nowMs).date.toString()
