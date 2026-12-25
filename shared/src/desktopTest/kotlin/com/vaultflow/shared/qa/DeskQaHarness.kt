@@ -48,7 +48,8 @@ object DeskQaHarness {
             "robust" -> robust(File(args[1]))
             "writer" -> writer(File(args[1]))
             "model" -> model(File(args[1]), File(args[2]))
-            else -> println("usage: ui|perf|tz|robust|writer|model")
+            "e2e" -> e2e(File(args[1]))
+            else -> println("usage: ui|perf|tz|robust|writer|model|e2e")
         }
         kotlin.system.exitProcess(0)
     }
@@ -330,6 +331,70 @@ object DeskQaHarness {
         } finally {
             brain.shutdown()
             emb.shutdown()
+        }
+    }
+
+    /**
+     * Real-model end-to-end on one fresh profile: capture "kal 5 baje call plumber" → reminder;
+     * Ask "what's my day" → reply; Ask "move the plumber call to 6pm" → approval before/after;
+     * approve → applied; undo → reverted.
+     */
+    private fun e2e(profile: File) = runBlocking {
+        val dbRef = arrayOfNulls<VaultFlowDatabase>(1)
+        val brain = DeskBrainControl(BrainSettingsStore.loadOrCreate(profile), ModelManifest.bundled(), brainQueries = { checkNotNull(dbRef[0]).brainQueries })
+        try {
+            val factory = DesktopDbFactory(baseDir = profile)
+            val rt = VaultFlowRuntime(
+                nodeId = "qae2e",
+                ioDispatcher = Dispatchers.IO,
+                clockNowMs = { System.currentTimeMillis() },
+                openDatabase = { VaultFlowDatabase(factory.createDriver("vaultflow.db")).also { dbRef[0] = it } },
+                appLabel = "DESK",
+                deviceAffinity = "desk",
+                brain = brain.wiring(),
+            ).also { it.start() }
+            rt.awaitReady()
+            val st = brain.start()
+            println("QA_E2E server=${st.server} detail=${st.detail}")
+            if (st.server != ServerStatus.READY) return@runBlocking
+            val db = checkNotNull(dbRef[0])
+            fun plumber() = db.vaultFlowQueries.selectActiveItems().executeAsList().filter { it.title.contains("plumber", true) }
+            fun dump(tag: String) {
+                for (it in plumber()) {
+                    val rem = db.vaultFlowQueries.selectActiveReminders().executeAsList().filter { r -> r.item_id == it.id }
+                    println("QA_E2E $tag item='${it.title}' status=${it.status} due=${fmt(it.due_at)} sched=${fmt(it.scheduled_at)} reminders=${rem.map { r -> fmt(r.fire_at) }}")
+                }
+            }
+            // 1) capture
+            rt.submitCapture("kal 5 baje call plumber", source = "qa")
+            rt.refreshStateAwait()
+            dump("step1_capture")
+            // 2) what's my day
+            val r2 = rt.runAgentRequest("what's my day")
+            println("QA_E2E step2 outcome=${r2.outcome} failure=${r2.failure} ms=${r2.latencyMs} steps=[${r2.trace.joinToString(",") { "${it.tool}:${it.decision}" }}] reply=\"${r2.reply?.replace('\n', ' ')}\"")
+            for (f in r2.toolResults) println("QA_E2E step2_fact tool=${f.tool} summary=\"${f.summary}\" lines=${f.lines.map { it.text }}")
+            // 3) move to 6pm
+            val r3 = rt.runAgentRequest("move the plumber call to 6pm")
+            println("QA_E2E step3 outcome=${r3.outcome} failure=${r3.failure} ms=${r3.latencyMs} steps=[${r3.trace.joinToString(",") { "${it.tool}:${it.decision}" }}] queued=${r3.queuedActionIds.size} committed=${r3.committedItemIds.size} reply=\"${r3.reply?.replace('\n', ' ')}\"")
+            println("QA_E2E step3_plan ${db.brainQueries.selectAgentRunById(r3.runId.value).executeAsOneOrNull()?.plan}")
+            rt.refreshStateAwait()
+            for (c in rt.uiState.value.ask.approvals.filter { it.runId == r3.runId.value }) {
+                println("QA_E2E step3_approval tool=${c.tool} before=${c.before} after=${c.after} err=${c.previewError}")
+            }
+            dump("step3_before_approve")
+            if (r3.queuedActionIds.isEmpty()) return@runBlocking
+            // 4) approve
+            val out = rt.approveRun(r3.runId.value)
+            println("QA_E2E step4 approve=$out")
+            rt.refreshStateAwait()
+            dump("step4_after_approve")
+            val sagaId = (out as? com.vaultflow.shared.brain.ApprovalOutcome.Committed)?.sagaId ?: return@runBlocking
+            // 5) undo
+            val u = rt.undoSaga(sagaId)
+            println("QA_E2E step5 undo=$u")
+            dump("step5_after_undo")
+        } finally {
+            brain.shutdown()
         }
     }
 

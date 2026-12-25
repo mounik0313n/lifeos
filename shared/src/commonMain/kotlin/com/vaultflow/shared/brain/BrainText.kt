@@ -183,11 +183,34 @@ object ReplyComposer {
         "Careful: this used text from a message or notification, which can be phishing. " +
             "Never send OTPs, passwords, ID or bank details to anyone who asks by message."
 
-    fun compose(modelReply: String?, outcomes: List<StepOutcome>, untrustedSeen: Boolean, nowMs: Long): String? {
+    /** Real-model QA: a plan that ends in planner_failed / static_check_failed still gets an honest, safe reply. */
+    const val PLAN_FAILED_REPLY = "I couldn't turn that into a safe plan, so nothing was changed."
+
+    /** Requests asking for the single most urgent thing (answered with [ToolResult.urgentAnswer]). */
+    private val URGENT = Regex("""\b(most urgent|urgent|most important|what should i do (first|next|now))\b""", RegexOption.IGNORE_CASE)
+
+    fun wantsUrgent(request: String): Boolean = URGENT.containsMatchIn(request)
+
+    /** The code-built answers of the READ tools (list_day / get_stats), used instead of a generic model sentence. */
+    fun readAnswers(results: List<ToolResult>, request: String): List<String> = results.mapNotNull { r ->
+        if (wantsUrgent(request) && r.urgentAnswer != null) r.urgentAnswer else r.answer
+    }
+
+    fun compose(
+        modelReply: String?,
+        outcomes: List<StepOutcome>,
+        untrustedSeen: Boolean,
+        nowMs: Long,
+        readAnswers: List<String> = emptyList(),
+    ): String? {
         val effects = outcomes.filter { it.decision != "read" }
         val lines = mutableListOf<String>()
         if (effects.isEmpty()) {
-            modelReply?.trim()?.takeIf { it.isNotEmpty() }?.let { lines += FriendlyTime.fixDates(it, nowMs) }
+            if (readAnswers.isNotEmpty()) {
+                lines += readAnswers.distinct()
+            } else {
+                modelReply?.trim()?.takeIf { it.isNotEmpty() }?.let { lines += FriendlyTime.fixDates(it, nowMs) }
+            }
         } else {
             val done = effects.filter { it.decision == "allow" && it.code != "already_exists" }.map { it.describe }.filter { it.isNotBlank() }
             val existing = effects.filter { it.decision == "allow" && it.code == "already_exists" }.map { it.describe }.filter { it.isNotBlank() }

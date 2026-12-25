@@ -26,6 +26,31 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 
 /**
+ * Real-model QA #3: "Call plumber" (capture) and "Call the plumber" (planner) are the same task. Titles are compared
+ * after lower-casing, dropping punctuation and filler words; they match when the token-set overlap is >= 0.8 or one
+ * token sequence contains the other.
+ */
+object TaskTitles {
+    private val FILLER = setOf("call", "the", "a", "an", "to", "my")
+
+    fun tokens(title: String): List<String> =
+        title.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").split(' ').filter { it.isNotBlank() && it !in FILLER }
+
+    fun same(a: String, b: String): Boolean {
+        val ta = tokens(a)
+        val tb = tokens(b)
+        if (ta.isEmpty() || tb.isEmpty()) return a.trim().equals(b.trim(), ignoreCase = true)
+        val sa = ta.toSet()
+        val sb = tb.toSet()
+        val overlap = sa.intersect(sb).size.toDouble() / maxOf(sa.size, sb.size)
+        if (overlap >= 0.8) return true
+        val ja = ta.joinToString(" ")
+        val jb = tb.joinToString(" ")
+        return " $ja ".contains(" $jb ") || " $jb ".contains(" $ja ")
+    }
+}
+
+/**
  * Deterministic time-arg normalizer for Plan DSL values: epoch ms digits, `YYYY-MM-DDTHH:MM`
  * (IST), `YYYY-MM-DD` (IST 23:59, same rule as [DateParser]), or a phrase handled by [DateParser].
  */
@@ -297,10 +322,11 @@ class ToolCommandBuilder(
         val dueAt = if (dueRaw.isEmpty()) null else ArgTime.parse(dueRaw, nowMs, dateParser)
         // An unresolvable due (e.g. empty Reader field) is dropped, not fatal: the item is still useful.
         val minutes = args["minutes"]?.trim()?.toIntOrNull()?.takeIf { it in 5..600 }
-        // QA #3/#7: the same open item (same title, same due) already exists → reuse it instead of a duplicate.
-        if (!anyUntrusted && dueAt != null) { // only an exact (title, due) twin; plain copies stay allowed
+        // QA #3/#7: the same open item (near-identical title, due the same IST day) already exists → reuse it.
+        if (!anyUntrusted && dueAt != null) { // undated copies stay allowed
             val dup = queries.selectActiveItems().executeAsList().firstOrNull {
-                it.status == "open" && it.kind == kind && it.title.trim().equals(title, ignoreCase = true) && it.due_at == dueAt
+                it.status == "open" && it.kind == kind && it.due_at != null &&
+                    IstTime.toLocalDateTime(it.due_at).date == IstTime.toLocalDateTime(dueAt).date && TaskTitles.same(it.title, title)
             }
             if (dup != null) {
                 return EffectBuild.Ready(
@@ -308,7 +334,8 @@ class ToolCommandBuilder(
                     createdId = dup.id,
                     before = listOf("${dup.kind}: ${dup.title}"),
                     after = listOf("(already exists)"),
-                    describe = "you already have the $kind ${quote(dup.title, caps)}",
+                    describe = "you already have ${quote(dup.title, caps + EventCodec.decodeCaps(dup.caps))} " +
+                        FriendlyTime.format(dup.due_at ?: dueAt, nowMs).removePrefix("by "),
                 )
             }
         }
@@ -351,8 +378,15 @@ class ToolCommandBuilder(
         // QA #3 ("kal 5 baje" twice): an active reminder on the same item within 60 s of the requested time is the
         // same reminder → reuse its id, emit nothing.
         if (itemId != null) {
+            val itemTitle0 = activeItem(itemId)?.title
             val twin = queries.selectActiveReminders().executeAsList()
-                .firstOrNull { it.item_id == itemId && kotlin.math.abs(it.fire_at - at) <= DUPLICATE_REMINDER_WINDOW_MS }
+                .firstOrNull { r ->
+                    kotlin.math.abs(r.fire_at - at) <= DUPLICATE_REMINDER_WINDOW_MS && (
+                        r.item_id == itemId ||
+                            // a near-identical open item already has this reminder (capture + planner twins)
+                            (itemTitle0 != null && r.item_id?.let { activeItem(it) }?.takeIf { it.status == "open" }?.let { TaskTitles.same(it.title, itemTitle0) } == true)
+                        )
+                }
             if (twin != null) {
                 return EffectBuild.Ready(
                     commands = emptyList(),
@@ -442,11 +476,30 @@ class ToolCommandBuilder(
         val due = ArgTime.parse(args["due"] ?: args["at"], nowMs, dateParser) ?: return EffectBuild.Invalid("invalid due time")
         if (due == row.due_at) return EffectBuild.Invalid("no changes")
         val before: JsonElement? = row.due_at?.let(::JsonPrimitive)
+        // Real-model QA: "move the plumber call to 6pm" moved the due but left the reminder at 17:00. A one-shot reminder
+        // that fires exactly at the old due follows the item (cancel + schedule, both undoable in the same saga).
+        val oldDue = row.due_at
+        val following = if (oldDue == null || due <= nowMs) {
+            emptyList()
+        } else {
+            queries.selectActiveReminders().executeAsList()
+                .filter { it.item_id == row.id && it.fire_at == oldDue && it.fire_at >= nowMs && it.rrule.isNullOrBlank() }
+        }
+        val newRem = if (following.isEmpty()) null else Id.uuidv7(nowMs)
+        val reminderCommands = if (newRem == null) {
+            emptyList()
+        } else {
+            following.map { r ->
+                Command.CancelReminder(Id(r.id), ReminderSnapshot(r.item_id, r.fire_at, r.rrule, r.channel, r.device_affinity, r.last_fired), caps)
+            } + Command.ScheduleReminder(newRem, ReminderSnapshot(itemId = row.id, fireAt = due, deviceAffinity = following.first().device_affinity), caps)
+        }
         return EffectBuild.Ready(
-            commands = listOf(Command.UpdateItem(Id(row.id), mapOf("dueAt" to FieldChange(before, JsonPrimitive(due))), caps)),
-            before = listOf("${row.title} due: ${row.due_at?.let(::fmt) ?: "none"}"),
-            after = listOf("${row.title} due: ${fmt(due)}"),
-            describe = "move ${quote(row.title, EventCodec.decodeCaps(row.caps))} to ${FriendlyTime.format(due, nowMs).removePrefix("by ")}",
+            commands = listOf(Command.UpdateItem(Id(row.id), mapOf("dueAt" to FieldChange(before, JsonPrimitive(due))), caps)) + reminderCommands,
+            before = listOf("${row.title} due: ${row.due_at?.let(::fmt) ?: "none"}") + following.take(1).map { "reminder ${fmt(it.fire_at)}" },
+            after = listOf("${row.title} due: ${fmt(due)}") + listOfNotNull(newRem?.let { "reminder ${fmt(due)}" }),
+            describe = "move ${quote(row.title, EventCodec.decodeCaps(row.caps))} to ${FriendlyTime.format(due, nowMs).removePrefix("by ")}" +
+                (if (newRem != null) " (its reminder moves too)" else ""),
+            scheduledReminder = newRem?.let { it.value to due },
         )
     }
 

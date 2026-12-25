@@ -25,7 +25,19 @@ data class ToolResultLine(val text: String, val trusted: Boolean)
  * Deterministic result of a READ tool, shown to the owner under the reply (Ask tab). It is NEVER sent back to
  * the Planner (plan-then-execute, no agent loop) and never stored in `agent_runs`.
  */
-data class ToolResult(val stepId: String, val tool: String, val summary: String, val lines: List<ToolResultLine>)
+data class ToolResult(
+    val stepId: String,
+    val tool: String,
+    val summary: String,
+    val lines: List<ToolResultLine>,
+    /**
+     * Real-model QA: the owner-facing answer built in code from the same rows (USER titles only; an untrusted
+     * title is shown as "[from note]"). [ReplyComposer] uses it instead of the model's generic one-liner.
+     */
+    val answer: String? = null,
+    /** Same, for "what's most urgent" requests: the single most urgent item first. */
+    val urgentAnswer: String? = null,
+)
 
 /** A READ tool's output: Plan DSL fields (Cap-tagged as a whole) + the display result. */
 data class ReadToolOutput(val value: TaggedValue<Map<String, String>>, val display: ToolResult)
@@ -115,6 +127,41 @@ class DayReadTools(
             "${reminders.size} reminders, ${dueHabits.size} habits (${dueHabits.count { it.id in doneOnDay }} done), " +
             "free ${freeMin / 60}h ${freeMin % 60}m" + (if (day == today) " left until 22:30" else "")
         val outCaps = caps.ifEmpty { mutableSetOf(CapSource.USER) }
+
+        // Real-model QA #1/#10 + E2E: the reply is built here from the same rows, not by the model.
+        val isToday = day == today
+        val overdueEntries = if (isToday) {
+            due.filter { (it.due_at ?: 0L) < nowMs }.sortedBy { it.due_at ?: 0L }
+                .map { Entry(it.due_at ?: 0L, safeTitle(it.title, capsOf(it.caps))) }
+        } else {
+            emptyList()
+        }
+        val next = upcoming(day, if (isToday) nowMs else Long.MIN_VALUE).filter { e -> overdueEntries.none { it.title == e.title } }
+        val free = "${freeMin / 60}h ${freeMin % 60}m"
+        val head = (if (isToday) "Today" else dayLabel(day)) + ": ${plural(due.size, "task")}, ${plural(blockCount, "plan block")}."
+        val answer = buildString {
+            if (isToday && overdueEntries.isEmpty() && next.isEmpty()) {
+                val tomorrow = upcoming(today.plus(DatePeriod(days = 1)), Long.MIN_VALUE)
+                append(
+                    if (tomorrow.isEmpty()) {
+                        "Nothing left today, and nothing planned for tomorrow yet."
+                    } else {
+                        "Nothing left today; tomorrow: " + tomorrow.take(3).joinToString(", ") { it.text() } + "."
+                    },
+                )
+                if (freeMin > 0) append(" Free time left today: $free.")
+            } else {
+                append(head)
+                if (overdueEntries.isNotEmpty()) append(" Overdue: " + overdueEntries.take(3).joinToString(", ") { "${it.title} (was due ${hhmm(it.atMs)})" } + ".")
+                if (next.isNotEmpty()) append(" Next: " + next.take(3).joinToString(", ") { it.text() } + ".")
+                append(if (isToday) " Free time left today: $free." else " Free time: $free.")
+            }
+        }
+        val urgent = overdueEntries.firstOrNull()?.let { "Most urgent: ${it.title} (overdue, was due ${hhmm(it.atMs)})." }
+            ?: next.firstOrNull()?.let { "Most urgent: ${it.title} (${hhmm(it.atMs)})." }
+            ?: if (isToday) upcoming(today.plus(DatePeriod(days = 1)), Long.MIN_VALUE).firstOrNull()?.let { "Nothing urgent today. First thing tomorrow: ${it.title} (${hhmm(it.atMs)})." } else null
+        val urgentAnswer = (urgent ?: "Nothing urgent.") + " " + answer
+
         val value = mapOf(
             "day" to dayStr,
             "blocks" to blockCount.toString(),
@@ -124,8 +171,52 @@ class DayReadTools(
             "summary" to summary,
             "free_minutes" to freeMin.toString(),
         )
-        return ReadToolOutput(TaggedValue(value, outCaps), ToolResult(stepId, "list_day", summary, lines))
+        return ReadToolOutput(TaggedValue(value, outCaps), ToolResult(stepId, "list_day", summary, lines, answer = answer, urgentAnswer = urgentAnswer))
     }
+
+    private class Entry(val atMs: Long, val title: String) {
+        fun text(): String = "${hhmmOf(atMs)} $title"
+    }
+
+    /** Blocks (not yet ended), open tasks due and active reminders of [day] after [afterMs], earliest first, one per title. */
+    private fun upcoming(day: LocalDate, afterMs: Long): List<Entry> {
+        val fromMs = atMinute(day, 0)
+        val toMs = atMinute(day.plus(DatePeriod(days = 1)), 0)
+        val start = maxOf(fromMs, afterMs)
+        val habits = goalsQueries.selectVisibleHabits().executeAsList().associateBy { it.id }
+        val out = mutableListOf<Entry>()
+        for (b in queries.selectActivePlanBlocksForDay(day.toString()).executeAsList()) {
+            if (b.end_at <= afterMs) continue
+            val src = b.item_id ?: continue
+            val title = if (b.kind == DayPlanService.KIND_HABIT) {
+                habits[src]?.let { safeTitle(it.title, EventCodec.decodeCaps(it.caps)) }
+            } else {
+                queries.selectItemById(src).executeAsOneOrNull()?.takeIf { it.deleted == 0L }?.let { safeTitle(it.title, EventCodec.decodeCaps(it.caps)) }
+            } ?: continue
+            out += Entry(b.start_at, title)
+        }
+        if (start < toMs) {
+            for (t in toolQueries.selectOpenTasksDueBetween(start, toMs).executeAsList()) {
+                out += Entry(t.due_at, safeTitle(t.title, EventCodec.decodeCaps(t.caps)))
+            }
+            for (r in toolQueries.selectActiveRemindersBetween(start, toMs).executeAsList()) {
+                val item = r.item_id?.let { queries.selectItemById(it).executeAsOneOrNull() } ?: continue
+                out += Entry(r.fire_at, safeTitle(item.title, EventCodec.decodeCaps(item.caps)))
+            }
+        }
+        return out.sortedBy { it.atMs }.distinctBy { it.title.lowercase() }
+    }
+
+    private fun safeTitle(title: String, caps: List<CapSource>): String = when {
+        caps.isNotEmpty() && caps.all { it.isUser } -> title
+        caps.any { it.tag.startsWith("NOTIF:") } -> "[from notification]"
+        caps.any { it.tag.startsWith("NOTE:") } -> "[from note]"
+        else -> "[from external content]"
+    }
+
+    private fun plural(n: Int, word: String): String = "$n $word" + if (n == 1) "" else "s"
+
+    private fun dayLabel(day: LocalDate): String = FriendlyTime.date(day)
 
     fun getStats(stepId: String, range: String?, metric: String?, nowMs: Long = clockNowMs()): ReadToolOutput {
         val r = range?.lowercase()?.takeIf { it in ToolSignatures.STAT_RANGES } ?: "day"
@@ -167,8 +258,10 @@ class DayReadTools(
             "month" -> "last 30 days"
             else -> "today"
         }
+        val captured = toolQueries.countItemsCreatedBetween(fromMs, toMs).executeAsOne()
         val parts = buildList {
             if (m == "all" || m == "tasks") add("$tasksDone tasks done")
+            if (m == "all" || m == "tasks") add("$captured items captured")
             if (m == "all" || m == "adherence") add("plan adherence $adherence% ($done done, $skipped skipped, $overrun overran)")
             if (m == "all" || m == "habits") add("best habit streak $bestStreak")
             if (m == "all" || m == "work") add("$workMinutes work minutes")
@@ -183,12 +276,14 @@ class DayReadTools(
             "adherence_pct" to adherence.toString(),
             "best_streak" to bestStreak.toString(),
             "work_minutes" to workMinutes.toString(),
+            "items_captured" to captured.toString(),
             "summary" to summary,
         )
+        val answer = label.replaceFirstChar { it.uppercase() } + ": " + parts.joinToString(", ") + "."
         // Numbers only: no title or text from any row, so the value is USER provenance.
         return ReadToolOutput(
             TaggedValue(value, setOf(CapSource.USER)),
-            ToolResult(stepId, "get_stats", summary, parts.map { ToolResultLine(it, trusted = true) }),
+            ToolResult(stepId, "get_stats", summary, parts.map { ToolResultLine(it, trusted = true) }, answer = answer),
         )
     }
 
@@ -197,8 +292,10 @@ class DayReadTools(
     private fun atMinute(day: LocalDate, minuteOfDay: Int): Long =
         IstTime.toEpochMs(LocalDateTime(day, LocalTime(minuteOfDay / 60, minuteOfDay % 60)))
 
-    private fun hhmm(ms: Long): String {
-        val dt = IstTime.toLocalDateTime(ms)
-        return "${dt.hour.toString().padStart(2, '0')}:${dt.minute.toString().padStart(2, '0')}"
-    }
+    private fun hhmm(ms: Long): String = hhmmOf(ms)
+}
+
+private fun hhmmOf(ms: Long): String {
+    val dt = IstTime.toLocalDateTime(ms)
+    return "${dt.hour.toString().padStart(2, '0')}:${dt.minute.toString().padStart(2, '0')}"
 }

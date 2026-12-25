@@ -62,3 +62,7 @@ selectActivePlanBlocksBetweenDays:
 SELECT * FROM plan_blocks
 WHERE day >= ? AND day <= ? AND deleted = 0 AND kind != ''
 ORDER BY start_at ASC, id ASC;
+
+-- Real-model QA: get_stats reports items captured in the range (created_at derives from event HLC).
+countItemsCreatedBetween:
+SELECT COUNT(*) FROM items WHERE deleted = 0 AND created_at >= ? AND created_at < ?;

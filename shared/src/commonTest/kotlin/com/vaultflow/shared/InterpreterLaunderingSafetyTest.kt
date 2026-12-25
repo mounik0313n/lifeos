@@ -323,6 +323,7 @@ class InterpreterLaunderingSafetyTest {
         val e = env()
         val res = e.interp.run("x", planner(reply = "a".repeat(601)), FakeReader { _, _ -> emptyMap() })
         assertEquals("static_check_failed", res.outcome)
-        assertEquals(null, res.reply)
+        // The model's over-limit text is never shown; only the fixed safe reply (real-model QA round 3).
+        assertEquals(com.vaultflow.shared.brain.ReplyComposer.PLAN_FAILED_REPLY, res.reply)
     }
 }

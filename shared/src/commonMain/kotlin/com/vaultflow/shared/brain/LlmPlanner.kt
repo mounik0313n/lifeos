@@ -399,7 +399,11 @@ class LlmPlanner(
         lastAttempts = 0
         var shrunk = false
         var lastErrors: List<String> = emptyList()
+        val startedMs = clockNowMs()
         for (attempt in 1..MAX_ATTEMPTS) {
+            // Real-model QA (#24 took 11 s to fail): retry a bad plan only when the first try was quick, so a failure
+            // ends in about 6 s at most.
+            if (lastErrors.isNotEmpty() && clockNowMs() - startedMs > RETRY_ONLY_WITHIN_MS) break
             lastMessages = messages
             lastAttempts = attempt
             val result = executor.generate(
@@ -451,5 +455,8 @@ class LlmPlanner(
     companion object {
         /** First try + exactly one retry (BUILD_PLAN 8c "strict parse + max 1 retry"). */
         const val MAX_ATTEMPTS = 2
+
+        /** A parse-error retry runs only if the first attempt finished within this time. */
+        const val RETRY_ONLY_WITHIN_MS = 3_000L
     }
 }

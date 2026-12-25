@@ -215,7 +215,10 @@ class PlanInterpreter(
             }
             val trace = listOf(StepTrace("planner", planner.modelName, "planner_failed", "NONE", emptyList(), code))
             val latency = recordRun(runId, skill, skillVer, planner.modelName, inputHash, "{}", trace, outcome, startMs)
-            return AgentRunResult(runId, outcome, trace, emptyList(), emptyList(), 0, failure = code, latencyMs = latency)
+            return AgentRunResult(
+                runId, outcome, trace, emptyList(), emptyList(), 0, failure = code, latencyMs = latency,
+                reply = if (outcome == AgentRunResult.OUTCOME_PLANNER_FAILED) ReplyComposer.PLAN_FAILED_REPLY else null,
+            )
         }
         val planJson = EventCodec.json.encodeToString(plan)
 
@@ -226,7 +229,7 @@ class PlanInterpreter(
                 StepTrace("static", "StaticPlanChecker", "gate_reject", "HIGH", emptyList(), staticErrors.joinToString("; ")),
             )
             val latency = recordRun(runId, skill, skillVer, planner.modelName, inputHash, planJson, trace, "static_check_failed", startMs)
-            return AgentRunResult(runId, "static_check_failed", trace, emptyList(), emptyList(), 0, latencyMs = latency)
+            return AgentRunResult(runId, "static_check_failed", trace, emptyList(), emptyList(), 0, latencyMs = latency, reply = ReplyComposer.PLAN_FAILED_REPLY)
         }
 
         val stepOutputs = mutableMapOf<String, TaggedValue<Map<String, String>>>()
@@ -410,7 +413,7 @@ class PlanInterpreter(
             committedItemIds = committedItems,
             queuedActionIds = queuedActions,
             deniedCount = deniedCount,
-            reply = ReplyComposer.compose(plan.reply, outcomes, untrustedSeen, clockNowMs()),
+            reply = ReplyComposer.compose(plan.reply, outcomes, untrustedSeen, clockNowMs(), ReplyComposer.readAnswers(toolResults, request)),
             plannerReply = plan.reply,
             latencyMs = latency,
             scheduledReminders = reminders,
