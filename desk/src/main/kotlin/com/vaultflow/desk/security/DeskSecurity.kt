@@ -18,17 +18,29 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-/** `<profile>/security.json`: `{"requireUnlock":true}` (device-local, default ON). */
+/**
+ * `<profile>/security.json`: `{"appLock":false}` (device-local). Owner decision (2026-12-25): the app lock is
+ * opt-in and OFF by default. Only an explicit `"appLock":true`, written by Settings → Security, turns it on.
+ * The legacy H1 key `"requireUnlock"` (default ON) is ignored; [migrateLegacy] rewrites such a file to OFF once.
+ */
 internal class SecuritySettingsStore(profileDir: File) {
     val file = File(profileDir, "security.json")
 
-    fun requireUnlock(): Boolean {
-        val text = runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: return true
-        return Regex("\"requireUnlock\"\\s*:\\s*(true|false)").find(text)?.groupValues?.get(1) != "false"
-    }
+    private fun text(): String? = runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
+
+    fun requireUnlock(): Boolean =
+        text()?.let { Regex("\"appLock\"\\s*:\\s*(true|false)").find(it)?.groupValues?.get(1) == "true" } ?: false
 
     fun setRequireUnlock(on: Boolean) {
-        file.writeText("{\"requireUnlock\":$on}\n", Charsets.UTF_8)
+        file.writeText("{\"appLock\":$on}\n", Charsets.UTF_8)
+    }
+
+    /** One-time upgrade: a pre-2026-12-25 file (`requireUnlock`, no `appLock`) becomes `{"appLock":false}`. True if it flipped. */
+    fun migrateLegacy(): Boolean {
+        val t = text() ?: return false
+        if (Regex("\"appLock\"\\s*:").containsMatchIn(t) || !Regex("\"requireUnlock\"\\s*:").containsMatchIn(t)) return false
+        setRequireUnlock(false)
+        return true
     }
 }
 
@@ -45,9 +57,10 @@ internal data class SecurityStatus(
 
 /**
  * Desk H1 composition: database key (DPAPI-wrapped raw key via [DbKeyMigration], run once before the runtime
- * opens the DB) + [AppLock] (locked on start, 15 min idle auto-lock fed by AWT input events of every VaultFlow
- * window, Windows credential unlock, sensitive re-auth). `--no-lock` (automation/selftests only) starts unlocked
- * and never auto-locks; it is not persisted.
+ * opens the DB; never prompts) + [AppLock]. The lock is opt-in and OFF by default (owner decision 2026-12-25);
+ * when turned on in Settings → Security: locked on start, 15 min idle auto-lock fed by AWT input events of every
+ * VaultFlow window, Windows password unlock, sensitive re-auth. `--no-lock` (automation/selftests, and the way
+ * out of a lock that cannot be unlocked) starts unlocked and never auto-locks; it is not persisted.
  */
 internal class DeskSecurity(
     private val profileDir: File,
@@ -57,7 +70,9 @@ internal class DeskSecurity(
     private val clockNowMs: () -> Long = { System.currentTimeMillis() },
     private val dpapiAvailable: Boolean = WindowsDpapi.available,
 ) {
-    val settings = SecuritySettingsStore(profileDir)
+    val settings = SecuritySettingsStore(profileDir).also { s ->
+        if (s.migrateLegacy()) println("VF_SECURITY: app lock turned OFF (owner decision 2026-12-25: opt-in)")
+    }
     val lock = AppLock(clockNowMs, prompt, requireUnlock = settings.requireUnlock() && !noLockFlag)
     val migration = DbKeyMigration(
         dbFile = File(profileDir, DB_NAME),

@@ -68,6 +68,7 @@ class DeskSecurityTest {
             d.execute(null, "INSERT INTO cards(id, kind, ref, severity, created_at) VALUES('c1','k',NULL,'info',1)", 0)
         }.close()
         var answer: CredentialResult = CredentialResult.Rejected
+        SecuritySettingsStore(profile).setRequireUnlock(true) // owner opted in
         val security = DeskSecurity(profile, noLockFlag = false, prompt = DeviceCredentialPrompt { answer }, keyProvider = DpapiKeyProvider(profile))
         val key = security.databaseKey()
         assertIs<DbKey.Raw>(key)
@@ -95,7 +96,65 @@ class DeskSecurityTest {
         val s = DeskSecurity(profile, noLockFlag = true, prompt = DeskSecurity.NoPrompt, keyProvider = DpapiKeyProvider(profile))
         assertFalse(s.lock.isLocked)
         assertFalse(File(profile, "security.json").exists())
-        assertTrue(SecuritySettingsStore(profile).requireUnlock(), "default ON")
+        assertFalse(SecuritySettingsStore(profile).requireUnlock(), "default OFF")
+    }
+
+    private class CountingPrompt : DeviceCredentialPrompt {
+        var calls = 0
+        override suspend fun verify(reason: String): CredentialResult {
+            calls++
+            return CredentialResult.Verified
+        }
+    }
+
+    @Test
+    fun freshAndUpgradedProfilesStartUnlockedWithoutPrompting() = runBlocking {
+        // fresh profile: no security.json
+        val freshPrompt = CountingPrompt()
+        val fresh = DeskSecurity(profile, noLockFlag = false, prompt = freshPrompt, keyProvider = DpapiKeyProvider(profile))
+        assertFalse(fresh.lock.isLocked, "fresh profile: unlocked")
+        assertFalse(fresh.status.value.requireUnlock)
+        assertFalse(fresh.lock.tick(), "no auto-lock")
+        assertTrue(fresh.lock.authorizeSensitive("health") && fresh.lock.authorizeSensitive("money"))
+        fresh.lock.lockNow()
+        assertFalse(fresh.lock.isLocked)
+        assertEquals(0, freshPrompt.calls)
+
+        // upgraded profile: the pre-2026-12-25 file had the lock ON
+        val upgraded = createTempDirectory("vf-h1-upgrade-").toFile()
+        try {
+            File(upgraded, "security.json").writeText("{\"requireUnlock\":true}\n")
+            val prompt = CountingPrompt()
+            val s = DeskSecurity(upgraded, noLockFlag = false, prompt = prompt, keyProvider = DpapiKeyProvider(upgraded))
+            assertFalse(s.lock.isLocked, "upgraded profile: unlocked")
+            assertTrue(s.lock.authorizeSensitive("money"))
+            assertEquals(0, prompt.calls)
+            assertEquals("{\"appLock\":false}", File(upgraded, "security.json").readText().trim(), "flipped once on upgrade")
+            assertFalse(SecuritySettingsStore(upgraded).migrateLegacy(), "migration runs only once")
+        } finally {
+            upgraded.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun turningTheLockOnRestoresTheOldBehaviour() = runBlocking {
+        val prompt = CountingPrompt()
+        val s = DeskSecurity(profile, noLockFlag = false, prompt = prompt, keyProvider = DpapiKeyProvider(profile))
+        s.setRequireUnlock(true)
+        assertTrue(SecuritySettingsStore(profile).requireUnlock(), "opt-in persisted")
+        assertFalse(SecuritySettingsStore(profile).migrateLegacy(), "an explicit choice is never flipped")
+        s.lock.lockNow()
+        assertTrue(s.lock.isLocked, "Lock now works once on")
+
+        val next = DeskSecurity(profile, noLockFlag = false, prompt = prompt, keyProvider = DpapiKeyProvider(profile))
+        assertTrue(next.lock.isLocked, "opted in: locked on start")
+        assertFalse(next.lock.authorizeSensitive("normal"))
+        next.lock.unlock()
+        assertFalse(next.lock.isLocked)
+        assertEquals(1, prompt.calls)
+
+        val noLock = DeskSecurity(profile, noLockFlag = true, prompt = prompt, keyProvider = DpapiKeyProvider(profile))
+        assertFalse(noLock.lock.isLocked, "--no-lock still wins")
     }
 
     @Test

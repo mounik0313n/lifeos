@@ -194,6 +194,7 @@ StrongBox/TEE  ──wraps──▶  DB master key (256-bit random)  → SQLCiph
 Desk: same structure using OS keychain (Windows DPAPI / macOS Keychain)
 ```
 SQLCipher is enabled from Slice 2 behind `DbFactory` with a fixed dev passphrase (no plaintext→encrypted migration). Hardening phase H1 adds key wrapping (Keystore/StrongBox, DPAPI/Keychain), biometric or device-credential unlock, a 15-minute auto-lock timeout, and `FLAG_SECURE` on sensitive screens. Items marked sensitive (health, money) need re-authentication when opened.
+**Owner decision (2026-12-25): app lock and sensitive re-auth are opt-in and OFF by default; encryption at rest unchanged.**
 
 ---
 
@@ -642,7 +643,7 @@ UI event ─▶ Intent ─▶ Reducer/UseCase ─▶ Command ─▶ EventStore �
 - **Build:** Gradle dependency verification (`verification-metadata.xml`), pinned versions, no Firebase/analytics/crash SDKs, an SBOM generated per build, and checks that the build is reproducible.
 - **Desk:** binds to the LAN interface only. An OS firewall denies outbound traffic for Desk except to its paired peer subnet. llama.cpp is bound to `127.0.0.1`.
 - **Logs:** a structured local ring buffer with no content in logs (IDs and codes only), encrypted at rest.
-- **Database encryption:** SQLCipher from Slice 2 behind `DbFactory` with a fixed dev passphrase; H1 adds key wrapping (Keystore/StrongBox, DPAPI/Keychain), biometric/device-credential lock, 15-min auto-lock, and `FLAG_SECURE`.
+- **Database encryption:** SQLCipher from Slice 2 behind `DbFactory` with a fixed dev passphrase; H1 adds key wrapping (Keystore/StrongBox, DPAPI/Keychain), biometric/device-credential lock, 15-min auto-lock, and `FLAG_SECURE`. Owner decision (2026-12-25): app lock and sensitive re-auth are opt-in and OFF by default; encryption at rest unchanged.
 - **Provenance & isolation:** `items`, `episodes`, `facts`, few-shot examples, and Morning Pack entries carry `caps`; planner context builder accepts only `USER` provenance. Device-local `local_*` tables are never synced.
 - **Backups:** `age` to recipient keys. A restore drill decrypts in the sandbox and compares row counts and hash-chain heads.
 

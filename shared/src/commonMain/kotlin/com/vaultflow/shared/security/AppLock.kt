@@ -32,18 +32,20 @@ sealed interface LockState {
 }
 
 /**
- * App lock state machine (ARCHITECTURE §2.4 / H1): locked on start, auto-lock after [idleTimeoutMs] without
- * user activity, unlock only through [DeviceCredentialPrompt], and items with sensitivity health/money need a
- * fresh credential when the last successful one is older than [sensitiveReauthMs] even while unlocked.
+ * App lock state machine (ARCHITECTURE §2.4 / H1). Owner decision (2026-12-25): the lock is opt-in and OFF by
+ * default ([requireUnlock] = false). When ON: locked on start, auto-lock after [idleTimeoutMs] without user
+ * activity, unlock only through [DeviceCredentialPrompt], and items with sensitivity health/money need a fresh
+ * credential when the last successful one is older than [sensitiveReauthMs] even while unlocked.
  *
  * Pure (clock injected); the Desk shell feeds [onUserActivity] from window input events and calls [tick]
- * periodically. With [requireUnlock] = false (setting off, or the `--no-lock` automation flag) it never locks
- * on its own and sensitive items open without a prompt; [lockNow] still locks.
+ * periodically. With [requireUnlock] = false (the default, or the `--no-lock` automation flag) it never locks,
+ * [lockNow] is a no-op (nobody can lock themselves out by accident) and [authorizeSensitive] returns true
+ * immediately without a prompt.
  */
 class AppLock(
     private val clockNowMs: () -> Long,
     private val prompt: DeviceCredentialPrompt,
-    requireUnlock: Boolean = true,
+    requireUnlock: Boolean = false,
     val idleTimeoutMs: Long = DEFAULT_IDLE_TIMEOUT_MS,
     val sensitiveReauthMs: Long = DEFAULT_SENSITIVE_REAUTH_MS,
 ) {
@@ -85,8 +87,9 @@ class AppLock(
         return true
     }
 
+    /** Locks immediately; a no-op while the lock is off (nothing should lock a lock the owner did not turn on). */
     fun lockNow() {
-        if (_state.value is LockState.Unlocking) return
+        if (!_requireUnlock.value || _state.value is LockState.Unlocking) return
         _state.value = LockState.Locked
         _message.value = null
     }
@@ -120,8 +123,9 @@ class AppLock(
      * `health` / `money`: yes if the last credential is at most [sensitiveReauthMs] old, else prompts again.
      */
     suspend fun authorizeSensitive(sensitivity: String): Boolean {
+        if (!_requireUnlock.value) return true // lock off (default): sensitive re-auth is off too
         if (isLocked) return false
-        if (!_requireUnlock.value || sensitivity !in SENSITIVE) return true
+        if (sensitivity !in SENSITIVE) return true
         val last = lastAuthMs
         if (last != null && clockNowMs() - last <= sensitiveReauthMs) return true
         return promptMutex.withLock {

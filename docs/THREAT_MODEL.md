@@ -8,7 +8,8 @@ until the lead re-runs `scripts/final-audit.ps1` after the merge and re-reviews 
 
 Status meanings: **MITIGATED** means the control is in code on `main`, an automated test or guard proves it, and
 any residual risk is accepted. **PARTIAL** means a control exists but has a known gap. **OPEN** means there is no
-control yet, or the control exists only on an unmerged branch.
+control yet, or the control exists only on an unmerged branch. **ACCEPTED-RISK** means the owner decided not to
+mitigate (the decision and its date are in the row).
 
 `scripts/final-audit.ps1` reads every table row below that starts with `| T<n> |` and ends with a status column
 of OPEN or PARTIAL, and lists them in `docs/AUDIT_REPORT.md`. Keep that format.
@@ -168,6 +169,7 @@ The brain follows the CaMeL pattern (ARCHITECTURE §5):
 | ID | Threat | Mitigation in code | Test / guard | Residual risk | Status |
 |---|---|---|---|---|---|
 | T38 | Personal content (titles, bodies, prompts, transcripts, LLM responses) lands in logcat, Desk console, or Gradle/selftest output (ARCHITECTURE §19 "no content in logs") | Logs carry ids, codes and timings only (`LlamaCppExecutor` `log` gets request ids only; `LlamaServerManager` discards child stdout/stderr; Android `Log.i` lines in `MainActivity`/`ReminderReceivers` carry ids and ms). `verifyNoContentLogging` (H4) flags any `Log.*`/`println`/`print`/`System.out|err`/`logger.*`/`log(...)` call in app code that interpolates or passes a content-like value (`text`, `title`, `body`, `prompt`, `response`, `raw`, `query`, `transcript`, `summary`, `note`, `reply`, `*Text`, `*Title`, ...). | `verifyNoContentLogging`, fixtures (`content-logging/Leaky.kt`) | It is a name-based heuristic: content held in a variable named `s` or `x` is not caught. The encrypted structured ring-buffer log (§19) is not built; logcat is readable via adb on debug builds. | PARTIAL |
+| T39 | Someone at the logged-in, unlocked laptop (or a thief with the unlocked session) opens Desk and reads the vault, including health/money items | H1 built an app lock (lock on start, 15 min idle auto-lock, Windows-password unlock, sensitive re-auth, redacted tray/notifications). **Owner decision (2026-12-25): app lock and sensitive re-auth are opt-in and OFF by default; encryption at rest unchanged** (the CredUI/`LogonUserW` unlock cannot check a PIN / Windows Hello, which locked the owner out). Settings → Security can turn it on; legacy profiles were flipped OFF once. | `AppLockTest.offByDefaultNeverLocksNeverPrompts`, `AppLockTest.turningTheLockOnRestoresTheOldBehaviour`, `DeskSecurityTest.freshAndUpgradedProfilesStartUnlockedWithoutPrompting`, `DeskSecurityTest.turningTheLockOnRestoresTheOldBehaviour` | By default the only barrier is the Windows session lock. The DB stays SQLCipher with a DPAPI-wrapped key (T1), which never protected against the logged-in user anyway (X8). Windows Hello unlock (`UserConsentVerifier`) is not built. | ACCEPTED-RISK |
 
 ## 5.9 STRIDE per flow (index into the rows above)
 

@@ -3,6 +3,18 @@
 Status: **PARTIAL** (rebased onto main @85b5a50, which has 9b, Slice 10 voice and 8d tools). Desk is host-DONE. The real Windows Security dialog check is OWNER-PENDING. Android Keystore wrapping is not built, and FLAG_SECURE is DEVICE-PENDING.
 Spec: ARCHITECTURE §2.4, §19; BUILD_PLAN H1.
 
+> **Owner decision (2026-12-25): app lock and sensitive re-auth are opt-in and OFF by default; encryption at rest unchanged.**
+> The owner signs in to Windows with a PIN / Windows Hello, which the CredUI + `LogonUserW` unlock cannot check, so the default-ON lock locked them out. Now:
+> - `AppLock(requireUnlock = false)` is the default. While off: no lock on start, no 15 min auto-lock, `lockNow()` is a no-op, `authorizeSensitive()` returns true immediately, and the lock screen never shows.
+> - `<profile>/security.json` is now `{"appLock":true|false}`. A missing file or a legacy `{"requireUnlock":…}` file means OFF. The legacy file is rewritten once to `{"appLock":false}` (`SecuritySettingsStore.migrateLegacy`), so profiles that had the old default ON end up OFF. Only the Settings → Security switch **"App lock (asks for your Windows password)"** turns it on. The panel says PIN / Windows Hello is not supported yet.
+> - The "Lock" tab-bar button and "Lock now" show only while the lock is on.
+> - The lock screen (when opted in) names the way out: restart with `--no-lock` and switch App lock off in Security. `--no-lock` still forces it off for that run.
+> - The DB key stays DPAPI-wrapped. The key path never prompts and does not depend on the lock.
+> - The Windows Hello (`UserConsentVerifier`) route was started and dropped by this decision; nothing of it was committed.
+> - Tests: `AppLockTest.offByDefaultNeverLocksNeverPrompts`, `AppLockTest.turningTheLockOnRestoresTheOldBehaviour`, `DeskSecurityTest.freshAndUpgradedProfilesStartUnlockedWithoutPrompting`, `DeskSecurityTest.turningTheLockOnRestoresTheOldBehaviour`. The older lock tests now opt in explicitly (`requireUnlock = true`).
+>
+> Sections 3 and the manual check below describe the opted-in behaviour.
+
 ## Plan (as built)
 
 ### 1. Key provider and raw-key SQLCipher
@@ -51,7 +63,7 @@ Recovery rules:
   - `tick()` locks after 15 min without `onUserActivity()`;
   - `lockNow()`;
   - `authorizeSensitive("health"|"money")` re-prompts when the last credential is older than 5 min;
-  - with `requireUnlock=false` it never locks by itself, but Lock now still works.
+  - with `requireUnlock=false` (the default since 2026-12-25) it never locks, Lock now is a no-op and sensitive items open without a prompt.
 - Idle is measured from Compose/AWT input events, using one global `AWTEventListener` (key, mouse, motion, wheel) that covers every VaultFlow window. It is not Slice 6 system idle: system idle would never lock Desk while the owner works in other apps with Desk visible.
 - While locked:
   - the main window composes only `LockScreen` (the VaultFlowApp, Work and Security tabs are not in the composition);
@@ -67,9 +79,9 @@ Recovery rules:
   - Nothing is stored or logged.
 - Settings → **Security** tab (`SecurityPanel`):
   - key mode, key protection, last migration result (ms and events verified);
-  - a "Require unlock" switch, persisted in `<profile>/security.json`, default ON;
+  - an "App lock (asks for your Windows password)" switch, persisted in `<profile>/security.json` as `appLock`, default OFF (owner decision 2026-12-25), with a note that PIN / Windows Hello is not supported yet;
   - the re-auth rule text;
-  - a **Lock now** button. The main tab bar also has a "Lock" button.
+  - a **Lock now** button (only while the lock is on). The main tab bar also has a "Lock" button (only while the lock is on).
 - `--no-lock`: starts unlocked and never auto-locks. It is not persisted, and the panel shows a red notice. It is for automation only.
 - Sensitive detail: `ItemUiModel.sensitivity` (from `items.sensitivity`) and a shared `LocalSensitiveOpenGate` (default allow-all). `TaskItemCard`'s Edit button (the item detail on Now/Inbox/Vault) asks the gate. Desk's gate is backed by `AppLock.authorizeSensitive`.
 
@@ -89,11 +101,12 @@ Recovery rules:
 | Crash at any step → recoverable | same | `crashAfterEachStepIsRecoverable` (all 6 steps), `tornRekeyIsRecoveredFromTheVerifiedBackup`, `staleVerifiedBackupIsNeverRestoredOverNewerData`, `keyCreationFailureLeavesTheDevDbUntouched`, `unreadableWrappedKeyIsNeverReplaced` | DONE |
 | Idempotent second run | same | `secondRunIsIdempotent` (byte-identical file), `freshProfileGetsRawKeyFromTheStart` | DONE |
 | `legacy=4` settings kept | `SqlCipherKeys.properties` (`getV4Defaults`) | old-URL-created DB opens via Properties (all migration tests seed through the dev path) | DONE |
-| Lock on start + 15 min idle auto-lock | `shared/.../security/AppLock.kt`, `desk/.../security/DeskSecurity.kt` | `AppLockTest.startsLockedUnlocksAndAutoLocksAfter15MinIdle` | DONE |
+| Lock on start + 15 min idle auto-lock (opt-in since 2026-12-25) | `shared/.../security/AppLock.kt`, `desk/.../security/DeskSecurity.kt` | `AppLockTest.startsLockedUnlocksAndAutoLocksAfter15MinIdle`, `turningTheLockOnRestoresTheOldBehaviour` | DONE |
+| Lock + sensitive re-auth OFF by default; legacy profiles flipped OFF once (owner decision 2026-12-25) | `AppLock.kt`, `DeskSecurity.kt` (`SecuritySettingsStore.migrateLegacy`), `SecurityScreens.kt`, `DeskApp.kt` (Lock button only when on) | `AppLockTest.offByDefaultNeverLocksNeverPrompts`, `DeskSecurityTest.freshAndUpgradedProfilesStartUnlockedWithoutPrompting`, `DeskSecurityTest.turningTheLockOnRestoresTheOldBehaviour` | DONE |
 | Nothing rendered while locked; tray/notifications/overlay redacted | `desk/.../DeskApp.kt`, `DeskTray.kt`, `FocusOverlayWindow.kt`, `security/SecurityScreens.kt` | `DeskSecurityTest.lockedNotificationsCarryNoTitles`; composition gating is code review only (no Compose UI test harness in desk) | PARTIAL (visual OWNER-PENDING) |
 | Windows credential unlock (CredUI + unpack + LogonUserW, buffers zeroed) | `desk/.../security/WindowsCredentialPrompt.kt` | `DeskSecurityTest.windowsUserNamesSplitForLogonUser`; state machine with a fake prompt (`AppLockTest.failedOrCancelledPromptStaysLocked`) | OWNER-PENDING (real dialog, see manual check) |
-| Windows Hello via the same CredUI flow | same | none | NOT DONE (a PIN/Hello tile gives a credential LogonUserW can't check → "choose your Windows password") |
-| "Require unlock" setting (default ON) + `--no-lock` | `DeskSecurity.kt` (`SecuritySettingsStore`), `Main.kt` | `DeskSecurityTest.deskSecurityMigratesADevProfileAndGatesUnlock`, `noLockFlagStartsUnlockedWithoutPersisting`, `AppLockTest.requireUnlockOffNeverLocksByItselfButLockNowWorks` | DONE |
+| Windows Hello via the same CredUI flow | same | none | NOT DONE (a PIN/Hello tile gives a credential LogonUserW can't check → "choose your Windows password"); ACCEPTED-RISK: lock is opt-in/OFF (owner decision 2026-12-25) |
+| "App lock" setting (default OFF since 2026-12-25) + `--no-lock` | `DeskSecurity.kt` (`SecuritySettingsStore`), `Main.kt` | `DeskSecurityTest.deskSecurityMigratesADevProfileAndGatesUnlock`, `noLockFlagStartsUnlockedWithoutPersisting`, `AppLockTest.offByDefaultNeverLocksNeverPrompts` | DONE |
 | Sensitive (health/money) re-auth after 5 min | `AppLock.authorizeSensitive`, `shared/.../ui/SensitiveOpenGate.kt`, `TaskEditor.kt`, `VaultFlowModels.kt`, `VaultFlowRuntime.kt` (2 lines: `sensitivity = …`) | `AppLockTest.sensitiveItemsNeedFreshCredentialAfter5Min` | DONE (host). Note: nothing in the app can mark an item health/money yet, so this is dormant in practice |
 | Settings → Security section | `security/SecurityScreens.kt` (`SecurityPanel`), `DeskApp.kt` Security tab | visual OWNER-PENDING | DONE (code) |
 | 9b backup / restore drill on the raw-keyed DB (merge fix) | `shared/.../backup/DeskBackupService.kt` (`dbKey`), `desk/.../NightDesk.kt`, `Main.kt` | `DbKeyMigrationTest.nightBackupAndRestoreDrillWorkOnTheRawKeyedDb` | DONE |
@@ -113,11 +126,12 @@ Recovery rules:
 - Key blob: 294 bytes (DPAPI). Marker: 106 bytes.
 
 ## OWNER-PENDING manual check (real Windows Security dialog, about 2 minutes)
-1. Run `.\gradlew.bat :desk:run --no-daemon --args="--profile C:\Temp\vf-h1-manual"`. Only the lock screen should show: no items, tray tooltip "VaultFlow · Locked". Click **Unlock**, then type a wrong password in the Windows Security dialog. It should say "Wrong password" and stay locked. Then use your real Windows password: VaultFlow unlocks.
+0. Since 2026-12-25 the lock is OFF by default: a first run opens straight into the app with no prompt (check this). To test the lock, go to **Security**, turn on "App lock (asks for your Windows password)", quit and start again. Only for owners who sign in with a Windows password.
+1. Run `.\gradlew.bat :desk:run --no-daemon --args="--profile C:\Temp\vf-h1-manual"`. With App lock on, only the lock screen should show: no items, tray tooltip "VaultFlow · Locked". Click **Unlock**, then type a wrong password in the Windows Security dialog. It should say "Wrong password" and stay locked. Then use your real Windows password: VaultFlow unlocks.
 2. In **Security**, check that the key reads "raw 256-bit key (no KDF)" and the protection "Windows DPAPI (CurrentUser)". Click **Lock now**: the lock screen returns. Unlock, then leave the app untouched for 15 minutes: it locks by itself.
 3. Optional: press the command-bar hotkey while locked. The lock screen should come up, not the command bar. Delete `C:\Temp\vf-h1-manual` afterwards.
 
-If you sign in only with a PIN or Windows Hello, choose "More choices → password" in the dialog. If you cannot unlock at all, start Desk with `--no-lock` or set `"requireUnlock":false` in `security.json`.
+If you sign in only with a PIN or Windows Hello, choose "More choices → password" in the dialog. If you cannot unlock at all, start Desk with `--no-lock` and turn App lock off in Security (or set `"appLock":false` in `security.json`).
 
 **First start on the real profile:** the next normal Desk start rekeys `%APPDATA%\VaultFlow\vaultflow.db` in place (backup, verify, then delete). Expect `VF_SECURITY: … migration MIGRATED in … ms` on the console and the matching status in the Security tab. If anything fails it stays on the dev key (`FAILED_KEPT_DEV`) and the DB is never deleted. The real profile was **not** touched by any test.
 
@@ -131,7 +145,7 @@ If you sign in only with a PIN or Windows Hello, choose "More choices → passwo
   - `deskNightWiring(..., dbKey = security::databaseKey)` is wired in `Main.kt`.
   - Covered by `DbKeyMigrationTest.nightBackupAndRestoreDrillWorkOnTheRawKeyedDb`: rekey, `VACUUM INTO`, age encrypt, restore drill `ok`.
   - `NightSelfTest` still uses dev-key temp profiles.
-- **Windows Hello / PIN unlock:** not supported. LogonUserW needs the password. A WinRT `UserConsentVerifier` route would add Hello but needs WinRT interop.
+- **Windows Hello / PIN unlock:** not supported. LogonUserW needs the password. A WinRT `UserConsentVerifier` route would add Hello but needs WinRT interop. Because of this the lock is opt-in and OFF by default (owner decision 2026-12-25): an unattended unlocked laptop exposes the vault UI (ACCEPTED-RISK, THREAT_MODEL T39).
 - **Lockout side effects:** each failed LogonUserW counts toward the Windows account-lockout policy and writes a 4625 audit event. A success writes 4624.
 - **No lock on Windows session lock or sleep:** H1 locks on idle and on start only. `WTSRegisterSessionNotification` would add it.
 - **Key in memory:** the key lives in JVM heap while the DB is open, in the driver's `Properties` (needed to open pooled connections). This is unavoidable with this driver.

@@ -41,6 +41,10 @@ internal fun LockScreen(lock: AppLock) {
                 Text("VaultFlow is locked", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(8.dp))
                 Text("Unlock with your Windows password.", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "PIN / Windows Hello is not supported yet. Can't unlock? Restart with --no-lock and turn App lock off in Security.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
                 Spacer(Modifier.height(16.dp))
                 Button(
                     enabled = state != LockState.Unlocking,
@@ -69,13 +73,15 @@ internal fun SecurityPanel(security: DeskSecurity) {
         )
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Switch(checked = s.requireUnlock, onCheckedChange = { security.setRequireUnlock(it) })
-            Text("Require unlock (on start and after ${security.lock.idleTimeoutMs / 60_000} min idle)")
+            Text("App lock (asks for your Windows password)")
         }
-        if (s.noLockFlag) Text("--no-lock is set: locking is off for this run (automation only).", color = MaterialTheme.colorScheme.error)
         Text(
-            "Health / money items ask again when the last unlock is older than ${security.lock.sensitiveReauthMs / 60_000} min.",
+            "Off by default. PIN / Windows Hello is not supported yet: turn this on only if you sign in to Windows with a password. " +
+                "When on: locks on start and after ${security.lock.idleTimeoutMs / 60_000} min idle, and health / money items ask again " +
+                "when the last unlock is older than ${security.lock.sensitiveReauthMs / 60_000} min. The database stays encrypted either way.",
             style = MaterialTheme.typography.bodySmall,
         )
-        OutlinedButton(onClick = { security.lock.lockNow() }) { Text("Lock now") }
+        if (s.noLockFlag) Text("--no-lock is set: locking is off for this run (automation only).", color = MaterialTheme.colorScheme.error)
+        if (s.requireUnlock && !s.noLockFlag) OutlinedButton(onClick = { security.lock.lockNow() }) { Text("Lock now") }
     }
 }

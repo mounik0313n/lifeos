@@ -112,7 +112,7 @@ internal object SecuritySelfTest {
         var now = 0L
         var answer: CredentialResult = CredentialResult.Rejected
         var prompts = 0
-        val lock = AppLock({ now }, { prompts++; answer })
+        val lock = AppLock({ now }, { prompts++; answer }, requireUnlock = true) // opt-in path (lock is OFF by default)
         val startsLocked = lock.isLocked
         lock.unlock()
         val wrongStaysLocked = lock.isLocked

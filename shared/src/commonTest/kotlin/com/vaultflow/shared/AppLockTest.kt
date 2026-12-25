@@ -25,7 +25,7 @@ class AppLockTest {
     @Test
     fun startsLockedUnlocksAndAutoLocksAfter15MinIdle() = runBlockingTest {
         val prompt = FakePrompt()
-        val lock = AppLock({ now }, prompt)
+        val lock = AppLock({ now }, prompt, requireUnlock = true)
         assertEquals(LockState.Locked, lock.state.value)
         assertTrue(lock.isLocked)
         assertFalse(lock.tick(), "already locked")
@@ -49,7 +49,7 @@ class AppLockTest {
     @Test
     fun failedOrCancelledPromptStaysLocked() = runBlockingTest {
         val prompt = FakePrompt(CredentialResult.Rejected)
-        val lock = AppLock({ now }, prompt)
+        val lock = AppLock({ now }, prompt, requireUnlock = true)
         assertEquals(CredentialResult.Rejected, lock.unlock())
         assertEquals(LockState.Locked, lock.state.value)
         assertEquals("Wrong password", lock.message.value)
@@ -60,7 +60,7 @@ class AppLockTest {
         lock.unlock()
         assertTrue(lock.isLocked)
         assertEquals("choose your Windows password", lock.message.value)
-        val throwing = AppLock({ now }, { error("boom") })
+        val throwing = AppLock({ now }, { error("boom") }, requireUnlock = true)
         assertIs<CredentialResult.Error>(throwing.unlock())
         assertTrue(throwing.isLocked)
     }
@@ -68,7 +68,7 @@ class AppLockTest {
     @Test
     fun sensitiveItemsNeedFreshCredentialAfter5Min() = runBlockingTest {
         val prompt = FakePrompt()
-        val lock = AppLock({ now }, prompt)
+        val lock = AppLock({ now }, prompt, requireUnlock = true)
         lock.unlock()
         assertEquals(1, prompt.calls)
         now += 4 * minute
@@ -95,20 +95,39 @@ class AppLockTest {
     }
 
     @Test
-    fun requireUnlockOffNeverLocksByItselfButLockNowWorks() = runBlockingTest {
+    fun offByDefaultNeverLocksNeverPrompts() = runBlockingTest {
         val prompt = FakePrompt()
-        val lock = AppLock({ now }, prompt, requireUnlock = false)
+        val lock = AppLock({ now }, prompt) // owner decision 2026-12-25: default OFF
+        assertFalse(lock.requireUnlock.value)
         assertIs<LockState.Unlocked>(lock.state.value)
         now += 60 * minute
-        assertFalse(lock.tick())
+        assertFalse(lock.tick(), "no auto-lock while off")
         assertTrue(lock.authorizeSensitive("health"))
-        assertEquals(0, prompt.calls)
+        assertTrue(lock.authorizeSensitive("money"))
+        assertFalse(lock.needsReauth("money"))
         lock.lockNow()
-        assertTrue(lock.isLocked)
-        lock.unlock()
-        assertEquals(1, prompt.calls)
+        assertFalse(lock.isLocked, "lockNow is a no-op while the lock is off")
+        assertEquals(0, prompt.calls)
+    }
+
+    @Test
+    fun turningTheLockOnRestoresTheOldBehaviour() = runBlockingTest {
+        val prompt = FakePrompt()
+        val lock = AppLock({ now }, prompt)
         lock.setRequireUnlock(true)
         now += 15 * minute
-        assertTrue(lock.tick(), "turning the setting on re-enables auto-lock")
+        assertTrue(lock.tick(), "turning the setting on re-enables the 15 min auto-lock")
+        assertFalse(lock.authorizeSensitive("normal"), "nothing opens while locked")
+        assertEquals(CredentialResult.Verified, lock.unlock())
+        assertEquals(1, prompt.calls)
+        now += 6 * minute
+        assertTrue(lock.needsReauth("health"), "sensitive re-auth is back")
+        assertTrue(lock.authorizeSensitive("health"))
+        assertEquals(2, prompt.calls)
+        lock.lockNow()
+        assertTrue(lock.isLocked, "lockNow works again")
+        lock.setRequireUnlock(false)
+        assertTrue(lock.authorizeSensitive("money"), "off again: sensitive opens without a prompt")
+        assertEquals(2, prompt.calls)
     }
 }

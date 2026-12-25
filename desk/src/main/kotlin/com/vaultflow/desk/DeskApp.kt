@@ -87,6 +87,7 @@ internal fun ApplicationScope.DeskApp(
     val trayAvailable = remember { isTraySupported }
     val lockState by security.lock.state.collectAsState()
     val locked = lockState !is LockState.Unlocked
+    val lockEnabled by security.lock.requireUnlock.collectAsState()
     val gate = remember(security, scope) {
         SensitiveOpenGate { sensitivity, onGranted ->
             scope.launch { if (security.lock.authorizeSensitive(sensitivity)) onGranted() }
@@ -173,7 +174,7 @@ internal fun ApplicationScope.DeskApp(
                             }
                         })
                     }
-                    VfButton("Lock", { security.lock.lockNow() }, kind = ButtonKind.GHOST, icon = VfIcons.Lock, compact = true) // H1
+                    if (lockEnabled) VfButton("Lock", { security.lock.lockNow() }, kind = ButtonKind.GHOST, icon = VfIcons.Lock, compact = true) // H1; app lock is opt-in (OFF by default)
                 },
             )
         }
