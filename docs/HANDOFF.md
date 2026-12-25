@@ -108,6 +108,7 @@ and life. Runs only on the owner's devices: OnePlus 13 (Android), Windows laptop
 - 2026-12-25 — items.caps = union of all contributing events' caps; an item touched by any untrusted event stays untrusted permanently (deliberate, conservative).
 - 2026-12-25 — Keystore USB backup DONE (owner confirmed).
 - 2026-12-25 — Autonomous build mode order: `3+4 → 5a+5b → 6 → 7 → 8a → 8b → 8c → 9a → 9b → 9c → 10 → H1 → H2 → H3 → H4`. iOS shell: blocked (needs macOS).
+- 2026-12-25 — Owner defaults (editable in settings later): day `06:30–22:30`, `deep_work_max = 240 min`, energy high `09–12`, dip `14–16`, medium `16–19`; Slice 6 private-app list empty; autonomous away-mode order `3+4 leftovers → 5a+5b → 6 → 7 → 8b → 8a → 8c → 9a → 9b → 9c → 10 → H1 → H2 → H4` (H3 skipped).
 
 ## 8. How to resume (for any new AI chat)
 Read this file, then the newest entry in docs/MILESTONES.md, then docs/PROGRESS.md.

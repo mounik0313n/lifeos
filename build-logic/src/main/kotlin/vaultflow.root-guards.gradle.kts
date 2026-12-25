@@ -1,5 +1,6 @@
 import com.vaultflow.buildlogic.GuardChecks
 import com.vaultflow.buildlogic.VerifyGradleWrapperJarTask
+import com.vaultflow.buildlogic.VerifyPs1ScriptsTask
 import org.gradle.kotlin.dsl.register
 
 val verifyGradleWrapperJar = tasks.register<VerifyGradleWrapperJarTask>("verifyGradleWrapperJar") {
@@ -17,8 +18,14 @@ val verifyGuardSelfTests = tasks.register("verifyGuardSelfTests") {
     }
 }
 
+val verifyPs1Scripts = tasks.register<VerifyPs1ScriptsTask>("verifyPs1Scripts") {
+    group = "verification"
+    description = "Verifies all scripts/*.ps1 are pure ASCII and parse cleanly under powershell.exe 5.1."
+    scriptsDir.set(layout.projectDirectory.dir("scripts"))
+}
+
 subprojects {
     tasks.matching { it.name == "check" }.configureEach {
-        dependsOn(verifyGradleWrapperJar, verifyGuardSelfTests)
+        dependsOn(verifyGradleWrapperJar, verifyGuardSelfTests, verifyPs1Scripts)
     }
 }

@@ -1,5 +1,5 @@
 # Creates VaultFlow's single release keystore and signing.properties OUTSIDE the repo.
-# Run this script yourself — never share or commit the generated files or passwords.
+# Run this script yourself - never share or commit the generated files or passwords.
 $ErrorActionPreference = 'Stop'
 
 $keysDir = 'C:\Dev\lifeos-keys'

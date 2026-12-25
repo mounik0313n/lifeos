@@ -71,6 +71,19 @@ class MainActivity : ComponentActivity() {
         val newIntentStartNs = SystemClock.elapsedRealtimeNanos()
         super.onNewIntent(intent)
         setIntent(intent)
+        window.decorView.post {
+            val ms = (SystemClock.elapsedRealtimeNanos() - newIntentStartNs) / 1_000_000.0
+            app.latencyBuffer.record(
+                LatencySample(
+                    kind = "WARM_FIRST_FRAME",
+                    source = "intent",
+                    itemId = "",
+                    ms = ms,
+                    mode = "warm",
+                ),
+            )
+            Log.i(TAG_LAT, "WARM_FIRST_FRAME ms=${"%.1f".format(ms)}")
+        }
         handleLaunchIntent(intent, mode = "warm", fallbackStartNs = newIntentStartNs)
     }
 

@@ -409,6 +409,65 @@ object GuardChecks {
     }
 }
 
+abstract class VerifyPs1ScriptsTask : DefaultTask() {
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val scriptsDir: DirectoryProperty
+
+    @TaskAction
+    fun verify() {
+        val dir = scriptsDir.get().asFile
+        val ps1Files = dir.listFiles { f -> f.isFile && f.extension.equals("ps1", ignoreCase = true) }
+            ?.sortedBy { it.name }
+            .orEmpty()
+        if (ps1Files.isEmpty()) return
+
+        val nonAsciiErrors = mutableListOf<String>()
+        for (file in ps1Files) {
+            val bytes = file.readBytes()
+            val bad = bytes.withIndex().filter { it.value.toInt() and 0xFF > 127 }
+            if (bad.isNotEmpty()) {
+                val first = bad.first()
+                nonAsciiErrors.add("${file.name}: contains ${bad.size} non-ASCII byte(s) (first at offset ${first.index})")
+            }
+        }
+        if (nonAsciiErrors.isNotEmpty()) {
+            throw GradleException(
+                "FORBIDDEN non-ASCII bytes in scripts/*.ps1 (must be pure ASCII for PS 5.1):\n" +
+                    nonAsciiErrors.joinToString("\n") { "  - $it" },
+            )
+        }
+
+        val isWindows = System.getProperty("os.name").lowercase().contains("win")
+        if (!isWindows) return
+
+        val pathsLiteral = ps1Files.joinToString(",") { "'${it.absolutePath.replace("'", "''")}'" }
+        val template = listOf(
+            "\$ErrorActionPreference = 'Stop'",
+            "\$paths = @(__PATHS__)",
+            "\$bad = 0",
+            "foreach (\$p in \$paths) {",
+            "  \$tokens = \$null; \$errs = \$null",
+            "  [System.Management.Automation.Language.Parser]::ParseFile(\$p, [ref]\$tokens, [ref]\$errs) | Out-Null",
+            "  if (\$errs.Count -gt 0) {",
+            "    Write-Output \"PARSE_FAIL:\$p\"",
+            "    foreach (\$e in \$errs) { Write-Output \"  line \$(\$e.Extent.StartLineNumber): \$(\$e.Message)\" }",
+            "    \$bad++",
+            "  }",
+            "}",
+            "if (\$bad -gt 0) { exit 1 }",
+        ).joinToString("\n").replace("__PATHS__", pathsLiteral)
+        val proc = ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", template)
+            .redirectErrorStream(true)
+            .start()
+        val output = proc.inputStream.bufferedReader().readText()
+        val code = proc.waitFor()
+        if (code != 0) {
+            throw GradleException("PowerShell 5.1 parse error in scripts/*.ps1:\n$output")
+        }
+    }
+}
+
 abstract class ArchiveReleaseMappingTask : DefaultTask() {
     @get:Input
     abstract val versionName: Property<String>

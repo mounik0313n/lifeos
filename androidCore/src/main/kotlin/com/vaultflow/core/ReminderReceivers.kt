@@ -39,16 +39,23 @@ class ReminderReceiver : BroadcastReceiver() {
                 } else {
                     // Direct-boot locked fire: DB is encrypted/unreadable.
                     // Record fire in device-protected storage and post a GENERIC notification.
+                    // If past-due (> 60 s late), label it "Missed VaultFlow reminder" with no title.
                     val store = DirectBootAlarmStore(context)
                     val scheduledAt = store.findById(reminderId)?.fireAtMs
                     store.recordFire(reminderId, nowMs)
-                    val genericText = if (scheduledAt != null) {
-                        "Due ${IstFormatter.formatShort(scheduledAt)}"
+                    val isMissed = scheduledAt != null && nowMs > scheduledAt + 60_000L
+                    if (isMissed) {
+                        postMissedNotification(context, reminderId, scheduledAt)
+                        Log.i(TAG_REM, "LOCKED_MISSED_RECORDED id=$reminderId")
                     } else {
-                        "Reminder due"
+                        val genericText = if (scheduledAt != null) {
+                            "Due ${IstFormatter.formatShort(scheduledAt)}"
+                        } else {
+                            "Reminder due"
+                        }
+                        postNotification(context, reminderId, contentText = genericText)
+                        Log.i(TAG_REM, "LOCKED_FIRE_RECORDED id=$reminderId")
                     }
-                    postNotification(context, reminderId, contentText = genericText)
-                    Log.i(TAG_REM, "LOCKED_FIRE_RECORDED id=$reminderId")
                 }
             } finally {
                 pending.finish()

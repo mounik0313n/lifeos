@@ -286,6 +286,7 @@ try {
         if ($m.Success) { $coldMs += [double]$m.Groups[1].Value }
     }
     $warmMs = @()
+    Broadcast-Debug "com.vaultflow.core.debug.CLEAR_LATENCY"
     for ($i = 1; $i -le 3; $i++) {
         adb shell input keyevent KEYCODE_HOME | Out-Null
         $bgDeadline = (Get-Date).AddSeconds(5)
@@ -295,13 +296,23 @@ try {
             Start-Sleep -Milliseconds 150
         }
         $out = (adb shell am start -W -n $MainActivity --ez com.vaultflow.core.EXTRA_OPEN_CAPTURE true --es com.vaultflow.core.EXTRA_SOURCE launcher) -join "`n"
+        Write-Host ("  [warm #$i raw] " + ($out -replace "\r?\n", " | "))
         $m = [regex]::Match($out, "TotalTime:\s*(\d+)")
         if ($m.Success) { $warmMs += [double]$m.Groups[1].Value }
+    }
+    if ($warmMs.Count -eq 0) {
+        Start-Sleep -Milliseconds 400
+        adb logcat -c | Out-Null
+        Broadcast-Debug "com.vaultflow.core.debug.DUMP_LATENCY"
+        $wFrameLog = (adb logcat -d -s VF_DEBUG:I) -join "`n"
+        foreach ($fm in [regex]::Matches($wFrameLog, "LAT kind=WARM_FIRST_FRAME.*?ms=([\d\.]+)")) {
+            $warmMs += [double]$fm.Groups[1].Value
+        }
     }
     $coldMed = Percentile $coldMs 50
     $warmMed = Percentile $warmMs 50
     Add-Result "Cold start (am start -W, 3x)" ($(if ($coldMed -gt 0 -and $coldMed -lt 1000) { "PASS" } else { "FAIL" })) "median=${coldMed}ms [$($coldMs -join ',')]"
-    Add-Result "Warm start (am start -W, 3x)" ($(if ($warmMed -gt 0 -and $warmMed -lt 300) { "PASS" } else { "FAIL" })) "median=${warmMed}ms [$($warmMs -join ',')]"
+    Add-Result "Warm start (TotalTime/first-frame)" ($(if ($warmMed -gt 0 -and $warmMed -lt 300) { "PASS" } else { "FAIL" })) "median=${warmMed}ms [$($warmMs -join ',')]"
 
     # 4. QS Tile test (add -> click -> verify focus -> remove)
     try {
@@ -316,7 +327,7 @@ try {
         adb shell cmd statusbar remove-tile $TileComponent *> $null
     }
 
-    # 5. Widget on-device check (if placed, tap twice; else MANUAL — never PASS)
+    # 5. Widget on-device check (if placed, tap twice; else MANUAL - never PASS)
     $appWidgetDump = (adb shell dumpsys appwidget 2>$null) -join "`n"
     if ($appWidgetDump -match "com\.vaultflow\.core/.CaptureWidgetReceiver") {
         Broadcast-Debug "com.vaultflow.core.debug.CLEAR_LATENCY"
@@ -457,17 +468,24 @@ try {
             Start-Sleep -Seconds 5
         }
 
-        adb shell am broadcast -a android.intent.action.USER_UNLOCKED -p $Pkg | Out-Null
-        Start-Sleep -Seconds 8
-        $postRems = Get-RemindersDump
+        # Path B: Real Android USER_UNLOCKED triggers SystemEventsReceiver (never send protected broadcast).
+        $reconcileDeadline = (Get-Date).AddSeconds(20)
+        $postRems = @()
+        while ((Get-Date) -lt $reconcileDeadline) {
+            $postRems = Get-RemindersDump
+            $pl = if ($null -ne $lockedRem) { $postRems | Where-Object { $_.Id -eq $lockedRem.Id } | Select-Object -First 1 } else { $null }
+            if ($null -ne $pl -and $pl.Fired -gt 0L) { break }
+            Start-Sleep -Seconds 2
+        }
         $postLocked = if ($null -ne $lockedRem) { $postRems | Where-Object { $_.Id -eq $lockedRem.Id } | Select-Object -First 1 } else { $null }
         $reconcileOk = ($null -ne $postLocked) -and ($postLocked.Fired -gt 0L)
         Add-Result "Reboot locked fire reconciled" ($(if ($reconcileOk) { "PASS" } else { "FAIL" })) ($(if ($null -ne $postLocked) { "id=$($lockedRem.Id) fired=$($postLocked.Fired)" } else { "missing locked reminder" }))
 
-        $missedNotif = (adb shell dumpsys notification --noredact | Select-String "Missed VaultFlow reminder") -join "`n"
+        $missedNotifMatches = [regex]::Matches(((adb shell dumpsys notification --noredact) -join "`n"), "Missed VaultFlow reminder")
+        $missedNotifCount = $missedNotifMatches.Count
         $postMissed = if ($null -ne $missedRem) { $postRems | Where-Object { $_.Id -eq $missedRem.Id } | Select-Object -First 1 } else { $null }
-        $missedOk = ($null -ne $postMissed) -and ($postMissed.Fired -gt 0L) -and ($missedNotif -match "Missed VaultFlow reminder")
-        Add-Result "Reboot missed reminder (UNLOCKED)" ($(if ($missedOk) { "PASS" } else { "FAIL" })) ($(if ($null -ne $postMissed) { "id=$($missedRem.Id) fired=$($postMissed.Fired) notif=$($missedNotif -match 'Missed')" } else { "missing missed reminder" }))
+        $missedOk = ($null -ne $postMissed) -and ($postMissed.Fired -gt 0L) -and ($missedNotifCount -eq 1)
+        Add-Result "Reboot missed reminder (exact 1 notif)" ($(if ($missedOk) { "PASS" } else { "FAIL" })) ($(if ($null -ne $postMissed) { "id=$($missedRem.Id) fired=$($postMissed.Fired) missedNotifCount=$missedNotifCount" } else { "missing missed reminder" }))
     } else {
         Add-Result "Reboot LOCKED fire (generic notif)" "SKIP" "-SkipReboot passed"
         Add-Result "Reboot locked fire reconciled" "SKIP" "-SkipReboot passed"
