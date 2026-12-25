@@ -16,6 +16,9 @@ exported-component:com.vaultflow.core.CaptureWidgetReceiver
 # System broadcast receiver to re-arm local reminders on boot/time/tz/package-replaced:
 exported-component:com.vaultflow.core.SystemEventsReceiver
 
+# Direct-boot receiver to re-arm future alarms from device-protected storage before first unlock:
+exported-component:com.vaultflow.core.DirectBootReceiver
+
 # Merged transitively from AndroidX WorkManager via Glance 1.2.0 (protected by android.permission.DUMP):
 exported-component:androidx.work.impl.diagnostics.DiagnosticsReceiver
 

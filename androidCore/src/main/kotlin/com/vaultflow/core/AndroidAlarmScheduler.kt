@@ -11,6 +11,7 @@ class AndroidAlarmScheduler(
     private val context: Context,
 ) : PlatformAlarmScheduler {
     private val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+    private val directBootStore = DirectBootAlarmStore(context)
 
     override fun canScheduleExactAlarms(): Boolean = alarmManager.canScheduleExactAlarms()
 
@@ -25,6 +26,7 @@ class AndroidAlarmScheduler(
         )
         val fireIntent = reminderPendingIntent(reminderId, requestCode)
         alarmManager.setAlarmClock(AlarmManager.AlarmClockInfo(fireAtMs, showIntent), fireIntent)
+        directBootStore.save(reminderId, fireAtMs, requestCode)
     }
 
     // USE_EXACT_ALARM is declared in AndroidManifest.xml and ReminderEngine checks canScheduleExactAlarms().
@@ -35,6 +37,7 @@ class AndroidAlarmScheduler(
             fireAtMs,
             reminderPendingIntent(reminderId, requestCode),
         )
+        directBootStore.save(reminderId, fireAtMs, requestCode)
     }
 
     override fun scheduleInexactWhileIdle(reminderId: String, requestCode: Int, fireAtMs: Long) {
@@ -43,10 +46,12 @@ class AndroidAlarmScheduler(
             fireAtMs,
             reminderPendingIntent(reminderId, requestCode),
         )
+        directBootStore.save(reminderId, fireAtMs, requestCode)
     }
 
     override fun cancelAlarm(reminderId: String, requestCode: Int) {
         alarmManager.cancel(reminderPendingIntent(reminderId, requestCode))
+        directBootStore.remove(reminderId)
     }
 
     private fun reminderPendingIntent(reminderId: String, requestCode: Int): PendingIntent {

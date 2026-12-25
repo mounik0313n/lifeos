@@ -42,18 +42,30 @@ class DebugInspectReceiver : BroadcastReceiver() {
             }
             ACTION_CANCEL_TEST_REMINDERS -> {
                 val pending = goAsync()
+                val explicitIds = intent.getStringExtra("ids")
+                    ?.split(",")
+                    ?.map { it.trim() }
+                    ?.filter { it.isNotEmpty() }
+                    ?.toSet()
+                    .orEmpty()
                 CoroutineScope(Dispatchers.IO).launch {
                     try {
+                        if (!app.ensureUnlockedInit()) {
+                            Log.w(TAG, "CANCELLED_TEST_REMINDERS=SKIPPED_LOCKED")
+                            return@launch
+                        }
                         val ready = app.runtime.awaitReady()
-                        val engine = app.reminderEngine
+                        val engine = app.awaitReminderEngine()
                         val activeRems = ready.database.vaultFlowQueries.selectActiveReminders().executeAsList()
                         var cancelled = 0
                         for (rem in activeRems) {
+                            val byId = rem.id in explicitIds
                             val item = rem.item_id?.let {
                                 ready.database.vaultFlowQueries.selectItemById(it).executeAsOneOrNull()
                             }
-                            if (item != null && item.title.lowercase().startsWith("vf ")) {
-                                engine?.markDone(rem.id)
+                            val byPrefix = item != null && item.title.lowercase().startsWith("vf ")
+                            if (byId || byPrefix) {
+                                engine.markDone(rem.id)
                                 cancelled++
                             }
                         }

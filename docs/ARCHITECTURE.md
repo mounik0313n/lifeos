@@ -365,6 +365,7 @@ Invariant: count(local_alarm_registry where os_registered=1) == count(future rem
 - The code still calls **`canScheduleExactAlarms()`** before every exact alarm and uses the inexact fallback plus a warning card (`cards`; Guardian proper arrives in H2) if it returns false.
 - `PendingIntent` request codes come from a stable hash of the reminder ID, so re-arming is idempotent.
 - Armed state lives in device-local `local_alarm_registry`, never in the synced `reminders` table.
+- **Direct boot (`LOCKED_BOOT_COMPLETED`):** a minimal schedule (`reminderId -> "<fireAtMs>:<requestCode>"`, zero titles/content) is mirrored into device-protected storage (`DirectBootAlarmStore`) whenever an alarm is armed or cancelled, allowing `DirectBootReceiver` (`directBootAware="true"`) to re-arm future alarms before first unlock. `VaultFlowApplication` defers credential-encrypted DB access until `UserManager.isUserUnlocked`, and `SystemEventsReceiver` (`BOOT_COMPLETED`, `USER_UNLOCKED`, `TIME_SET`, `TIMEZONE_CHANGED`, `MY_PACKAGE_REPLACED`) awaits the initialized `ReminderEngine` via `goAsync()` to run full `rearmAll()` and post missed-reminder notifications.
 
 ---
 

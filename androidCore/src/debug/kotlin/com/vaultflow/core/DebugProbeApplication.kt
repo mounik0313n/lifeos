@@ -1,6 +1,8 @@
 package com.vaultflow.core
 
+import android.content.Context
 import android.os.StrictMode
+import android.os.UserManager
 import android.util.Log
 import app.cash.sqldelight.db.SqlDriver
 import com.vaultflow.shared.store.AndroidDbFactory
@@ -23,6 +25,11 @@ class DebugProbeApplication : VaultFlowApplication() {
                 .build(),
         )
         super.onCreate()
+        val um = getSystemService(Context.USER_SERVICE) as UserManager
+        if (!um.isUserUnlocked) {
+            Log.i(TAG, "SKIPPED_LOCKED_BOOT")
+            return
+        }
         Thread({ runProbe() }, "vf-db-probe").apply {
             isDaemon = true
             start()

@@ -124,12 +124,24 @@ function Get-RemindersDump {
     return $list
 }
 
+$ScriptCreatedReminders = New-Object System.Collections.Generic.List[object]
+
+function Track-Reminder($Rem) {
+    if ($null -ne $Rem) {
+        $ScriptCreatedReminders.Add($Rem) | Out-Null
+    }
+}
+
+function Is-KeyguardLocked {
+    $win = (adb shell dumpsys window 2>$null) -join "`n"
+    return ($win -match "mKeyguardShowing=true|isKeyguardShowing=true")
+}
+
 function Wake-And-Unlock {
     adb shell input keyevent KEYCODE_WAKEUP | Out-Null
     adb shell wm dismiss-keyguard | Out-Null
     Start-Sleep -Milliseconds 500
-    $win = (adb shell dumpsys window 2>$null) -join "`n"
-    if ($win -match "mKeyguardShowing=true|isKeyguardShowing=true") {
+    if (Is-KeyguardLocked) {
         throw "Phone is locked behind PIN/password keyguard (mKeyguardShowing=true). Please unlock and re-run."
     }
 }
@@ -139,7 +151,13 @@ function Restore-And-Cleanup {
     try { adb shell dumpsys battery reset *> $null } catch {}
     try { adb shell input keyevent KEYCODE_WAKEUP *> $null } catch {}
     try {
-        Broadcast-Debug "com.vaultflow.core.debug.CANCEL_TEST_REMINDERS"
+        $idsCsv = ($ScriptCreatedReminders | ForEach-Object { $_.Id } | Select-Object -Unique) -join ","
+        if ($idsCsv) {
+            adb shell am broadcast -a com.vaultflow.core.debug.CANCEL_TEST_REMINDERS -p $Pkg --es ids $idsCsv | Out-Null
+        } else {
+            adb shell am broadcast -a com.vaultflow.core.debug.CANCEL_TEST_REMINDERS -p $Pkg | Out-Null
+        }
+        Start-Sleep -Milliseconds 1000
         Broadcast-Debug "com.vaultflow.core.debug.CANCEL_NOTIFICATIONS"
     } catch {}
 }
@@ -172,6 +190,12 @@ if ($pkgDump -match "android\.permission\.INTERNET") {
     exit 1
 }
 Add-Result "No INTERNET permission" "PASS" "No INTERNET in dumpsys package"
+
+if ($pkgDump -notmatch "android\.permission\.POST_NOTIFICATIONS:\s*granted=true") {
+    Add-Result "POST_NOTIFICATIONS granted" "FAIL" "Grant notification permission in Settings (or open app and Allow) before running"
+    exit 1
+}
+Add-Result "POST_NOTIFICATIONS granted" "PASS" "granted=true"
 
 adb logcat -G 16M | Out-Null
 adb logcat -c | Out-Null
@@ -208,9 +232,14 @@ try {
     $warmMs = @()
     for ($i = 1; $i -le 3; $i++) {
         adb shell input keyevent KEYCODE_HOME | Out-Null
-        Start-Sleep -Milliseconds 400
+        $bgDeadline = (Get-Date).AddSeconds(5)
+        while ((Get-Date) -lt $bgDeadline) {
+            $resumed = (adb shell dumpsys activity activities 2>$null | Select-String "mResumedActivity|topResumedActivity") -join "`n"
+            if ($resumed -notmatch "com\.vaultflow\.core/\.MainActivity") { break }
+            Start-Sleep -Milliseconds 150
+        }
         $out = (adb shell am start -W -n $MainActivity --ez com.vaultflow.core.EXTRA_OPEN_CAPTURE true --es com.vaultflow.core.EXTRA_SOURCE launcher) -join "`n"
-        $m = [regex]::Match($out, "(?:TotalTime|WaitTime):\s*(\d+)")
+        $m = [regex]::Match($out, "TotalTime:\s*(\d+)")
         if ($m.Success) { $warmMs += [double]$m.Groups[1].Value }
     }
     $coldMed = Percentile $coldMs 50
@@ -261,6 +290,7 @@ try {
         if ($null -eq $newRem) {
             $e2eDetails += "'$($spec.Text)': exp=$($expectIst.ToString('dd/MM HH:mm')) act=MISSING"
         } else {
+            Track-Reminder $newRem
             $diffSec = [math]::Abs(($newRem.FireAt - $expectUtcMs) / 1000.0)
             $ok = $diffSec -le $spec.TolSec
             if ($ok) { $e2eMatched++ }
@@ -275,6 +305,7 @@ try {
     Submit-CaptureText "vf doze check in 2 minutes"
     Start-Sleep -Milliseconds 500
     $dozeRem = (Get-RemindersDump) | Where-Object { $beforeDozeIds -notcontains $_.Id -and $_.Cancelled -eq 0 } | Select-Object -First 1
+    Track-Reminder $dozeRem
     if ($null -eq $dozeRem) {
         Add-Result "Forced Doze fire" "FAIL" "No reminder created for 'vf doze check in 2 minutes'"
     } else {
@@ -319,11 +350,13 @@ try {
         Submit-CaptureText "vf survival check in 5 minutes"
         Start-Sleep -Milliseconds 400
         $survRem = (Get-RemindersDump) | Where-Object { $preRebootIds -notcontains $_.Id -and $_.Cancelled -eq 0 } | Select-Object -First 1
+        Track-Reminder $survRem
 
         $preMissedIds = @((Get-RemindersDump) | ForEach-Object { $_.Id })
         Submit-CaptureText "vf missed check in 20 seconds"
         Start-Sleep -Milliseconds 400
         $missedRem = (Get-RemindersDump) | Where-Object { $preMissedIds -notcontains $_.Id -and $_.Cancelled -eq 0 } | Select-Object -First 1
+        Track-Reminder $missedRem
 
         adb reboot
         adb wait-for-device
@@ -333,20 +366,35 @@ try {
             if ($bc -eq "1") { break }
             Start-Sleep -Seconds 2
         }
-        Start-Sleep -Seconds 15
-        $postRems = Get-RemindersDump
-        $alarmDump = (adb shell dumpsys alarm | Select-String $Pkg) -join "`n"
+        Start-Sleep -Seconds 8
 
-        $survOk = ($null -ne $survRem) -and ($alarmDump -match "requestCode=$($survRem.ReqCode)|$($survRem.ReqCode)|$($survRem.Id)")
-        Add-Result "Reboot alarm survival" ($(if ($survOk) { "PASS" } else { "FAIL" })) ($(if ($null -ne $survRem) { "id=$($survRem.Id) reqCode=$($survRem.ReqCode)" } else { "missing survival reminder" }))
+        # Path A: LOCKED direct-boot check (device-protected storage re-arm before first unlock)
+        $alarmDumpLocked = (adb shell dumpsys alarm | Select-String $Pkg) -join "`n"
+        $lockedSurvOk = ($null -ne $survRem) -and ($alarmDumpLocked -match "requestCode=$($survRem.ReqCode)|$($survRem.ReqCode)|$($survRem.Id)")
+        Add-Result "Reboot survival (LOCKED direct-boot)" ($(if ($lockedSurvOk) { "PASS" } else { "FAIL" })) ($(if ($null -ne $survRem) { "id=$($survRem.Id) reqCode=$($survRem.ReqCode)" } else { "missing survival reminder" }))
+
+        if (Is-KeyguardLocked) {
+            Write-Host ">>> Please UNLOCK the phone now to test the unlocked BOOT_COMPLETED + missed-reminder path, then press ENTER..." -ForegroundColor Yellow
+            Read-Host | Out-Null
+            Start-Sleep -Seconds 5
+        }
+
+        # Path B: UNLOCKED full DB rearmAll + missed-reminder notification
+        adb shell am broadcast -a android.intent.action.USER_UNLOCKED -p $Pkg | Out-Null
+        Start-Sleep -Seconds 8
+        $postRems = Get-RemindersDump
+        $alarmDumpUnlocked = (adb shell dumpsys alarm | Select-String $Pkg) -join "`n"
+        $survOk = ($null -ne $survRem) -and ($alarmDumpUnlocked -match "requestCode=$($survRem.ReqCode)|$($survRem.ReqCode)|$($survRem.Id)")
+        Add-Result "Reboot survival (UNLOCKED)" ($(if ($survOk) { "PASS" } else { "FAIL" })) ($(if ($null -ne $survRem) { "id=$($survRem.Id) reqCode=$($survRem.ReqCode)" } else { "missing survival reminder" }))
 
         $postMissed = if ($null -ne $missedRem) { $postRems | Where-Object { $_.Id -eq $missedRem.Id } | Select-Object -First 1 } else { $null }
         $missedNotif = (adb shell dumpsys notification --noredact | Select-String "Missed VaultFlow reminder") -join "`n"
         $missedOk = ($null -ne $postMissed) -and ($postMissed.Fired -gt 0L) -and ($missedNotif -match "Missed VaultFlow reminder")
-        Add-Result "Reboot missed reminder" ($(if ($missedOk) { "PASS" } else { "FAIL" })) ($(if ($null -ne $postMissed) { "id=$($missedRem.Id) fired=$($postMissed.Fired) notif=$($missedNotif -match 'Missed')" } else { "missing missed reminder" }))
+        Add-Result "Reboot missed reminder (UNLOCKED)" ($(if ($missedOk) { "PASS" } else { "FAIL" })) ($(if ($null -ne $postMissed) { "id=$($missedRem.Id) fired=$($postMissed.Fired) notif=$($missedNotif -match 'Missed')" } else { "missing missed reminder" }))
     } else {
-        Add-Result "Reboot alarm survival" "SKIP" "-SkipReboot passed"
-        Add-Result "Reboot missed reminder" "SKIP" "-SkipReboot passed"
+        Add-Result "Reboot survival (LOCKED direct-boot)" "SKIP" "-SkipReboot passed"
+        Add-Result "Reboot survival (UNLOCKED)" "SKIP" "-SkipReboot passed"
+        Add-Result "Reboot missed reminder (UNLOCKED)" "SKIP" "-SkipReboot passed"
     }
 
     # 8. StrictMode check
@@ -355,9 +403,16 @@ try {
 } finally {
     # Always cancel test reminders & notifications and verify no test alarms remain
     Restore-And-Cleanup
-    $leftover = (Get-RemindersDump) | Where-Object { $_.Cancelled -eq 0 }
-    $alarmLeft = (adb shell dumpsys alarm | Select-String $Pkg) -join "`n"
-    Add-Result "Test reminder cleanup" ($(if ($leftover.Count -eq 0) { "PASS" } else { "FAIL" })) "active_left=$($leftover.Count) alarm_lines=$(if ($alarmLeft) { ($alarmLeft -split "`n").Count } else { 0 })"
+    $createdIds = @($ScriptCreatedReminders | ForEach-Object { $_.Id } | Select-Object -Unique)
+    $createdCodes = @($ScriptCreatedReminders | ForEach-Object { $_.ReqCode } | Select-Object -Unique)
+    $leftover = (Get-RemindersDump) | Where-Object { $_.Cancelled -eq 0 -and $createdIds -contains $_.Id }
+    $alarmDumpFinal = (adb shell dumpsys alarm | Select-String $Pkg) -join "`n"
+    $leftCodes = @($createdCodes | Where-Object { $_ -and $alarmDumpFinal -match $_ })
+    if ($leftover.Count -gt 0 -or $leftCodes.Count -gt 0) {
+        Write-Host "!!! WARNING: TEST ALARMS STILL ACTIVE — CANCEL MANUALLY OR UNINSTALL/REINSTALL (OnePlus blocks pm clear) !!!" -ForegroundColor Red
+        foreach ($l in $leftover) { Write-Host "  LEFTOVER: id=$($l.Id) reqCode=$($l.ReqCode) ist=$($l.Ist)" -ForegroundColor Red }
+    }
+    Add-Result "Test reminder cleanup" ($(if ($leftover.Count -eq 0 -and $leftCodes.Count -eq 0) { "PASS" } else { "FAIL" })) "active_left=$($leftover.Count) alarm_codes_left=$($leftCodes.Count)"
 }
 
 # Save report + print summary

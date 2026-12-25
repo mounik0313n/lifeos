@@ -1,13 +1,19 @@
 package com.vaultflow.core
 
+import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.vaultflow.shared.engines.ReminderEngine
+import com.vaultflow.shared.ui.IstFormatter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -19,7 +25,9 @@ class ReminderReceiver : BroadcastReceiver() {
         val app = context.applicationContext as VaultFlowApplication
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                app.reminderEngine?.onFired(reminderId, System.currentTimeMillis())
+                if (app.ensureUnlockedInit()) {
+                    app.awaitReminderEngine().onFired(reminderId, System.currentTimeMillis())
+                }
                 postNotification(context, reminderId)
             } finally {
                 pending.finish()
@@ -28,13 +36,12 @@ class ReminderReceiver : BroadcastReceiver() {
     }
 
     private fun postNotification(context: Context, reminderId: String) {
+        if (!hasNotificationPermission(context)) {
+            Log.w(TAG_REM, "NOTIF_SKIPPED_NO_PERM id=$reminderId")
+            return
+        }
         val mgr = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            "VaultFlow Reminders",
-            NotificationManager.IMPORTANCE_HIGH,
-        )
-        mgr.createNotificationChannel(channel)
+        ensureChannel(mgr)
 
         val code = ReminderEngine.stableRequestCode(reminderId)
         val openPi = PendingIntent.getActivity(
@@ -73,18 +80,35 @@ class ReminderReceiver : BroadcastReceiver() {
     }
 
     companion object {
+        const val TAG_REM = "VF_REMINDER"
         const val ACTION_FIRE = "com.vaultflow.core.REMINDER_FIRE"
         const val EXTRA_REMINDER_ID = "reminder_id"
         const val CHANNEL_ID = "vaultflow_reminders"
 
-        fun postMissedNotification(context: Context, reminderId: String, scheduledFireAtMs: Long) {
-            val mgr = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        private fun hasNotificationPermission(context: Context): Boolean =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+                    PackageManager.PERMISSION_GRANTED
+            } else {
+                true
+            }
+
+        private fun ensureChannel(mgr: NotificationManager) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
                 "VaultFlow Reminders",
                 NotificationManager.IMPORTANCE_HIGH,
             )
             mgr.createNotificationChannel(channel)
+        }
+
+        fun postMissedNotification(context: Context, reminderId: String, scheduledFireAtMs: Long) {
+            if (!hasNotificationPermission(context)) {
+                Log.w(TAG_REM, "MISSED_SKIPPED_NO_PERM id=$reminderId")
+                return
+            }
+            val mgr = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            ensureChannel(mgr)
 
             val code = ReminderEngine.stableRequestCode(reminderId)
             val openPi = PendingIntent.getActivity(
@@ -93,7 +117,7 @@ class ReminderReceiver : BroadcastReceiver() {
                 Intent(context, MainActivity::class.java),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
-            val timeLabel = com.vaultflow.shared.ui.IstFormatter.formatShort(scheduledFireAtMs)
+            val timeLabel = IstFormatter.formatShort(scheduledFireAtMs)
             val notif = NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_launcher)
                 .setContentTitle("Missed VaultFlow reminder")
@@ -103,6 +127,7 @@ class ReminderReceiver : BroadcastReceiver() {
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .build()
             mgr.notify(code, notif)
+            Log.i(TAG_REM, "MISSED_POSTED id=$reminderId due=\"$timeLabel\"")
         }
     }
 }
@@ -117,9 +142,12 @@ class ReminderActionReceiver : BroadcastReceiver() {
         val app = context.applicationContext as VaultFlowApplication
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                when (intent.action) {
-                    ACTION_DONE -> app.reminderEngine?.markDone(reminderId)
-                    ACTION_SNOOZE_10M -> app.reminderEngine?.snooze10m(reminderId)
+                if (app.ensureUnlockedInit()) {
+                    val engine = app.awaitReminderEngine()
+                    when (intent.action) {
+                        ACTION_DONE -> engine.markDone(reminderId)
+                        ACTION_SNOOZE_10M -> engine.snooze10m(reminderId)
+                    }
                 }
             } finally {
                 pending.finish()
@@ -133,6 +161,39 @@ class ReminderActionReceiver : BroadcastReceiver() {
     }
 }
 
+/**
+ * Direct-boot receiver for `LOCKED_BOOT_COMPLETED`.
+ * Reads ONLY the minimal device-protected schedule (id, fireAt, requestCode — no content)
+ * and re-arms future alarms before first unlock.
+ */
+class DirectBootReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != Intent.ACTION_LOCKED_BOOT_COMPLETED) return
+        val pending = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val store = DirectBootAlarmStore(context)
+                val scheduler = AndroidAlarmScheduler(context)
+                val nowMs = System.currentTimeMillis()
+                var rearmed = 0
+                for (entry in store.loadAll()) {
+                    if (entry.fireAtMs > nowMs) {
+                        if (scheduler.canScheduleExactAlarms()) {
+                            scheduler.scheduleExactAlarmClock(entry.reminderId, entry.requestCode, entry.fireAtMs)
+                        } else {
+                            scheduler.scheduleInexactWhileIdle(entry.reminderId, entry.requestCode, entry.fireAtMs)
+                        }
+                        rearmed++
+                    }
+                }
+                Log.i(ReminderReceiver.TAG_REM, "DIRECT_BOOT_REARM count=$rearmed")
+            } finally {
+                pending.finish()
+            }
+        }
+    }
+}
+
 class SystemEventsReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
@@ -141,7 +202,9 @@ class SystemEventsReceiver : BroadcastReceiver() {
         val app = context.applicationContext as VaultFlowApplication
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                app.reminderEngine?.rearmAll(System.currentTimeMillis())
+                if (app.ensureUnlockedInit()) {
+                    app.awaitReminderEngine().rearmAll(System.currentTimeMillis())
+                }
             } finally {
                 pending.finish()
             }
@@ -151,6 +214,7 @@ class SystemEventsReceiver : BroadcastReceiver() {
     companion object {
         private val ALLOWED_ACTIONS = setOf(
             Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_USER_UNLOCKED,
             Intent.ACTION_TIME_CHANGED,
             Intent.ACTION_TIMEZONE_CHANGED,
             Intent.ACTION_MY_PACKAGE_REPLACED,

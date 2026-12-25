@@ -2,21 +2,25 @@ package com.vaultflow.core
 
 import android.app.Application
 import android.content.Context
+import android.os.UserManager
 import androidx.core.content.edit
 import com.vaultflow.shared.engines.ReminderEngine
 import com.vaultflow.shared.model.NodeId
 import com.vaultflow.shared.store.AndroidDbFactory
 import com.vaultflow.shared.store.VaultFlowDatabase
 import com.vaultflow.shared.store.VaultFlowRuntime
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 /**
- * Opens the single encrypted SQLCipher DB ONCE off the main thread on `Dispatchers.IO`,
- * persists a stable per-install `node_id`, arms capture-created reminders immediately,
- * and handles missed reminders on boot/app start/time change.
+ * Direct-boot-safe application entry point.
+ * - While locked (before first unlock), credential-encrypted DB/SharedPreferences are NOT touched.
+ * - Once unlocked, opens the single SQLCipher DB ONCE off the main thread on `Dispatchers.IO`,
+ *   persists a stable per-install `node_id`, wires `onReminderScheduled` & `onMissedReminder`,
+ *   and completes [reminderEngineDeferred] so receivers awaiting it never race the ~400 ms open.
  */
 open class VaultFlowApplication : Application() {
     lateinit var runtime: VaultFlowRuntime
@@ -28,10 +32,24 @@ open class VaultFlowApplication : Application() {
     var reminderEngine: ReminderEngine? = null
         private set
 
+    private val engineDeferred = CompletableDeferred<ReminderEngine>()
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    @Volatile
+    private var unlockedInitDone = false
 
     override fun onCreate() {
         super.onCreate()
+        ensureUnlockedInit()
+    }
+
+    @Synchronized
+    fun ensureUnlockedInit(): Boolean {
+        if (unlockedInitDone) return true
+        val um = getSystemService(Context.USER_SERVICE) as UserManager
+        if (!um.isUserUnlocked) return false
+        unlockedInitDone = true
+
         val nodeId = loadOrCreateNodeId()
         val dbFactory = AndroidDbFactory(this)
         runtime = VaultFlowRuntime(
@@ -42,7 +60,9 @@ open class VaultFlowApplication : Application() {
             appLabel = "CORE",
             deviceAffinity = "phone",
             onReminderScheduled = { reminderId, fireAtMs ->
-                reminderEngine?.armSingle(reminderId, fireAtMs, alarmClock = true)
+                appScope.launch {
+                    awaitReminderEngine().armSingle(reminderId, fireAtMs, alarmClock = true)
+                }
             },
         )
         runtime.start()
@@ -60,8 +80,15 @@ open class VaultFlowApplication : Application() {
                 },
             )
             reminderEngine = engine
-            engine.rearmAll()
+            engineDeferred.complete(engine)
+            engine.rearmAll(System.currentTimeMillis())
         }
+        return true
+    }
+
+    suspend fun awaitReminderEngine(): ReminderEngine {
+        ensureUnlockedInit()
+        return engineDeferred.await()
     }
 
     private fun loadOrCreateNodeId(): String {
