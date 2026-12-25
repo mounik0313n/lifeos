@@ -1,8 +1,8 @@
 # H4: threat model, SBOM, automated final-audit guards
 
 Spec: BUILD_PLAN H4 ("Generate SBOM per build; write docs/THREAT_MODEL.md; run full final security & invariant audit"),
-ARCHITECTURE §19 and §20. Branch `worktree-agent-af0f21fa005b38fde`, built from `bd79ca0` and merged with `main` @ `93ef45b`
-(9b, Slice 10 Desk voice, 8d, 9c). H3 (release builds, PGP retry) was descoped by the lead and is not in this commit.
+ARCHITECTURE §19 and §20. Branch `worktree-agent-af0f21fa005b38fde`, built from `bd79ca0` and merged with `main` @ `307eeb5`
+(9b, Slice 10 Desk voice, 8d, 9c, 7b). H3 (release builds, PGP retry) was descoped by the lead and is not in this commit.
 
 ## 1. Decisions
 - **SBOM: a custom Gradle task, not the CycloneDX plugin.** `org.cyclonedx.bom` pulls cyclonedx-core-java, Jackson,
@@ -71,7 +71,16 @@ ARCHITECTURE §19 and §20. Branch `worktree-agent-af0f21fa005b38fde`, built fro
    `cmd.exe` (TODO-AUDIT; arguments with cmd metacharacters are rejected).
 6. **9c (merged at `93ef45b`):** `desk/.../EvalSelfTest.kt:64` was flagged by `verifyNoContentLogging` for printing
    `safety.note`. This is a false positive: `SuiteResult.note` is built from counts and ratios in `EvalRunner.kt`. I allowlisted it with that justification.
-7. These findings are documented in THREAT_MODEL as OPEN; they need code changes beyond H4:
+7. **7b (merged at `307eeb5`):** I read the new listener and the bind selection.
+   - `DesktopTcpSyncServer` calls `ServerSocket(port, 8, bindAddress)` and rejects the wildcard address and IPv6.
+   - Desk picks only a site-local, non-loopback IPv4 address (`DeskSyncSettings.kt:56-60`, `DeskSyncService.kt:245`).
+   - `verifyServerSocketsBound` passes it as-is, with no allowlist entry.
+   - `SyncSelfTest.kt:28` `ProcessBuilder` (re-launches java) and `:116/:154` prints (timings and message codes) were
+     flagged. After review they went into the allowlists as safe.
+   - `SyncSelfTest.kt:131` prints a one-time pairing offer code to stdout. This is the selftest pipe between the two
+     peer processes, on a synthetic profile. It is acceptable for a selftest, but it is noted here.
+   - ZXing `core:3.5.4` is sha256-pinned. The SBOM now has 164 components.
+   - T16 (one thread per connection, no cap) is still OPEN.8. These findings are documented in THREAT_MODEL as OPEN; they need code changes beyond H4:
    - T19: `LlamaServerManager` attaches to any server already listening on its port; no API key.
    - T21: `llama-server.exe` is not hash-pinned.
    - T16: `DesktopTcpSyncServer` uses thread-per-connection with no cap.
@@ -95,7 +104,7 @@ The tree was then restored; `git status` was clean apart from the H4 files.
   `--write-verification-metadata pgp,sha256` run and a review in H3.
 - **Not reviewed manually:** 9b (memory, age backup) and Desk voice (merged from main). Only the automated guards
   ran on them.
-- 7b, H1 and H2 had not merged when this was written. **The lead must re-run `scripts/final-audit.ps1` after
+- H1 and H2 had not merged when this was written. **The lead must re-run `scripts/final-audit.ps1` after
   those merges.** Their new `ProcessBuilder`/HTTP/socket/permission sites (e.g. 7b `CAMERA` is pre-approved, while
   `run_script`, ZXing and LINK sockets are not) will fail the guards until they are reviewed into the allowlists.
   That failure is the intended behaviour.
