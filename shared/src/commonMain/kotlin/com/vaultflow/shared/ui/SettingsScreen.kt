@@ -1,5 +1,8 @@
 package com.vaultflow.shared.ui
 
+import com.vaultflow.shared.ui.i18n.S
+import com.vaultflow.shared.ui.i18n.tr
+import com.vaultflow.shared.ui.i18n.UiLang
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -47,14 +50,25 @@ internal fun SettingsScreen(
 ) {
     Column(Modifier.readableWidth().fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(VfSpace.l)) {
         if (onRunSetup != null) VfCard {
-            SettingRow(VfIcons.Target, "Your setup", "Name, language, wake and sleep, work hours, when you're sharpest, starter goals.") {
-                VfButton("Run setup again", onRunSetup, kind = ButtonKind.GHOST, icon = VfIcons.Refresh, compact = true)
+            SettingRow(VfIcons.Target, tr(S.SET_YOUR_SETUP), tr(S.SET_YOUR_SETUP_BODY)) {
+                VfButton(tr(S.SET_RUN_SETUP), onRunSetup, kind = ButtonKind.GHOST, icon = VfIcons.Refresh, compact = true)
+            }
+        }
+        // UI language (docs/plans/ui-language.md): one Undoable profile.set; task text is never translated.
+        VfCard {
+            SettingRow(VfIcons.Sparkle, tr(S.SET_LANGUAGE), tr(S.SET_LANGUAGE_BODY)) {
+                Segmented(
+                    UiLang.entries.map { it to it.nativeName },
+                    UiLang.fromCode(state.language),
+                    { onIntent(VaultFlowIntent.SetLanguage(it.code)) },
+                    description = tr(S.SET_LANGUAGE),
+                )
             }
         }
         VfCard {
-            SettingRow(VfIcons.Sun, "Appearance", "Follow the system, or force light / dark.") {
+            SettingRow(VfIcons.Sun, tr(S.SET_APPEARANCE), tr(S.SET_APPEARANCE_BODY)) {
                 Segmented(
-                    listOf(ThemeMode.SYSTEM to "System", ThemeMode.LIGHT to "Light", ThemeMode.DARK to "Dark"),
+                    listOf(ThemeMode.SYSTEM to tr(S.SET_THEME_SYSTEM), ThemeMode.LIGHT to tr(S.SET_THEME_LIGHT), ThemeMode.DARK to tr(S.SET_THEME_DARK)),
                     theme,
                     onTheme,
                     description = "Theme",

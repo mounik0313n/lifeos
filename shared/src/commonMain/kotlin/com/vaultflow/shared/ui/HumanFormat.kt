@@ -3,14 +3,16 @@ package com.vaultflow.shared.ui
 import com.vaultflow.shared.model.IstTime
 import kotlinx.datetime.daysUntil
 import kotlinx.datetime.number
+import com.vaultflow.shared.ui.i18n.S
+import com.vaultflow.shared.ui.i18n.UiLang
+import com.vaultflow.shared.ui.i18n.VfStrings
 
 /**
  * Human-readable times for the UI (IST). Date-only dues are stored as 23:59 IST (see [DateInput]); they are shown
  * as "today" / "tomorrow" / "Fri 27 Dec", never as "23:59".
  */
 object HumanFormat {
-    private val DAYS = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
-    private val MONTHS = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+    private val EN = UiLang.EN
 
     /** True when [epochMs] is 23:59 IST, the stored form of a date-only due. */
     fun isDateOnly(epochMs: Long): Boolean {
@@ -18,54 +20,66 @@ object HumanFormat {
         return dt.hour == 23 && dt.minute == 59
     }
 
-    /** "Fri 27 Dec" in IST. */
-    fun dayLabel(epochMs: Long): String {
+    /** "Fri 27 Dec" in IST ("శుక్ర 27 డిసెంబర్" / "शुक्र 27 दिसंबर"). */
+    fun dayLabel(epochMs: Long, lang: UiLang = EN): String = dateLabel(IstTime.toLocalDateTime(epochMs).date, lang)
+
+    private fun dateLabel(d: kotlinx.datetime.LocalDate, lang: UiLang): String =
+        "${VfStrings.weekdaysShort(lang)[d.dayOfWeek.ordinal]} ${d.day} ${VfStrings.monthsShort(lang)[d.month.number - 1]}"
+
+    /** "Friday, 25 December" in IST (full weekday and month in [lang]). */
+    fun longDate(epochMs: Long, lang: UiLang = EN): String {
         val d = IstTime.toLocalDateTime(epochMs).date
-        return "${DAYS[d.dayOfWeek.ordinal]} ${d.day} ${MONTHS[d.month.number - 1]}"
+        return "${VfStrings.weekdaysLong(lang)[d.dayOfWeek.ordinal]}, ${d.day} ${VfStrings.monthsLong(lang)[d.month.number - 1]}"
     }
 
-    /** "today" / "tomorrow" / "yesterday" / "Fri 27 Dec" relative to [nowMs]. */
-    fun relativeDay(epochMs: Long, nowMs: Long): String {
-        val days = IstTime.toLocalDateTime(nowMs).date.daysUntil(IstTime.toLocalDateTime(epochMs).date)
-        return when (days) {
-            0 -> "today"
-            1 -> "tomorrow"
-            -1 -> "yesterday"
-            else -> dayLabel(epochMs)
-        }
+    /** Whole IST days from [nowMs] to [epochMs] (0 = same day). */
+    private fun dayOffset(epochMs: Long, nowMs: Long): Int =
+        IstTime.toLocalDateTime(nowMs).date.daysUntil(IstTime.toLocalDateTime(epochMs).date)
+
+    /** Today / Tomorrow / Yesterday in [lang] (capitalised in English), or null for any other offset. */
+    private fun relativeWord(days: Int, lang: UiLang): String? = when (days) {
+        0 -> S.DAY_TODAY.of(lang)
+        1 -> S.DAY_TOMORROW.of(lang)
+        -1 -> S.DAY_YESTERDAY.of(lang)
+        else -> null
+    }
+
+    /** "today" / "tomorrow" / "yesterday" / "Fri 27 Dec" relative to [nowMs] (English stays lower-case). */
+    fun relativeDay(epochMs: Long, nowMs: Long, lang: UiLang = EN): String {
+        val days = dayOffset(epochMs, nowMs)
+        val word = relativeWord(days, lang) ?: return dayLabel(epochMs, lang)
+        return if (lang == EN) word.lowercase() else word
     }
 
     /** Due label: "16:00" (today), "tomorrow 10:00", "Sat 26 Dec 10:00"; date-only → "today" / "tomorrow" / "Fri 27 Dec". */
-    fun due(epochMs: Long, nowMs: Long?): String {
-        if (nowMs == null) return if (isDateOnly(epochMs)) dayLabel(epochMs) else "${dayLabel(epochMs)} ${IstFormatter.formatTime(epochMs)}"
-        val day = relativeDay(epochMs, nowMs)
+    fun due(epochMs: Long, nowMs: Long?, lang: UiLang = EN): String {
+        if (nowMs == null) return if (isDateOnly(epochMs)) dayLabel(epochMs, lang) else "${dayLabel(epochMs, lang)} ${IstFormatter.formatTime(epochMs)}"
+        val day = relativeDay(epochMs, nowMs, lang)
         if (isDateOnly(epochMs)) return day
-        return if (day == "today") IstFormatter.formatTime(epochMs) else "$day ${IstFormatter.formatTime(epochMs)}"
+        return if (dayOffset(epochMs, nowMs) == 0) IstFormatter.formatTime(epochMs) else "$day ${IstFormatter.formatTime(epochMs)}"
     }
+
+    /** "Overdue" in [lang] ("గడువు దాటింది" / "समय निकल गया"). */
+    fun overdue(lang: UiLang = EN): String = S.DAY_OVERDUE.of(lang)
 
     /**
      * First-week jargon fix: the ONE friendly date formatter for the core screens (Now, Inbox, task editor, plan
      * drafts): "Today 5:30 PM", "Tomorrow 9:00 AM", "Yesterday 6:00 PM", "Fri 27 Dec 10:00 AM"; date-only dues →
-     * "Today" / "Tomorrow" / "Fri 27 Dec". Without a clock: "Fri 27 Dec 10:00 AM".
+     * "Today" / "Tomorrow" / "Fri 27 Dec". Without a clock: "Fri 27 Dec 10:00 AM". Day words follow [lang].
      */
-    fun friendly(epochMs: Long, nowMs: Long?): String {
-        val day = if (nowMs == null) dayLabel(epochMs) else relativeDay(epochMs, nowMs).replaceFirstChar { it.uppercase() }
+    fun friendly(epochMs: Long, nowMs: Long?, lang: UiLang = EN): String {
+        val day = if (nowMs == null) dayLabel(epochMs, lang) else relativeWord(dayOffset(epochMs, nowMs), lang) ?: dayLabel(epochMs, lang)
         if (isDateOnly(epochMs)) return day
         val t = IstTime.toLocalDateTime(epochMs)
         return "$day ${clock12(t.hour, t.minute)}"
     }
 
     /** A `YYYY-MM-DD` plan day → "Today" / "Tomorrow" / "Fri 27 Dec" (the raw text when it does not parse). */
-    fun friendlyDay(isoDay: String, nowMs: Long?): String {
+    fun friendlyDay(isoDay: String, nowMs: Long?, lang: UiLang = EN): String {
         val d = runCatching { kotlinx.datetime.LocalDate.parse(isoDay) }.getOrNull() ?: return isoDay
-        val label = "${DAYS[d.dayOfWeek.ordinal]} ${d.day} ${MONTHS[d.month.number - 1]}"
+        val label = dateLabel(d, lang)
         if (nowMs == null) return label
-        return when (IstTime.toLocalDateTime(nowMs).date.daysUntil(d)) {
-            0 -> "Today"
-            1 -> "Tomorrow"
-            -1 -> "Yesterday"
-            else -> label
-        }
+        return relativeWord(IstTime.toLocalDateTime(nowMs).date.daysUntil(d), lang) ?: label
     }
 
     /** "5:30 PM" (12-hour, the friendly form; the timeline keeps 24-hour). */

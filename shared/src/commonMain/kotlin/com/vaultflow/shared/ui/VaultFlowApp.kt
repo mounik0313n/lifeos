@@ -38,7 +38,10 @@ import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import com.vaultflow.shared.model.IstTime
+import com.vaultflow.shared.ui.i18n.LocalUiLang
+import com.vaultflow.shared.ui.i18n.S
+import com.vaultflow.shared.ui.i18n.UiLang
+import com.vaultflow.shared.ui.i18n.VfStrings
 import com.vaultflow.shared.ui.kit.AppScaffold
 import com.vaultflow.shared.ui.kit.Banner
 import com.vaultflow.shared.ui.kit.ButtonKind
@@ -106,7 +109,10 @@ fun VaultFlowApp(
     onboarding: com.vaultflow.shared.ui.onboarding.OnboardingController? = null,
     /** Desk: a short sidebar with hubs; null = every destination in the sidebar (phone bottom nav, tests). */
     sidebar: SidebarLayout? = null,
+    /** Fixed UI language (screenshots); null = the owner's profile language ([VaultFlowUiState.language]). */
+    uiLang: UiLang? = null,
 ) {
+    val lang = uiLang ?: UiLang.fromCode(state.language)
     val snackbarHostState = remember { SnackbarHostState() }
     val onboardingState = onboarding?.state?.collectAsState()?.value
     val focusRequester = remember { FocusRequester() }
@@ -135,7 +141,7 @@ fun VaultFlowApp(
 
     LaunchedEffect(state.plan.undo) {
         val prompt = state.plan.undo ?: return@LaunchedEffect
-        val result = snackbarHostState.showSnackbar(message = prompt.label, actionLabel = "Undo", duration = SnackbarDuration.Short)
+        val result = snackbarHostState.showSnackbar(message = prompt.label, actionLabel = S.C_UNDO.of(lang), duration = SnackbarDuration.Short)
         if (result == SnackbarResult.ActionPerformed) onIntent(VaultFlowIntent.UndoPlanChange(prompt)) else onIntent(VaultFlowIntent.DismissPlanUndo)
     }
 
@@ -143,19 +149,19 @@ fun VaultFlowApp(
         val prompt = state.undoPrompt ?: return@LaunchedEffect
         val canUndo = !prompt.lifeLog || prompt.lifeEventIds.isNotEmpty()
         val result = snackbarHostState.showSnackbar(
-            message = if (prompt.lifeLog) prompt.label else "Captured: ${prompt.label}",
-            actionLabel = if (canUndo) "Undo" else null,
+            message = if (prompt.lifeLog) prompt.label else VfStrings.get(S.C_CAPTURED, lang, prompt.label),
+            actionLabel = if (canUndo) S.C_UNDO.of(lang) else null,
             duration = SnackbarDuration.Short,
         )
         if (result == SnackbarResult.ActionPerformed) onIntent(VaultFlowIntent.UndoLast(prompt)) else onIntent(VaultFlowIntent.DismissUndo)
     }
 
     val settings = ExtraDestination(
-        nav = NavItem(SETTINGS_ID, "Settings", VfIcons.Settings),
-        title = "Settings",
-        subtitle = "Appearance, device and storage",
+        nav = NavItem(SETTINGS_ID, S.NAV_SETTINGS.of(lang), VfIcons.Settings),
+        title = S.NAV_SETTINGS.of(lang),
+        subtitle = S.SUB_SETTINGS.of(lang),
     ) { SettingsScreen(state, settingsTheme, { settingsTheme = it; onThemeChange(it) }, onIntent, onRunSetup = onboarding?.let { ob -> fun() { ob.reopen() } }) }
-    val extras = extraDestinations + settings
+    val extras = extraDestinations.map { localizedExtra(it, lang) } + settings
     val openCommand = onCommandEntry ?: {
         extraId = null
         onIntent(VaultFlowIntent.SelectTab(VaultFlowTab.VAULT))
@@ -172,11 +178,15 @@ fun VaultFlowApp(
     }
 
     VfTheme(mode = themeMode ?: settingsTheme, nowMs = nowMs) {
+     // Telugu / Devanagari: no letter-spacing on overlines (it breaks conjuncts) and a slightly larger size.
+     val baseType = com.vaultflow.shared.ui.theme.LocalVfType.current
+     val langType = if (lang == UiLang.EN) baseType else baseType.copy(overline = baseType.overline.copy(letterSpacing = 0.sp, fontSize = 12.sp, lineHeight = 16.sp))
+     CompositionLocalProvider(LocalUiLang provides lang, com.vaultflow.shared.ui.theme.LocalVfType provides langType) {
       if (onboardingState?.visible == true) com.vaultflow.shared.ui.onboarding.OnboardingScreen(onboardingState, onboarding) else
       BoxWithConstraints(Modifier.fillMaxSize()) {
       val compact = maxWidth < COMPACT_MAX_WIDTH
       CompositionLocalProvider(LocalVfCompact provides compact, LocalVfNavigate provides navigate) {
-        val allItems = navItems(state) + extraDestinations.map { it.nav }
+        val allItems = navItems(state, lang) + extras.filter { it.nav.id != SETTINGS_ID }.map { it.nav }
         val items = sidebar?.let { layoutSidebar(it, allItems) } ?: allItems
         val selectedId = extraId ?: state.selectedTab.name
         AppScaffold(
@@ -204,18 +214,18 @@ fun VaultFlowApp(
             compact = compact,
         ) {
             val extra = extras.firstOrNull { it.nav.id == extraId }
-            val title = extra?.title ?: tabTitle(state.selectedTab)
-            val subtitle = extra?.subtitle ?: tabSubtitle(state, nowMs)
+            val title = extra?.title ?: tabTitle(state.selectedTab, lang)
+            val subtitle = extra?.subtitle ?: tabSubtitle(state, nowMs, lang)
             val capture = extra?.showCapture ?: showsCapture(state.selectedTab)
             Column(Modifier.fillMaxSize().padding(horizontal = if (compact) VfSpace.l else VfSpace.xxxl)) {
                 if (compact) {
                     CompactTopBar(title, subtitle) {
-                        com.vaultflow.shared.ui.kit.VfIconButton(VfIcons.Search, "Search vault", openCommand, size = VfSize.touch)
+                        com.vaultflow.shared.ui.kit.VfIconButton(VfIcons.Search, S.SEARCH_VAULT.of(lang), openCommand, size = VfSize.touch)
                     }
                 } else {
                     VfTopBar(title, subtitle) {
                         topBarActions()
-                        CommandEntry("Search vault", "Ctrl K", onClick = openCommand)
+                        CommandEntry(S.SEARCH_VAULT.of(lang), "Ctrl K", onClick = openCommand)
                     }
                 }
                 if (capture && !compact) {
@@ -224,6 +234,7 @@ fun VaultFlowApp(
                         onValueChange = { onIntent(VaultFlowIntent.CaptureInputChanged(it)) },
                         onSubmit = { if (state.captureInput.isNotBlank()) onIntent(VaultFlowIntent.SubmitCapture(source = "app")) },
                         focusRequester = focusRequester,
+                        placeholder = S.CAPTURE_PLACEHOLDER.of(lang),
                     )
                 }
                 val h2 = state.selectedTab != VaultFlowTab.HEALTH && extra == null && (state.deadLetters.isNotEmpty() || state.quarantine.isNotEmpty())
@@ -261,12 +272,14 @@ fun VaultFlowApp(
                         focusRequester = focusRequester,
                         modifier = Modifier.padding(vertical = VfSpace.s),
                         hint = null,
+                        placeholder = S.CAPTURE_PLACEHOLDER.of(lang),
                     )
                 }
             }
         }
       }
       }
+     }
     }
 }
 
@@ -309,38 +322,39 @@ internal fun layoutSidebar(layout: SidebarLayout, all: List<NavItem>): List<NavI
 private fun showsCapture(tab: VaultFlowTab): Boolean = tab == VaultFlowTab.NOW || tab == VaultFlowTab.INBOX ||
     tab == VaultFlowTab.PLAN || tab == VaultFlowTab.GOALS
 
-private fun navItems(state: VaultFlowUiState): List<NavItem> = listOf(
-    NavItem(VaultFlowTab.NOW.name, "Now", VfIcons.Now, state.nowItems.count { it.status != "done" }),
-    NavItem(VaultFlowTab.PLAN.name, "Plan", VfIcons.Plan, state.plan.blocks.size),
-    NavItem(VaultFlowTab.INBOX.name, "Inbox", VfIcons.Inbox, state.inboxItems.size),
-    NavItem(VaultFlowTab.ASK.name, "Ask", VfIcons.Sparkle, state.ask.approvals.size),
-    NavItem(VaultFlowTab.GOALS.name, "Goals", VfIcons.Target, group = "Library"),
-    NavItem(VaultFlowTab.VAULT.name, "Vault", VfIcons.Vault, group = "Library"),
-    NavItem(VaultFlowTab.NIGHT.name, "Night", VfIcons.Moon, group = "Library"),
+private fun navItems(state: VaultFlowUiState, lang: UiLang = UiLang.EN): List<NavItem> = listOf(
+    NavItem(VaultFlowTab.NOW.name, S.NAV_NOW.of(lang), VfIcons.Now, state.nowItems.count { it.status != "done" }),
+    NavItem(VaultFlowTab.PLAN.name, S.NAV_PLAN.of(lang), VfIcons.Plan, state.plan.blocks.size),
+    NavItem(VaultFlowTab.INBOX.name, S.NAV_INBOX.of(lang), VfIcons.Inbox, state.inboxItems.size),
+    NavItem(VaultFlowTab.ASK.name, S.NAV_ASK.of(lang), VfIcons.Sparkle, state.ask.approvals.size),
+    NavItem(VaultFlowTab.GOALS.name, S.NAV_GOALS.of(lang), VfIcons.Target, group = "Library"),
+    NavItem(VaultFlowTab.VAULT.name, S.NAV_VAULT.of(lang), VfIcons.Vault, group = "Library"),
+    NavItem(VaultFlowTab.NIGHT.name, S.NAV_NIGHT.of(lang), VfIcons.Moon, group = "Library"),
 ) + if (state.guardian.available) {
     // H2: only where Guardian runs (Desk in this build); badge = open incidents.
     // First-week fix: this is the system / Guardian screen, so it is "System" (the user's health lives under Life → Health).
-    listOf(NavItem(VaultFlowTab.HEALTH.name, "System", VfIcons.System, state.guardian.incidents.size.takeIf { it > 0 }, group = "Library"))
+    listOf(NavItem(VaultFlowTab.HEALTH.name, S.NAV_SYSTEM.of(lang), VfIcons.System, state.guardian.incidents.size.takeIf { it > 0 }, group = "Library"))
 } else {
     emptyList()
 }
 
-private fun tabTitle(tab: VaultFlowTab): String = when (tab) {
-    VaultFlowTab.NOW -> "Now"
-    VaultFlowTab.PLAN -> "Plan"
-    VaultFlowTab.INBOX -> "Inbox"
-    VaultFlowTab.ASK -> "Ask"
-    VaultFlowTab.GOALS -> "Goals & habits"
-    VaultFlowTab.VAULT -> "Vault"
-    VaultFlowTab.NIGHT -> "Night"
-    VaultFlowTab.HEALTH -> "System"
+private fun tabTitle(tab: VaultFlowTab, lang: UiLang): String = when (tab) {
+    VaultFlowTab.NOW -> S.NAV_NOW.of(lang)
+    VaultFlowTab.PLAN -> S.NAV_PLAN.of(lang)
+    VaultFlowTab.INBOX -> S.NAV_INBOX.of(lang)
+    VaultFlowTab.ASK -> S.NAV_ASK.of(lang)
+    VaultFlowTab.GOALS -> S.TITLE_GOALS.of(lang)
+    VaultFlowTab.VAULT -> S.NAV_VAULT.of(lang)
+    VaultFlowTab.NIGHT -> S.NAV_NIGHT.of(lang)
+    VaultFlowTab.HEALTH -> S.NAV_SYSTEM.of(lang)
 }
 
-private fun tabSubtitle(state: VaultFlowUiState, nowMs: Long?): String = when (state.selectedTab) {
-    VaultFlowTab.NOW -> (nowMs?.let { longDate(it) + " · " } ?: "") + "${state.nowItems.count { it.status != "done" }} open"
-    VaultFlowTab.PLAN -> (nowMs?.let { longDate(it) + " · " } ?: "${state.plan.day} · ") + if (state.plan.hasPlan) "${state.plan.blocks.size} blocks" else "no plan yet"
-    VaultFlowTab.INBOX -> "${state.inboxItems.size} captured · triage, edit or mark done"
-    VaultFlowTab.ASK -> "Your on-device companion · changes need your approval"
+private fun tabSubtitle(state: VaultFlowUiState, nowMs: Long?, lang: UiLang): String = when (state.selectedTab) {
+    VaultFlowTab.NOW -> (nowMs?.let { HumanFormat.longDate(it, lang) + " · " } ?: "") + VfStrings.get(S.SUB_NOW_OPEN, lang, state.nowItems.count { it.status != "done" })
+    VaultFlowTab.PLAN -> (nowMs?.let { HumanFormat.longDate(it, lang) + " · " } ?: "${state.plan.day} · ") +
+        if (state.plan.hasPlan) VfStrings.get(S.SUB_PLAN_BLOCKS, lang, state.plan.blocks.size) else S.SUB_PLAN_NONE.of(lang)
+    VaultFlowTab.INBOX -> VfStrings.get(S.SUB_INBOX, lang, state.inboxItems.size)
+    VaultFlowTab.ASK -> S.SUB_ASK.of(lang)
     VaultFlowTab.GOALS -> "${state.goals.goals.count { !it.archived }} goals · ${state.goals.habits.count { !it.archived }} habits"
     VaultFlowTab.VAULT -> "Everything you've captured, searchable on this device"
     VaultFlowTab.NIGHT -> "Night Mind, Morning Pack, backups and memory"
@@ -348,11 +362,18 @@ private fun tabSubtitle(state: VaultFlowUiState, nowMs: Long?): String = when (s
 }
 
 /** "Friday, 25 December" in IST. */
-internal fun longDate(epochMs: Long): String {
-    val dt = IstTime.toLocalDateTime(epochMs)
-    val dow = dt.dayOfWeek.name.lowercase().replaceFirstChar { it.uppercase() }
-    val month = dt.month.name.lowercase().replaceFirstChar { it.uppercase() }
-    return "$dow, ${dt.day} $month"
+internal fun longDate(epochMs: Long): String = HumanFormat.longDate(epochMs)
+
+/** Shared hub / extra destinations with a core label (Life, More, Settings) get it in [lang]; others stay as given. */
+internal fun localizedExtra(e: ExtraDestination, lang: UiLang): ExtraDestination {
+    if (lang == UiLang.EN) return e
+    val key = when (e.nav.label) {
+        "Life" -> S.NAV_LIFE
+        "More" -> S.NAV_MORE
+        "Settings" -> S.NAV_SETTINGS
+        else -> return e
+    }
+    return e.copy(nav = e.nav.copy(label = key.of(lang)), title = if (e.title == e.nav.label) key.of(lang) else e.title)
 }
 
 internal fun humanize(code: String): String = code.replace('_', ' ').replace('-', ' ').trim().replaceFirstChar { it.uppercase() }

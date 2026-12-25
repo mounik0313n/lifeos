@@ -17,7 +17,7 @@ import kotlinx.serialization.json.longOrNull
  */
 data class UserProfile(
     val displayName: String = "",
-    /** `en` | `te` | `hi` (stored now; the UI string tables are a later slice). */
+    /** `en` | `te` | `hi`: the UI language (ui/i18n/VfStrings.kt; Settings → Language). */
     val language: String = LANG_EN,
     val wakeMin: Int = DEFAULT_WAKE_MIN,
     val sleepMin: Int = DEFAULT_SLEEP_MIN,

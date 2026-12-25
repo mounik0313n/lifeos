@@ -1,5 +1,8 @@
 package com.vaultflow.desk
 
+import com.vaultflow.shared.onboarding.UserProfileReader
+import com.vaultflow.shared.ui.i18n.S
+import com.vaultflow.shared.ui.i18n.UiLang
 import com.vaultflow.shared.engines.CoroutineAlarmScheduler
 import com.vaultflow.shared.engines.ReminderEngine
 import com.vaultflow.shared.store.DbState
@@ -71,6 +74,8 @@ internal class DeskReminders(
             if (med != null) return "Medication: ${med.name} ${med.dose}".trim() + if (med.with_food != 0L) " (with food)" else ""
             return itemId?.let { q.selectItemById(it).executeAsOneOrNull()?.title }?.ifBlank { null } ?: "Reminder"
         }
+        // UI language for notice chrome (titles stay as the owner typed them).
+        fun lang(): UiLang = runCatching { UiLang.fromCode(UserProfileReader(ready.database).read().language) }.getOrDefault(UiLang.EN)
         lateinit var engine: ReminderEngine
         val scheduler = CoroutineAlarmScheduler(
             scope = scope,
@@ -78,7 +83,7 @@ internal class DeskReminders(
             onFire = { reminderId, _ ->
                 // false = already fired / cancelled / item deleted: no notification for ghosts.
                 if (engine.onFired(reminderId, clockNowMs())) {
-                    notices.post(DeskNotice("Reminder", titleOf(reminderId), DeskNotice.Kind.REMINDER))
+                    notices.post(DeskNotice(S.REM_NOTICE.of(lang()), titleOf(reminderId), DeskNotice.Kind.REMINDER))
                 }
                 onChanged()
             },
@@ -94,7 +99,7 @@ internal class DeskReminders(
             onMissedReminder = { reminderId, scheduledAtMs ->
                 notices.post(
                     DeskNotice(
-                        "Missed reminder",
+                        S.REM_MISSED.of(lang()),
                         "${titleOf(reminderId)} (was due ${IstFormatter.formatShort(scheduledAtMs)})",
                         DeskNotice.Kind.REMINDER,
                     ),

@@ -145,6 +145,8 @@ data class VaultFlowUiState(
     val guardian: GuardianUiState = GuardianUiState(),
     val connectors: ConnectorsUiState = ConnectorsUiState(), // Connectors (calendar, health, usage; Android)
     val guide: com.vaultflow.shared.guide.GuideUiState = com.vaultflow.shared.guide.GuideUiState(), // GUIDE (docs/plans/guide-agentic.md)
+    /** UI language code (`en` / `te` / `hi`) from the owner's profile (docs/plans/ui-language.md). */
+    val language: String = "en",
 )
 
 sealed interface VaultFlowIntent {
@@ -154,6 +156,8 @@ sealed interface VaultFlowIntent {
     data class UndoLast(val prompt: UndoPrompt) : VaultFlowIntent
     data object DismissUndo : VaultFlowIntent
     data class DismissCard(val cardId: String) : VaultFlowIntent
+    /** Settings → Language: one Undoable `profile.set` of the `language` field (USER). */
+    data class SetLanguage(val code: String) : VaultFlowIntent
 
     // Plan tab (Slice 5b)
     data object RequestReplan : VaultFlowIntent

@@ -221,6 +221,6 @@ fun InlineCapture(
         modifier = modifier.fillMaxWidth(),
     ) {
         if (hint != null && value.isNotEmpty()) KeyHint(hint)
-        VfButton("Add", onSubmit, kind = if (value.isBlank()) ButtonKind.SECONDARY else ButtonKind.PRIMARY, compact = true)
+        VfButton(com.vaultflow.shared.ui.i18n.tr(com.vaultflow.shared.ui.i18n.S.C_ADD), onSubmit, kind = if (value.isBlank()) ButtonKind.SECONDARY else ButtonKind.PRIMARY, compact = true)
     }
 }

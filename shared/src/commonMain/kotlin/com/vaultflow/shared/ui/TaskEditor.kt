@@ -72,11 +72,11 @@ internal fun TaskItemCard(
                 val overdue = HumanFormat.isOverdue(due, nowMs) && !done
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
-                        HumanFormat.friendly(due, nowMs),
+                        HumanFormat.friendly(due, nowMs, com.vaultflow.shared.ui.i18n.LocalUiLang.current),
                         style = Vf.type.time,
                         color = if (overdue) Vf.colors.danger else Vf.colors.textMuted,
                     )
-                    if (overdue) Text("overdue", style = Vf.type.caption, color = Vf.colors.danger)
+                    if (overdue) Text(com.vaultflow.shared.ui.i18n.LocalUiLang.current.let { if (it == com.vaultflow.shared.ui.i18n.UiLang.EN) "overdue" else HumanFormat.overdue(it) }, style = Vf.type.caption, color = Vf.colors.danger)
                 }
             }
         },

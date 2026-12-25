@@ -58,6 +58,8 @@ import com.vaultflow.shared.sync.HeldSyncEntry
 import com.vaultflow.shared.sync.PairedPeer
 import com.vaultflow.shared.sync.PeerSyncState
 import com.vaultflow.shared.sync.SyncSessionRecord
+import com.vaultflow.shared.ui.i18n.S
+import com.vaultflow.shared.ui.i18n.UiLang
 import java.io.File
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
@@ -163,9 +165,17 @@ internal object UiSelfTest {
         for (lang in listOf("lang-te", "lang-hi").filter { only == null || it == only }) {
             val result = runCatching {
                 val state = SyntheticUi.lang(lang, SyntheticUi.state(VaultFlowTab.NOW))
-                renderPng(WIDTH, HEIGHT) { VaultFlowApp(state = state, onIntent = {}, themeMode = ThemeMode.DARK, clockNowMs = { SyntheticUi.NOW_MS }, sidebar = DeskNav.layout) }
+                renderPng(WIDTH, HEIGHT) {
+                    VaultFlowApp(state = state, onIntent = {}, themeMode = ThemeMode.DARK, clockNowMs = { SyntheticUi.NOW_MS }, extraDestinations = previewExtras(), sidebar = DeskNav.layout)
+                }
             }
             val png = result.getOrNull()
+            // The chrome the render used is in the target script (Telugu U+0C00–U+0C7F, Devanagari U+0900–U+097F).
+            val script = if (lang == "lang-te") 0x0C00..0x0C7F else 0x0900..0x097F
+            val chrome = UiLangCheck.navLabels(UiLang.fromCode(lang.removePrefix("lang-")))
+            val scriptOk = chrome.all { label -> label.any { it.code in script } }
+            println("UI_SELFTEST $lang-chrome=${if (scriptOk) "PASS" else "FAIL"} labels=${chrome.size}")
+            if (!scriptOk) failures++
             val ok = png != null && distinctColours(png) >= MIN_COLOURS
             if (!ok) failures++
             if (png != null && out != null) File(out, "$lang-dark.png").writeBytes(png)
@@ -236,6 +246,7 @@ internal object UiSelfTest {
         Shot("my-health", VaultFlowTab.NOW, extraId = HEALTH_DESTINATION_ID),
         Shot("lang-te", VaultFlowTab.NOW),
         Shot("lang-hi", VaultFlowTab.NOW),
+        Shot("lang-te-settings", VaultFlowTab.NOW, extraId = "settings"), // Settings → Language row in Telugu
     )
 
     /** Renders [content] for ~1 s of frames (animations settle) and returns PNG bytes. */
@@ -445,14 +456,20 @@ internal object SyntheticUi {
 
     /** Swap synthetic item titles for Telugu / Hindi samples (font-fallback check). Other shots unchanged. */
     fun lang(shot: String, s: VaultFlowUiState): VaultFlowUiState {
-        val titles = when (shot) {
-            "lang-te" -> listOf("రేపు 5 గంటలకు ప్లంబర్ కి కాల్", "అమ్మకు మందులు కొనాలి", "కరెంట్ బిల్లు కట్టాలి", "సాయంత్రం 6కి జిమ్", "ప్రాజెక్ట్ రిపోర్ట్ పంపాలి")
-            "lang-hi" -> listOf("कल 5 बजे प्लंबर को कॉल", "माँ के लिए दवाई लेनी है", "बिजली का बिल भरना", "शाम 6 बजे जिम", "Kal subah report bhejna")
+        val code = when {
+            shot.startsWith("lang-te") -> "te"
+            shot.startsWith("lang-hi") -> "hi"
+            else -> return s
+        }
+        val titles = when (code) {
+            "te" -> listOf("రేపు 5 గంటలకు ప్లంబర్ కి కాల్", "అమ్మకు మందులు కొనాలి", "కరెంట్ బిల్లు కట్టాలి", "సాయంత్రం 6కి జిమ్", "ప్రాజెక్ట్ రిపోర్ట్ పంపాలి")
+            "hi" -> listOf("कल 5 बजे प्लंबर को कॉल", "माँ के लिए दवाई लेनी है", "बिजली का बिल भरना", "शाम 6 बजे जिम", "Kal subah report bhejna")
             else -> return s
         }
         return s.copy(
             nowItems = s.nowItems.mapIndexed { i, it -> it.copy(title = titles[i % titles.size], body = if (i == 0) titles[(i + 1) % titles.size] else it.body) },
             captureInput = titles.first(),
+            language = code, // UI chrome in the same language (docs/plans/ui-language.md)
         )
     }
 
@@ -495,4 +512,10 @@ internal object SyntheticUi {
             com.vaultflow.shared.ui.ProbeUi("brain_round_trip", "SKIP", "model_down", 0),
         ),
     )
+}
+
+/** The core nav labels (sidebar + bottom bar + hubs) in [lang], as `VaultFlowApp` draws them. */
+internal object UiLangCheck {
+    fun navLabels(lang: UiLang): List<String> =
+        listOf(S.NAV_NOW, S.NAV_PLAN, S.NAV_INBOX, S.NAV_ASK, S.NAV_LIFE, S.NAV_VAULT, S.NAV_MORE, S.NAV_SETTINGS).map { it.of(lang) }
 }

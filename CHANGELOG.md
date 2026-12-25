@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — Telugu / Hindi UI language switch (2026-12-26)
+- Settings → Language (English / తెలుగు / हिन्दी), also step 1 of setup: one Undoable `profile.set` of `language` (USER). Nav, Now hero + guide buttons, capture box, snackbar Undo, Plan headers, Inbox empty state, Ask approvals, reminder notification actions (phone) and notices (Desk), onboarding titles and friendly dates switch language; task text never changes.
+- Pure commonMain string table `ui/i18n/VfStrings.kt` (about 130 ids, English fallback) + `LocalUiLang`; `HumanFormat` takes a language. Translations are machine-drafted and need a native speaker's review (`docs/plans/ui-language.md`). No new dependency, no migration, system fonts (no bundled font).
+
 ## Unreleased — Desk polish: short sidebar, quieter idle, unusual readings (2026-12-26)
 - Desk sidebar 23 → 7 items + Settings: Now · Plan · Inbox · Ask · Life · Vault · More. Life and More are list pages (every old screen is one click away; ids unchanged, so deep links and selftests still work). More shows the System problem count.
 - Capture box: an unusual health reading ("bp 310/85") is no longer filed as a task silently. The text stays in the box with "looks unusual; nothing saved. Fix the numbers, or press Add again to save it as a task."

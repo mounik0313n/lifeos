@@ -1,5 +1,10 @@
 package com.vaultflow.shared.ui.onboarding
 
+import androidx.compose.runtime.CompositionLocalProvider
+import com.vaultflow.shared.ui.i18n.LocalUiLang
+import com.vaultflow.shared.ui.i18n.S
+import com.vaultflow.shared.ui.i18n.UiLang
+import com.vaultflow.shared.ui.i18n.tr
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,7 +28,6 @@ import androidx.compose.ui.unit.dp
 import com.vaultflow.shared.engines.DayProfile
 import com.vaultflow.shared.onboarding.OnboardingService
 import com.vaultflow.shared.onboarding.RescheduleOptions
-import com.vaultflow.shared.onboarding.UserProfile
 import com.vaultflow.shared.ui.kit.Banner
 import com.vaultflow.shared.ui.kit.ButtonKind
 import com.vaultflow.shared.ui.kit.Segmented
@@ -46,14 +50,20 @@ import com.vaultflow.shared.ui.theme.VfSpace
  */
 @Composable
 fun OnboardingScreen(state: OnboardingUiState, controller: OnboardingController?) {
+    // The language picked on step 1 applies at once to the setup chrome (and to the whole app after Finish).
+    CompositionLocalProvider(LocalUiLang provides UiLang.fromCode(state.draft.language)) { OnboardingBody(state, controller) }
+}
+
+@Composable
+private fun OnboardingBody(state: OnboardingUiState, controller: OnboardingController?) {
     val c = Vf.colors
     Box(Modifier.fillMaxSize().aurora(), contentAlignment = Alignment.TopCenter) {
         Column(
             Modifier.widthIn(max = 640.dp).fillMaxSize().padding(horizontal = VfSpace.l, vertical = VfSpace.xl),
             verticalArrangement = Arrangement.spacedBy(VfSpace.m),
         ) {
-            Text("Step ${state.stepIndex + 1} of ${state.steps.size}", style = Vf.type.overline, color = c.textFaint)
-            Text(title(state.step), style = Vf.type.title, color = c.text)
+            Text(tr(S.OB_STEP, state.stepIndex + 1, state.steps.size), style = Vf.type.overline, color = c.textFaint)
+            Text(tr(title(state.step)), style = Vf.type.title, color = c.text)
             Text(subtitle(state.step, state.isPhone), style = Vf.type.body, color = c.textMuted)
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(VfSpace.m)) {
                 when (state.step) {
@@ -66,26 +76,26 @@ fun OnboardingScreen(state: OnboardingUiState, controller: OnboardingController?
                 state.error?.let { Banner(it, tone = Tone.DANGER) }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (state.stepIndex > 0) VfButton("Back", { controller?.back() }, kind = ButtonKind.GHOST, touch = state.isPhone)
+                if (state.stepIndex > 0) VfButton(tr(S.OB_BACK), { controller?.back() }, kind = ButtonKind.GHOST, touch = state.isPhone)
                 Spacer(Modifier.weight(1f))
-                if (!state.isLast) VfButton(if (state.rerun) "Close" else "Skip setup", { controller?.later() }, kind = ButtonKind.GHOST, touch = state.isPhone)
+                if (!state.isLast) VfButton(if (state.rerun) tr(S.C_CLOSE) else tr(S.OB_SKIP), { controller?.later() }, kind = ButtonKind.GHOST, touch = state.isPhone)
                 Spacer(Modifier.width(VfSpace.s))
                 if (state.isLast) {
-                    VfButton(if (state.saving) "Saving…" else "Finish", { controller?.finish() }, kind = ButtonKind.PRIMARY, enabled = !state.saving, icon = VfIcons.Check, touch = state.isPhone)
+                    VfButton(if (state.saving) tr(S.OB_SAVING) else tr(S.OB_FINISH), { controller?.finish() }, kind = ButtonKind.PRIMARY, enabled = !state.saving, icon = VfIcons.Check, touch = state.isPhone)
                 } else {
-                    VfButton("Next", { controller?.next() }, kind = ButtonKind.PRIMARY, touch = state.isPhone)
+                    VfButton(tr(S.OB_NEXT), { controller?.next() }, kind = ButtonKind.PRIMARY, touch = state.isPhone)
                 }
             }
         }
     }
 }
 
-private fun title(step: OnboardingStep): String = when (step) {
-    OnboardingStep.ABOUT -> "Welcome. Let's set you up."
-    OnboardingStep.DAY -> "Your day"
-    OnboardingStep.GOALS -> "Up to 3 starter goals"
-    OnboardingStep.HEALTH -> "Health basics (optional)"
-    OnboardingStep.DEVICE -> "This device"
+private fun title(step: OnboardingStep): S = when (step) {
+    OnboardingStep.ABOUT -> S.OB_ABOUT
+    OnboardingStep.DAY -> S.OB_DAY
+    OnboardingStep.GOALS -> S.OB_GOALS
+    OnboardingStep.HEALTH -> S.OB_HEALTH
+    OnboardingStep.DEVICE -> S.OB_DEVICE
 }
 
 private fun subtitle(step: OnboardingStep, phone: Boolean): String = when (step) {
@@ -101,14 +111,14 @@ private fun AboutStep(state: OnboardingUiState, controller: OnboardingController
     VfCard {
         VfTextField(state.draft.displayName, { v -> controller?.edit { it.copy(displayName = v.take(OnboardingService.MAX_NAME)) } }, "Your first name", label = "What should I call you?")
         Spacer(Modifier.size(VfSpace.m))
-        Label("Language")
+        Label(tr(S.SET_LANGUAGE))
         Segmented(
-            listOf(UserProfile.LANG_EN to "English", UserProfile.LANG_TE to "తెలుగు", UserProfile.LANG_HI to "हिन्दी"),
+            UiLang.entries.map { it.code to it.nativeName },
             state.draft.language,
             { v -> controller?.edit { it.copy(language = v) } },
-            description = "Language",
+            description = tr(S.SET_LANGUAGE),
         )
-        Text("Menus are in English for now; your choice is saved for when they are translated.", style = Vf.type.caption, color = Vf.colors.textFaint, modifier = Modifier.padding(top = VfSpace.xs))
+        Text(tr(S.SET_LANGUAGE_BODY), style = Vf.type.caption, color = Vf.colors.textFaint, modifier = Modifier.padding(top = VfSpace.xs))
     }
 }
 

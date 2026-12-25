@@ -80,6 +80,18 @@ class OnboardingService(
         return append(diff(stored, target.toFields()), goalCommands(answers.goals, now), now)
     }
 
+    /**
+     * Settings → Language: one `profile.set` changing only `language` (Undoable: before/after per field, so
+     * `Command.Undo` restores the previous language). Same language → nothing is written.
+     */
+    suspend fun setLanguage(code: String): OnboardingResult {
+        if (code !in UserProfile.LANGUAGES) return OnboardingResult.Rejected("bad_language")
+        val stored = ProfileFold.fields(reader.entries())
+        val target = JsonPrimitive(code)
+        if (same(stored[UserProfile.F_LANGUAGE], target)) return OnboardingResult.Saved(null, emptyList(), null)
+        return append(mapOf(UserProfile.F_LANGUAGE to FieldChange(stored[UserProfile.F_LANGUAGE], target)), emptyList(), clockNowMs())
+    }
+
     /** "Later": marks setup as seen (so it does not pop up again) and changes nothing else. */
     suspend fun skip(): OnboardingResult {
         val now = clockNowMs()

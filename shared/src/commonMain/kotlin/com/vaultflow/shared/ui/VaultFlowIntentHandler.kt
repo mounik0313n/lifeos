@@ -46,6 +46,11 @@ class VaultFlowIntentHandler(
                 null
             }
             is VaultFlowIntent.SubmitCapture -> submitCapture(intent, state.captureInput)
+            is VaultFlowIntent.SetLanguage -> {
+                val code = com.vaultflow.shared.ui.i18n.UiLang.fromCode(intent.code).code
+                runtime.updateUi { it.copy(language = code) } // instant switch; the event confirms it
+                scope.launch { runtime.setLanguage(code) }
+            }
             is VaultFlowIntent.UndoLast -> scope.launch {
                 if (intent.prompt.lifeLog) {
                     lifeRoute()?.undo(intent.prompt.lifeEventIds)

@@ -1,5 +1,7 @@
 package com.vaultflow.shared.ui
 
+import com.vaultflow.shared.ui.i18n.S
+import com.vaultflow.shared.ui.i18n.tr
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -86,7 +88,7 @@ fun PlanTab(plan: PlanUiState, onIntent: (VaultFlowIntent) -> Unit) {
             PlanToolbar(plan, onIntent, onAddFixed = { fixedFormOpen = true })
             plan.message?.let { msg ->
                 Banner(msg, tone = Tone.WARNING, modifier = Modifier.padding(top = VfSpace.s)) {
-                    VfButton("OK", { onIntent(VaultFlowIntent.DismissPlanMessage) }, kind = ButtonKind.GHOST, compact = true)
+                    VfButton(tr(S.C_OK), { onIntent(VaultFlowIntent.DismissPlanMessage) }, kind = ButtonKind.GHOST, compact = true)
                 }
             }
             // Slice 8d: undo of the last accepted propose_plan draft.
@@ -107,8 +109,8 @@ fun PlanTab(plan: PlanUiState, onIntent: (VaultFlowIntent) -> Unit) {
                     )
                 }
             } else {
-                EmptyState(EmptyArt.CALENDAR, "No day to plan yet", "Re-plan to build today from your open tasks.") {
-                    VfButton("Plan my day", { onIntent(VaultFlowIntent.RequestReplan) }, kind = ButtonKind.PRIMARY, icon = VfIcons.Refresh)
+                EmptyState(EmptyArt.CALENDAR, tr(S.PLAN_EMPTY_TITLE), tr(S.PLAN_EMPTY_BODY)) {
+                    VfButton(tr(S.PLAN_MY_DAY), { onIntent(VaultFlowIntent.RequestReplan) }, kind = ButtonKind.PRIMARY, icon = VfIcons.Refresh)
                 }
             }
         }
@@ -124,20 +126,20 @@ fun PlanTab(plan: PlanUiState, onIntent: (VaultFlowIntent) -> Unit) {
             when {
                 block != null -> BlockInspector(block, onIntent, onClose = { selectedBlockId = null })
                 fixed != null -> VfCard {
-                    Text("FIXED EVENT", style = Vf.type.overline, color = Vf.colors.textMuted)
+                    Text(tr(S.PLAN_FIXED_EVENT_OVERLINE), style = Vf.type.overline, color = Vf.colors.textMuted)
                     Text(fixed.title, style = Vf.type.title, color = Vf.colors.text, modifier = Modifier.padding(top = VfSpace.xs))
                     Text("${IstFormatter.formatTime(fixed.startAt)}–${IstFormatter.formatTime(fixed.endAt)}", style = Vf.type.time, color = Vf.colors.textMuted)
                     Row(Modifier.padding(top = VfSpace.m), horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
-                        VfButton("Remove", {
+                        VfButton(tr(S.C_REMOVE), {
                             onIntent(VaultFlowIntent.DeleteFixedEvent(fixed.id))
                             selectedFixedId = null
                         }, kind = ButtonKind.DANGER)
-                        VfButton("Close", { selectedFixedId = null }, kind = ButtonKind.GHOST)
+                        VfButton(tr(S.C_CLOSE), { selectedFixedId = null }, kind = ButtonKind.GHOST)
                     }
                 }
                 compact -> Unit // phone: no hint card; tap a block to inspect it
                 else -> VfCard {
-                    Text("Select a block", style = Vf.type.bodyStrong, color = Vf.colors.text)
+                    Text(tr(S.PLAN_SELECT_BLOCK), style = Vf.type.bodyStrong, color = Vf.colors.text)
                     Text(
                         "Click a block to start, finish, skip, nudge or lock it. Long-press and drag to move it in 15-minute steps.",
                         style = Vf.type.bodySmall,
@@ -157,23 +159,23 @@ private fun PlanToolbar(plan: PlanUiState, onIntent: (VaultFlowIntent) -> Unit, 
     if (Vf.compact) {
         // Phone: energy + one primary action; "Fixed event" becomes an icon.
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Energy" + (plan.latestEnergy?.let { " · " + HumanFormat.energy(it) } ?: ""), style = Vf.type.label, color = Vf.colors.textMuted)
+            Text(tr(S.PLAN_ENERGY) + (plan.latestEnergy?.let { " · " + HumanFormat.energy(it) } ?: ""), style = Vf.type.label, color = Vf.colors.textMuted)
             Spacer(Modifier.width(VfSpace.s))
             Segmented((1..5).map { it to "$it" }, plan.latestEnergy, { onIntent(VaultFlowIntent.LogEnergy(it)) }, description = "Energy check-in: 1 low, 5 high. Re-plan puts deep work where your energy fits.")
             Spacer(Modifier.weight(1f))
-            com.vaultflow.shared.ui.kit.VfIconButton(VfIcons.Plus, "Fixed event", onAddFixed, size = com.vaultflow.shared.ui.theme.VfSize.touch)
-            VfButton("Re-plan", { onIntent(VaultFlowIntent.RequestReplan) }, kind = ButtonKind.PRIMARY, compact = true)
+            com.vaultflow.shared.ui.kit.VfIconButton(VfIcons.Plus, tr(S.PLAN_FIXED_EVENT), onAddFixed, size = com.vaultflow.shared.ui.theme.VfSize.touch)
+            VfButton(tr(S.PLAN_REPLAN), { onIntent(VaultFlowIntent.RequestReplan) }, kind = ButtonKind.PRIMARY, compact = true)
         }
         return
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("Energy now", style = Vf.type.label, color = Vf.colors.textMuted)
+        Text(tr(S.PLAN_ENERGY_NOW), style = Vf.type.label, color = Vf.colors.textMuted)
         Spacer(Modifier.width(VfSpace.s))
         Segmented((1..5).map { it to HumanFormat.energy(it) }, plan.latestEnergy, { onIntent(VaultFlowIntent.LogEnergy(it)) }, description = "Energy check-in: 1 low, 5 high. Re-plan puts deep work where your energy fits.")
         Spacer(Modifier.weight(1f))
-        VfButton("Fixed event", onAddFixed, icon = VfIcons.Plus)
+        VfButton(tr(S.PLAN_FIXED_EVENT), onAddFixed, icon = VfIcons.Plus)
         Spacer(Modifier.width(VfSpace.s))
-        VfButton("Re-plan", { onIntent(VaultFlowIntent.RequestReplan) }, kind = ButtonKind.PRIMARY, icon = VfIcons.Refresh)
+        VfButton(tr(S.PLAN_REPLAN), { onIntent(VaultFlowIntent.RequestReplan) }, kind = ButtonKind.PRIMARY, icon = VfIcons.Refresh)
     }
 }
 
@@ -183,7 +185,7 @@ private fun FixedEventForm(onIntent: (VaultFlowIntent) -> Unit, onClose: () -> U
     var start by remember { mutableStateOf("") }
     var end by remember { mutableStateOf("") }
     VfCard {
-        Text("New fixed event", style = Vf.type.bodyStrong, color = Vf.colors.text)
+        Text(tr(S.PLAN_NEW_FIXED), style = Vf.type.bodyStrong, color = Vf.colors.text)
         Spacer(Modifier.height(VfSpace.m))
         Field("Title", title) { title = it }
         Spacer(Modifier.height(VfSpace.s))
@@ -192,12 +194,12 @@ private fun FixedEventForm(onIntent: (VaultFlowIntent) -> Unit, onClose: () -> U
             Field("End (HH:mm)", end, Modifier.weight(1f)) { end = it }
         }
         Row(Modifier.padding(top = VfSpace.m), horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
-            VfButton("Add", {
+            VfButton(tr(S.C_ADD), {
                 onIntent(VaultFlowIntent.AddFixedEvent(title, start, end))
                 title = ""; start = ""; end = ""
                 onClose()
             }, kind = ButtonKind.PRIMARY)
-            VfButton("Cancel", onClose, kind = ButtonKind.GHOST)
+            VfButton(tr(S.C_CANCEL), onClose, kind = ButtonKind.GHOST)
         }
     }
 }
@@ -223,9 +225,9 @@ private fun BlockInspector(block: PlanBlockUiModel, onIntent: (VaultFlowIntent) 
         val open = block.status == "planned" || block.status == "started"
         if (open) {
             Row(Modifier.padding(top = VfSpace.l), horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
-                if (block.status == "planned") VfButton("Start", { onIntent(GoalsIntent.StartBlock(block.id)) }, icon = VfIcons.Play)
-                VfButton("Done", { onIntent(GoalsIntent.DoneBlock(block.id)) }, kind = ButtonKind.PRIMARY, icon = VfIcons.Check)
-                VfButton("Skip", { onIntent(GoalsIntent.SkipBlock(block.id)) }, kind = ButtonKind.GHOST, icon = VfIcons.Skip)
+                if (block.status == "planned") VfButton(tr(S.G_START), { onIntent(GoalsIntent.StartBlock(block.id)) }, icon = VfIcons.Play)
+                VfButton(tr(S.G_DONE), { onIntent(GoalsIntent.DoneBlock(block.id)) }, kind = ButtonKind.PRIMARY, icon = VfIcons.Check)
+                VfButton(tr(S.PLAN_SKIP), { onIntent(GoalsIntent.SkipBlock(block.id)) }, kind = ButtonKind.GHOST, icon = VfIcons.Skip)
             }
         }
         Row(Modifier.padding(top = VfSpace.s), horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
@@ -247,11 +249,11 @@ private fun NotTodayCard(plan: PlanUiState) {
     var showAll by remember { mutableStateOf(false) }
     VfCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Not today", style = Vf.type.bodyStrong, color = c.text, modifier = Modifier.weight(1f))
+            Text(tr(S.PLAN_NOT_TODAY), style = Vf.type.bodyStrong, color = c.text, modifier = Modifier.weight(1f))
             if (plan.notToday.isNotEmpty()) Text("${plan.notToday.size}", style = Vf.type.time, color = c.textFaint)
         }
         if (plan.notToday.isEmpty()) {
-            Text("Everything open fits today.", style = Vf.type.bodySmall, color = c.textMuted, modifier = Modifier.padding(top = VfSpace.xs))
+            Text(tr(S.PLAN_ALL_FITS), style = Vf.type.bodySmall, color = c.textMuted, modifier = Modifier.padding(top = VfSpace.xs))
         } else {
             for (n in if (showAll) plan.notToday else plan.notToday.take(NOT_TODAY_CAP)) {
                 Column(Modifier.fillMaxWidth().padding(top = VfSpace.s)) {

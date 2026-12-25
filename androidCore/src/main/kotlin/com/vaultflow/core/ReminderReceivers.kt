@@ -16,7 +16,10 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.vaultflow.shared.engines.DirectBootReconciler
 import com.vaultflow.shared.engines.ReminderEngine
+import com.vaultflow.shared.onboarding.UserProfileReader
 import com.vaultflow.shared.ui.IstFormatter
+import com.vaultflow.shared.ui.i18n.S
+import com.vaultflow.shared.ui.i18n.UiLang
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -34,8 +37,10 @@ class ReminderReceiver : BroadcastReceiver() {
                     val app = context.applicationContext as VaultFlowApplication
                     // onFired=false: already fired, cancelled, or its task was deleted/undone -> no ghost notification.
                     // If the DB could not be opened we still notify (generic), never silently drop a reminder.
-                    val notify = !app.ensureUnlockedInit() || app.awaitReminderEngine().onFired(reminderId, nowMs)
-                    if (notify) postNotification(context, reminderId, contentText = "Reminder due")
+                    val opened = app.ensureUnlockedInit()
+                    val notify = !opened || app.awaitReminderEngine().onFired(reminderId, nowMs)
+                    val lang = if (opened) uiLang(app) else UiLang.EN
+                    if (notify) postNotification(context, reminderId, contentText = S.REM_DUE.of(lang), lang = lang)
                 } else {
                     // Direct-boot locked fire: DB is encrypted/unreadable.
                     // Record fire in device-protected storage and post a GENERIC notification.
@@ -63,7 +68,11 @@ class ReminderReceiver : BroadcastReceiver() {
         }
     }
 
-    private fun postNotification(context: Context, reminderId: String, contentText: String) {
+    /** The owner's UI language for notification chrome (English when the profile cannot be read). */
+    private suspend fun uiLang(app: VaultFlowApplication): UiLang =
+        runCatching { UiLang.fromCode(UserProfileReader(app.runtime.awaitReady().database).read().language) }.getOrDefault(UiLang.EN)
+
+    private fun postNotification(context: Context, reminderId: String, contentText: String, lang: UiLang = UiLang.EN) {
         if (!hasNotificationPermission(context)) {
             Log.w(TAG_REM, "NOTIF_SKIPPED_NO_PERM id=$reminderId")
             return
@@ -90,15 +99,15 @@ class ReminderReceiver : BroadcastReceiver() {
 
         val notif = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher)
-            .setContentTitle("VaultFlow reminder")
+            .setContentTitle(S.REM_TITLE.of(lang))
             .setContentText(contentText)
             .setContentIntent(openPi)
             .setAutoCancel(true)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .addAction(0, "Done", donePi)
-            .addAction(0, "Snooze 10m", snoozePi)
-            .addAction(0, "Reschedule", reschedulePi)
+            .addAction(0, S.REM_DONE.of(lang), donePi)
+            .addAction(0, S.REM_SNOOZE_10M.of(lang), snoozePi)
+            .addAction(0, S.REM_RESCHEDULE.of(lang), reschedulePi)
             .build()
         mgr.notify(code, notif)
     }

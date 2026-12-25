@@ -396,7 +396,7 @@ private fun CompactScaffold(
                     }
                 }
                 if (rest.isNotEmpty()) {
-                    BottomItem("More", VfIcons.Command, null, selected = moreOpen || rest.any { it.id == selectedId }) { moreOpen = !moreOpen }
+                    BottomItem(com.vaultflow.shared.ui.i18n.tr(com.vaultflow.shared.ui.i18n.S.NAV_MORE), VfIcons.Command, null, selected = moreOpen || rest.any { it.id == selectedId }) { moreOpen = !moreOpen }
                 }
             }
         }

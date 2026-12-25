@@ -1,5 +1,7 @@
 package com.vaultflow.shared.ui
 
+import com.vaultflow.shared.ui.i18n.S
+import com.vaultflow.shared.ui.i18n.tr
 import com.vaultflow.shared.brain.install.PhoneModelText
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
@@ -82,9 +84,9 @@ fun AskTab(state: AskUiState, onIntent: (VaultFlowIntent) -> Unit, updates: Brai
                                 VfButton(PhoneModelText.INSTALL_ACTION, { onIntent(AskIntent.BrainStart) }, kind = ButtonKind.AI, compact = true)
                             }
                             state.lastApprovalSagaId?.let { saga ->
-                                VfButton("Undo approval", { onIntent(AskIntent.UndoSaga(saga)) }, icon = VfIcons.Undo, compact = true)
+                                VfButton(tr(S.ASK_UNDO_APPROVAL), { onIntent(AskIntent.UndoSaga(saga)) }, icon = VfIcons.Undo, compact = true)
                             }
-                            VfButton("OK", { onIntent(AskIntent.DismissMessage) }, kind = ButtonKind.GHOST, compact = true)
+                            VfButton(tr(S.C_OK), { onIntent(AskIntent.DismissMessage) }, kind = ButtonKind.GHOST, compact = true)
                         }
                     }
                 }
@@ -151,7 +153,7 @@ private fun Composer(state: AskUiState, onIntent: (VaultFlowIntent) -> Unit) {
         VfTextField(
             value = state.input,
             onValueChange = { onIntent(AskIntent.InputChanged(it)) },
-            placeholder = "Ask anything: remind me tomorrow 5pm to call the bank",
+            placeholder = tr(S.ASK_PLACEHOLDER),
             leadingIcon = VfIcons.Sparkle,
             large = true,
             onSubmit = { if (canSend) onIntent(AskIntent.Submit) },
@@ -305,18 +307,18 @@ private fun ApprovalCard(card: ApprovalCardUi, state: AskUiState, onIntent: (Vau
                         VfTextField(value = v, onValueChange = { onIntent(AskIntent.EditArg(k, it)) }, placeholder = "", label = k, modifier = Modifier.fillMaxWidth())
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
-                        VfButton("Save & approve", { onIntent(AskIntent.SaveEdit) }, kind = ButtonKind.PRIMARY, icon = VfIcons.Check, enabled = !busy)
-                        VfButton("Cancel", { onIntent(AskIntent.CancelEdit) }, kind = ButtonKind.GHOST)
+                        VfButton(tr(S.ASK_SAVE_APPROVE), { onIntent(AskIntent.SaveEdit) }, kind = ButtonKind.PRIMARY, icon = VfIcons.Check, enabled = !busy)
+                        VfButton(tr(S.C_CANCEL), { onIntent(AskIntent.CancelEdit) }, kind = ButtonKind.GHOST)
                     }
                 }
             } else {
                 Row(Modifier.padding(top = VfSpace.m), horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
-                    VfButton("Approve", { onIntent(AskIntent.Approve(card.actionId)) }, kind = ButtonKind.PRIMARY, icon = VfIcons.Check, enabled = card.previewError == null && !busy)
-                    VfButton("Edit", { onIntent(AskIntent.StartEdit(card.actionId)) }, icon = VfIcons.Edit, enabled = !busy)
-                    VfButton("Reject", { onIntent(AskIntent.Reject(card.actionId)) }, kind = ButtonKind.GHOST, icon = VfIcons.Close, enabled = !busy)
+                    VfButton(tr(S.ASK_APPROVE), { onIntent(AskIntent.Approve(card.actionId)) }, kind = ButtonKind.PRIMARY, icon = VfIcons.Check, enabled = card.previewError == null && !busy)
+                    VfButton(tr(S.ASK_EDIT), { onIntent(AskIntent.StartEdit(card.actionId)) }, icon = VfIcons.Edit, enabled = !busy)
+                    VfButton(tr(S.ASK_REJECT), { onIntent(AskIntent.Reject(card.actionId)) }, kind = ButtonKind.GHOST, icon = VfIcons.Close, enabled = !busy)
                     if (state.approvals.count { it.runId == card.runId } > 1) {
                         Spacer(Modifier.weight(1f))
-                        VfButton("Approve all in run", { onIntent(AskIntent.ApproveRun(card.runId)) }, kind = ButtonKind.GHOST, enabled = !busy)
+                        VfButton(tr(S.ASK_APPROVE_ALL), { onIntent(AskIntent.ApproveRun(card.runId)) }, kind = ButtonKind.GHOST, enabled = !busy)
                     }
                 }
             }

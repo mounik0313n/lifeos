@@ -1,5 +1,7 @@
 package com.vaultflow.shared.ui
 
+import com.vaultflow.shared.ui.i18n.S
+import com.vaultflow.shared.ui.i18n.tr
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -32,14 +34,14 @@ internal fun InboxTab(state: VaultFlowUiState, onIntent: (VaultFlowIntent) -> Un
     ) {
         state.goals.message?.let { msg ->
             item(key = "msg") {
-                Banner(msg, tone = Tone.DANGER) { VfButton("OK", { onIntent(GoalsIntent.DismissGoalsMessage) }, kind = ButtonKind.GHOST, compact = true) }
+                Banner(msg, tone = Tone.DANGER) { VfButton(tr(S.C_OK), { onIntent(GoalsIntent.DismissGoalsMessage) }, kind = ButtonKind.GHOST, compact = true) }
             }
         }
         if (state.inboxItems.isEmpty()) {
-            item(key = "empty") { EmptyState(EmptyArt.INBOX, "Inbox zero", "Everything you capture lands here first.") }
+            item(key = "empty") { EmptyState(EmptyArt.INBOX, tr(S.INBOX_EMPTY_TITLE), tr(S.INBOX_EMPTY_BODY)) }
         }
         for ((label, rows) in groups) {
-            item(key = "h-$label") { SectionHeader(label, count = rows.size) }
+            item(key = "h-$label") { SectionHeader(inboxGroupLabel(label), count = rows.size) }
             items(rows, key = { it.id }) { item ->
                 Box(Modifier.animateItem(fadeInSpec = VfMotion.base(), placementSpec = VfMotion.listPlacement, fadeOutSpec = VfMotion.fast())) {
                     TaskItemCard(item, state.goals.projects, onIntent, subtitle = item.body.takeIf { it.isNotBlank() && it != item.title })
@@ -64,4 +66,15 @@ internal fun inboxGroups(items: List<ItemUiModel>, nowMs: Long?): List<Pair<Stri
         "No date" to noDate,
         "Done" to done,
     ).filter { it.second.isNotEmpty() }
+}
+
+/** The (English) [inboxGroups] label in the current UI language. */
+@Composable
+private fun inboxGroupLabel(label: String): String = when (label) {
+    "Overdue" -> tr(S.INBOX_OVERDUE)
+    "Today" -> tr(S.INBOX_TODAY)
+    "Scheduled" -> tr(S.INBOX_SCHEDULED)
+    "No date" -> tr(S.INBOX_NO_DATE)
+    "Done" -> tr(S.INBOX_DONE)
+    else -> label
 }

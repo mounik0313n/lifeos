@@ -1869,6 +1869,13 @@ class VaultFlowRuntime(
         scope.launch { refreshStateAwait() }
     }
 
+    /** Settings → Language: one Undoable `profile.set` (USER), then a refresh so every screen re-renders. */
+    suspend fun setLanguage(code: String): com.vaultflow.shared.onboarding.OnboardingResult = withContext(ioDispatcher) {
+        val r = awaitReady()
+        com.vaultflow.shared.onboarding.OnboardingService(r.database, r.eventStore, clockNowMs).setLanguage(code)
+            .also { refreshStateAwait() }
+    }
+
     private val refreshMutex = Mutex()
     private var refreshTicket = 0L
     private var refreshDoneTicket = 0L
@@ -1952,11 +1959,13 @@ class VaultFlowRuntime(
         val (nightUi, pack) = nightUiState(_uiState.value.night) // Slice 9b
         val h2 = readH2State(ready) // H2
         val guideUi = stateMutex.withLock { guideServiceRef }?.let { g -> runCatching { g.uiState(nowMs, _uiState.value.guide) }.getOrNull() } // GUIDE
+        val language = ready?.database?.let { db -> runCatching { com.vaultflow.shared.onboarding.UserProfileReader(db).read().language }.getOrNull() } // UI language
         refreshPublishHook?.invoke() // audit #13 test seam
 
         _uiState.update { state ->
             state.copy(
                 dbReady = ready != null,
+                language = language ?: state.language,
                 nowItems = now.items,
                 nowMoreCount = now.moreCount,
                 inboxItems = allItems,

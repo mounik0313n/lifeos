@@ -1,5 +1,7 @@
 package com.vaultflow.shared.guide
 
+import com.vaultflow.shared.ui.i18n.S
+import com.vaultflow.shared.ui.i18n.tr
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -46,13 +48,13 @@ internal fun GuideSection(g: GuideUiState, onIntent: (VaultFlowIntent) -> Unit) 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(VfSpace.s)) {
         g.message?.let { msg ->
             Banner(msg, tone = Tone.INFO) {
-                if (g.undoSagaId != null) VfButton("Undo", { onIntent(GuideIntent.Undo) }, kind = ButtonKind.GHOST, compact = true, icon = VfIcons.Undo)
-                VfButton("OK", { onIntent(GuideIntent.DismissMessage) }, kind = ButtonKind.GHOST, compact = true)
+                if (g.undoSagaId != null) VfButton(tr(S.C_UNDO), { onIntent(GuideIntent.Undo) }, kind = ButtonKind.GHOST, compact = true, icon = VfIcons.Undo)
+                VfButton(tr(S.C_OK), { onIntent(GuideIntent.DismissMessage) }, kind = ButtonKind.GHOST, compact = true)
             }
         }
         val p = g.primary ?: return@Column
         VfCard(raised = true) {
-            Text("DO THIS NOW", style = Vf.type.overline.copy(brush = Vf.gradientH), color = c.accent)
+            Text(tr(S.NOW_DO_THIS), style = Vf.type.overline.copy(brush = Vf.gradientH), color = c.accent)
             Spacer(Modifier.height(VfSpace.s))
             Text(p.label, style = Vf.type.headline, color = c.text, maxLines = 3, overflow = TextOverflow.Ellipsis)
             if (p.why.isNotBlank()) Text(p.why, style = Vf.type.body, color = c.textMuted, modifier = Modifier.padding(top = VfSpace.xs))
@@ -60,24 +62,24 @@ internal fun GuideSection(g: GuideUiState, onIntent: (VaultFlowIntent) -> Unit) 
             for (a in g.alternatives) {
                 Row(Modifier.fillMaxWidth().padding(top = VfSpace.s), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("OR  " + a.label, style = Vf.type.bodyStrong, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(tr(S.G_OR) + "  " + a.label, style = Vf.type.bodyStrong, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (a.why.isNotBlank()) Text(a.why, style = Vf.type.caption, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    a.buttons.firstOrNull()?.let { b -> VfButton(b.label, { onIntent(GuideIntent.Act(a, b)) }, kind = ButtonKind.GHOST, compact = true) }
+                    a.buttons.firstOrNull()?.let { b -> VfButton(guideLabel(b), { onIntent(GuideIntent.Act(a, b)) }, kind = ButtonKind.GHOST, compact = true) }
                 }
             }
             Row(Modifier.padding(top = VfSpace.s), horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
-                VfButton(if (g.stuckOpen) "Hide next-hour plan" else "I'm stuck", { onIntent(GuideIntent.ToggleStuck) }, kind = ButtonKind.GHOST, compact = true, icon = VfIcons.Sparkle)
+                VfButton(if (g.stuckOpen) tr(S.G_HIDE_STUCK) else tr(S.G_STUCK), { onIntent(GuideIntent.ToggleStuck) }, kind = ButtonKind.GHOST, compact = true, icon = VfIcons.Sparkle)
                 g.workLife?.let { VfChip(it.headline, tone = Tone.INFO, icon = VfIcons.Activity) }
             }
             if (g.stuckOpen && g.stuck.isNotEmpty()) {
                 Column(Modifier.padding(top = VfSpace.s)) {
-                    Text("NEXT HOUR", style = Vf.type.overline, color = c.textMuted)
+                    Text(tr(S.G_NEXT_HOUR), style = Vf.type.overline, color = c.textMuted)
                     g.stuck.forEachIndexed { i, st ->
                         Text("${i + 1}. ${st.text}" + if (st.minutes > 0) " · ${st.minutes}m" else "", style = Vf.type.body, color = c.text)
                     }
                     val split = p.itemId.takeIf { p.kind == GuideKind.TASK || p.kind == GuideKind.BLOCK }
-                    if (split != null) VfButton("Break into 3 subtasks", { onIntent(GuideIntent.SplitTask(split)) }, kind = ButtonKind.AI, compact = true, icon = VfIcons.Plus)
+                    if (split != null) VfButton(tr(S.G_SPLIT), { onIntent(GuideIntent.SplitTask(split)) }, kind = ButtonKind.AI, compact = true, icon = VfIcons.Plus)
                 }
             }
         }
@@ -87,7 +89,7 @@ internal fun GuideSection(g: GuideUiState, onIntent: (VaultFlowIntent) -> Unit) 
             VfCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(card.title, style = Vf.type.bodyStrong, color = c.text, modifier = Modifier.weight(1f))
-                    VfButton("Dismiss", { onIntent(GuideIntent.DismissCard(card.id)) }, kind = ButtonKind.GHOST, compact = true, icon = VfIcons.Close)
+                    VfButton(tr(S.C_DISMISS), { onIntent(GuideIntent.DismissCard(card.id)) }, kind = ButtonKind.GHOST, compact = true, icon = VfIcons.Close)
                 }
                 Text(card.body, style = Vf.type.body, color = c.textMuted)
             }
@@ -103,7 +105,7 @@ private fun ButtonsRow(a: GuideAction, primary: Boolean, onIntent: (VaultFlowInt
         horizontalArrangement = Arrangement.spacedBy(VfSpace.s),
     ) {
         a.buttons.forEachIndexed { i, b ->
-            VfButton(b.label, { onIntent(GuideIntent.Act(a, b)) }, kind = if (primary && i == 0) ButtonKind.PRIMARY else ButtonKind.SECONDARY, compact = i > 0, icon = if (i == 0) VfIcons.Check else null)
+            VfButton(guideLabel(b), { onIntent(GuideIntent.Act(a, b)) }, kind = if (primary && i == 0) ButtonKind.PRIMARY else ButtonKind.SECONDARY, compact = i > 0, icon = if (i == 0) VfIcons.Check else null)
         }
     }
 }
@@ -133,16 +135,16 @@ private fun CloseDayCard(cd: GuideService.CloseDay, tomorrowDay: String, onInten
     val c = Vf.colors
     var picking by remember { mutableStateOf<String?>(null) }
     VfCard {
-        Text("CLOSE THE DAY", style = Vf.type.overline, color = c.accent)
+        Text(tr(S.G_CLOSE_DAY_OVERLINE), style = Vf.type.overline, color = c.accent)
         Text("${cd.doneToday} done today. ${GuideRoutines.windDown(cd.doneToday)}", style = Vf.type.body, color = c.text)
         for (t in cd.leftovers) {
             Text(t.label, style = Vf.type.bodyStrong, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = VfSpace.s))
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(VfSpace.xs)) {
-                VfChip("Tomorrow", onClick = { onIntent(GuideIntent.Leftover(t.id, LeftoverChoice.TOMORROW)) })
-                VfChip("Pick day", selected = picking == t.id, onClick = { picking = if (picking == t.id) null else t.id })
-                VfChip("Someday", onClick = { onIntent(GuideIntent.Leftover(t.id, LeftoverChoice.SOMEDAY)) })
-                VfChip("Done", tone = Tone.SUCCESS, onClick = { onIntent(GuideIntent.Leftover(t.id, LeftoverChoice.DONE)) })
-                VfChip("Drop", tone = Tone.DANGER, onClick = { onIntent(GuideIntent.Leftover(t.id, LeftoverChoice.DROP)) })
+                VfChip(tr(S.G_TOMORROW), onClick = { onIntent(GuideIntent.Leftover(t.id, LeftoverChoice.TOMORROW)) })
+                VfChip(tr(S.G_PICK_DAY), selected = picking == t.id, onClick = { picking = if (picking == t.id) null else t.id })
+                VfChip(tr(S.G_SOMEDAY), onClick = { onIntent(GuideIntent.Leftover(t.id, LeftoverChoice.SOMEDAY)) })
+                VfChip(tr(S.G_DONE), tone = Tone.SUCCESS, onClick = { onIntent(GuideIntent.Leftover(t.id, LeftoverChoice.DONE)) })
+                VfChip(tr(S.G_DROP), tone = Tone.DANGER, onClick = { onIntent(GuideIntent.Leftover(t.id, LeftoverChoice.DROP)) })
             }
             if (picking == t.id) {
                 val base = runCatching { LocalDate.parse(tomorrowDay) }.getOrNull()
@@ -186,3 +188,20 @@ private fun RoutineToggles(s: GuideSettings, onIntent: (VaultFlowIntent) -> Unit
         VfChip("Protect evening", selected = s.protectEvening, onClick = { onIntent(GuideIntent.SetProtectEvening(!s.protectEvening)) })
     }
 }
+
+/** A one-tap guide button in the current UI language (the enum's English label is the fallback). */
+@Composable
+internal fun guideLabel(b: GuideButton): String = tr(
+    when (b) {
+        GuideButton.START -> S.G_START
+        GuideButton.DONE -> S.G_DONE
+        GuideButton.SNOOZE -> S.G_SNOOZE
+        GuideButton.MOVE_TOMORROW -> S.G_MOVE_TOMORROW
+        GuideButton.BREAK -> S.G_BREAK
+        GuideButton.TAKEN -> S.G_TAKEN
+        GuideButton.OPEN_APPROVALS -> S.G_OPEN_APPROVALS
+        GuideButton.OPEN_PLAN -> S.G_OPEN_PLAN
+        GuideButton.WORK_ANYWAY -> S.G_WORK_ANYWAY
+        GuideButton.CLOSE_OUT -> S.G_CLOSE_OUT
+    },
+)
