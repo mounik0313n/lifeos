@@ -1,0 +1,6 @@
+# H4 verifyServerSocketsBound allowlist.
+# Listing a file here only exempts the STRUCTURAL checks (ServerSocket with < 3 args, i.e. created unbound and
+# bound later; ServerSocketChannel/HttpServer/DatagramSocket factories). Wildcard or null bind addresses
+# ("0.0.0.0", "::", anyLocalAddress, InetSocketAddress(port)) always fail.
+# Format: <repo-relative path> # <1-line justification>
+# (empty: DesktopTcpSyncServer uses ServerSocket(port, backlog, bindAddress) with an explicit address)

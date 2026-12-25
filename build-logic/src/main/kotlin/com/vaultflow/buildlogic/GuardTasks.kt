@@ -279,7 +279,11 @@ abstract class VerifyNoPrereleaseDepsTask : DefaultTask() {
 
     @TaskAction
     fun verify() {
-        val violations = GuardChecks.findPrereleaseViolations(resolvedCoordinates.get())
+        val coords = resolvedCoordinates.get()
+        if (coords.isEmpty()) {
+            throw GradleException("verifyNoPrereleaseDeps resolved ZERO coordinates: the guard would check nothing (wiring bug).")
+        }
+        val violations = GuardChecks.findPrereleaseViolations(coords)
         if (violations.isNotEmpty()) {
             throw GradleException(
                 "FORBIDDEN pre-release dependency versions detected:\n" +
@@ -295,7 +299,13 @@ abstract class VerifyNoTelemetryDepsTask : DefaultTask() {
 
     @TaskAction
     fun verify() {
-        val violations = GuardChecks.findTelemetryViolations(resolvedCoordinates.get())
+        val coords = resolvedCoordinates.get()
+        // H4: an empty input means the guard checked nothing (it once silently did on Android modules).
+        logger.lifecycle("verifyNoTelemetryDeps: checked ${coords.size} resolved coordinates in ${coords.map { it.substringBefore('|') }.distinct().sorted()}")
+        if (coords.isEmpty()) {
+            throw GradleException("verifyNoTelemetryDeps resolved ZERO coordinates: the guard would check nothing (wiring bug).")
+        }
+        val violations = GuardChecks.findTelemetryViolations(coords)
         if (violations.isNotEmpty()) {
             throw GradleException(
                 "FORBIDDEN telemetry/analytics/crash-reporting dependencies detected:\n" +
@@ -356,6 +366,21 @@ object GuardChecks {
         "com.appsflyer:",
         "com.adjust.",
         "com.branch.",
+        // H4 additions
+        "com.google.android.datatransport:",
+        "com.google.android.gms:play-services-ads",
+        "com.google.mlkit:",
+        "com.google.android.gms:play-services-mlkit",
+        "io.branch.",
+        "com.instabug.",
+        "io.embrace:",
+        "ch.acra:",
+        "com.heapanalytics.",
+        "com.posthog:",
+        "com.flurry.android:",
+        "com.splunk.",
+        "io.honeycomb.",
+        "com.google.android.play:core-analytics",
     )
 
     fun findPrereleaseViolations(coordinates: List<String>): List<String> =

@@ -1,0 +1,4 @@
+# H4 verifyNoContentLogging allowlist (ARCHITECTURE s19: logs carry ids and codes only, never content).
+# Format: <repo-relative path> # <1-line justification>   (exempts the whole file; prefer fixing the log line)
+desk/src/main/kotlin/com/vaultflow/desk/NightSelfTest.kt # TODO-AUDIT: --selftest only, prints model-written episode summaries of SYNTHETIC selftest data to stdout; never runs on the real profile
+desk/src/main/kotlin/com/vaultflow/desk/EvalSelfTest.kt # 9c --selftest: SuiteResult.note is metrics only (counts/ratios built in EvalRunner.kt), not user content; name-heuristic false positive

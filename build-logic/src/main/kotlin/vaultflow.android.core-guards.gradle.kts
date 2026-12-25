@@ -1,5 +1,6 @@
 import com.android.build.api.artifact.SingleArtifact
 import com.android.build.api.variant.ApplicationAndroidComponentsExtension
+import com.vaultflow.buildlogic.VerifyCoreManifestPermissionsTask
 import com.vaultflow.buildlogic.VerifyNoInternetTask
 import com.vaultflow.buildlogic.VerifyNoOutboundIntentsTask
 import org.gradle.kotlin.dsl.configure
@@ -12,6 +13,10 @@ plugins {
 val verifyNoInternetAll = tasks.register("verifyNoInternet") {
     group = "verification"
     description = "Verifies no variant of androidCore declares android.permission.INTERNET."
+}
+val verifyCoreManifestPermissionsAll = tasks.register("verifyCoreManifestPermissions") {
+    group = "verification"
+    description = "H4: every merged-manifest permission of androidCore must be in permission-allowlist.txt (INTERNET never)."
 }
 val verifyNoOutboundIntentsAll = tasks.register("verifyNoOutboundIntents") {
     group = "verification"
@@ -36,15 +41,24 @@ extensions.configure<ApplicationAndroidComponentsExtension> {
             allowlistFile.set(layout.projectDirectory.file("outbound-intent-allowlist.txt"))
         }
 
+        val verifyPermissionsTask = tasks.register<VerifyCoreManifestPermissionsTask>("verifyCoreManifestPermissions$capName") {
+            group = "verification"
+            description = "Verifies ${variant.name} merged manifest declares only allowlisted permissions."
+            this.mergedManifest.set(mergedManifest)
+            allowlistFile.set(layout.projectDirectory.file("permission-allowlist.txt"))
+            applicationId.set(variant.applicationId)
+        }
+
         verifyNoInternetAll.configure { dependsOn(verifyInternetTask) }
+        verifyCoreManifestPermissionsAll.configure { dependsOn(verifyPermissionsTask) }
         verifyNoOutboundIntentsAll.configure { dependsOn(verifyOutboundTask) }
 
         tasks.matching { it.name == "assemble$capName" }.configureEach {
-            dependsOn(verifyInternetTask, verifyOutboundTask)
+            dependsOn(verifyInternetTask, verifyOutboundTask, verifyPermissionsTask)
         }
     }
 }
 
 tasks.named("check") {
-    dependsOn(verifyNoInternetAll, verifyNoOutboundIntentsAll)
+    dependsOn(verifyNoInternetAll, verifyNoOutboundIntentsAll, verifyCoreManifestPermissionsAll)
 }

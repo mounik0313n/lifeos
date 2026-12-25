@@ -1,0 +1,12 @@
+# H4 verifyCoreManifestPermissions: every <uses-permission> in the MERGED androidCore manifest (all variants)
+# must be listed here with a 1-line justification. Adding a permission (directly or via a library) fails
+# the build until it is reviewed here. INTERNET and other network/PII permissions are rejected even if listed.
+# Format: <permission name> # <justification>     (${applicationId} is substituted)
+android.permission.USE_EXACT_ALARM # ARCHITECTURE s7: user-facing reminders must fire on time (sideloaded personal app)
+android.permission.POST_NOTIFICATIONS # reminder notifications (runtime-requested, Slice 4)
+android.permission.RECEIVE_BOOT_COMPLETED # re-arm alarms after reboot (s7 re-arm triggers)
+android.permission.WAKE_LOCK # merged from androidx.work via Glance 1.2.0 (documented in MILESTONES); no network use
+android.permission.ACCESS_NETWORK_STATE # merged from androidx.work via Glance 1.2.0; read-only connectivity state, useless without INTERNET
+android.permission.FOREGROUND_SERVICE # merged from androidx.work via Glance 1.2.0 (SystemForegroundService)
+${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION # androidx.core signature-level permission for non-exported dynamic receivers
+android.permission.CAMERA # spec-approved for Slice 7 QR pairing via ZXing core (REVIEW_CHECKLIST Slice 7 traps); not yet declared on main

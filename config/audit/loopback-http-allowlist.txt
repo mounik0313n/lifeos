@@ -1,0 +1,7 @@
+# H4 verifyLoopbackHttp allowlist. Every HTTP client in app code must live in a file listed here.
+# Format:
+#   loopback:<repo-relative path> # <1-line justification>   (file MUST call requireLoopback(...))
+#   external:<repo-relative path> # <1-line justification>   (ONLY under androidLink/, the app with INTERNET)
+# Any remote (non 127.0.0.1 / [::1] / localhost) URL literal in app code fails regardless of this list.
+loopback:shared/src/desktopMain/kotlin/com/vaultflow/shared/brain/desk/LlamaCppExecutor.kt # Desk llama-server chat client; base URL passes requireLoopback, NO_PROXY, no redirects
+loopback:shared/src/desktopMain/kotlin/com/vaultflow/shared/brain/desk/LlamaCppEmbedder.kt # Desk embedding llama-server client; reuses LlamaCppExecutor.requireLoopback, NO_PROXY, no redirects

@@ -59,3 +59,10 @@ golden.md
 
 # Claude Code agent worktrees (local only)
 .claude/worktrees/
+
+# H4: signing material and other key containers (also outside the repo, never tracked)
+signing.properties
+*.p12
+*.pfx
+*.sqlite3
+.env
