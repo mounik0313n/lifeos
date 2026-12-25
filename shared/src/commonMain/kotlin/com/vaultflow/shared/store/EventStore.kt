@@ -592,6 +592,7 @@ class EventStore(
             is SelfUpdateCommand -> writeEvent(nowMs, cmd.entity, cmd.entityId, actor, cmd.caps, null, sagaId, cmd.payload()) // Slice 9c
             // Slice 8d: plan drafts + EXTERNAL-local audit records.
             is BrainToolCommand -> writeEvent(nowMs, cmd.entity, cmd.entityId, actor, cmd.caps, null, sagaId, cmd.payload())
+            is SkillCommand -> writeEvent(nowMs, cmd.entity, cmd.entityId, actor, cmd.caps, null, sagaId, cmd.payload) // skill map (2026-12-26)
             is Command.Undo -> appendUndoInTx(cmd.targetEventId, actor, sagaId, nowMs)
         }
     }

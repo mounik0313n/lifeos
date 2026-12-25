@@ -1,0 +1,6 @@
+-- Skill map (owner decision 2026-12-26). NO tables: the skill read model is an in-memory fold of the
+-- skill.* events (SkillFold), so this file adds read queries over `events` only (no migration needed).
+selectSkillEvents:
+SELECT id, hlc, type, entity, entity_id, payload, caps, actor FROM events
+WHERE entity IN ('skill', 'skill_practice', 'skill_target', 'skill_plan')
+ORDER BY hlc ASC, id ASC;

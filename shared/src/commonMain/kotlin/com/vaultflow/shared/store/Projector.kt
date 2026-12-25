@@ -216,6 +216,7 @@ class Projector(
             // Irreversible events with no read model. Listed explicitly (no `else`) so a new
             // payload type without a projection is a compile error, not a silent no-op.
             is CaptureReceivedPayload, is ActionRejectedPayload, is SyncAckedPayload, is ExternalRunRecordedPayload -> Unit
+            is com.vaultflow.shared.events.SkillPayload -> Unit // skill map: in-memory fold of skill.* events (SkillFold), no table
         }
     }
 

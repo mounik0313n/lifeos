@@ -68,9 +68,12 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch { life = runCatching { app.awaitComposition().life }.getOrNull() }
         setContent {
             val state by runtime.uiState.collectAsState()
+            val skills = androidx.compose.runtime.remember(runtime) {
+                com.vaultflow.shared.ui.SkillsController(lifecycleScope, runtime::awaitReady, System::currentTimeMillis, onChanged = { runtime.refreshState() })
+            }
             VaultFlowApp(
                 state = state,
-                extraDestinations = listOf(lifeDestination("phone-life", null) { life }), // "More" → Life
+                extraDestinations = listOf(lifeDestination("phone-life", null) { life }, com.vaultflow.shared.ui.skillsDestination(skills)), // More: Life, Skills
                 onIntent = { uiIntent -> intentHandler.handle(uiIntent) },
                 onInputFocused = {
                     val startNs = pendingTapStartNs

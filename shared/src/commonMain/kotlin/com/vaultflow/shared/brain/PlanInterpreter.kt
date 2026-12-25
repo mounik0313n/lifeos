@@ -98,6 +98,19 @@ data class AgentRunResult(
     }
 }
 
+/**
+ * Owner decision 2026-12-26 (local MCP server): per-run options for an UNTRUSTED external actor. Defaults = the
+ * normal owner/LLM path. [approvalForAll] turns every effect `Allow` into `Ask` (even CREATE), [actor] is recorded
+ * on the queued / rejected actions, and [checkTargets] = false skips the request-text target matcher (an MCP call
+ * names its target id explicitly; the owner sees the before/after diff on the approval card).
+ */
+data class RunOptions(
+    val actor: Actor? = null,
+    val approvalForAll: Boolean = false,
+    val approvalReason: String = "owner approval required",
+    val checkTargets: Boolean = true,
+)
+
 /** Slice 8d `ask_user`: a USER-provenance question (and ≤ 4 options) that ends the run. */
 data class AskQuestion(val runId: String, val request: String, val question: String, val options: List<String>)
 
@@ -193,7 +206,9 @@ class PlanInterpreter(
         reader: Reader,
         skill: String = "general",
         skillVer: String = "1",
+        options: RunOptions = RunOptions(),
     ): AgentRunResult {
+        val queueActor = options.actor ?: Actor("skill:$skill@$skillVer")
         // Overnight round guardrail: OTP / PIN / card / Aadhaar-like numbers never reach the planner, a reply or a card.
         val request = BrainGuardrails.redact(rawRequest)
         val startMs = clockNowMs()
@@ -313,7 +328,7 @@ class PlanInterpreter(
 
             // QA round 2 (#15): a MUTATE/DELETE target must be the thing the owner named. Mismatch → re-target to the
             // single USER item whose title matches the request, or ask which one, or refuse. Never queue a wrong edit.
-            if (tool.effect == Effect.MUTATE || tool.effect == Effect.DELETE) {
+            if (options.checkTargets && (tool.effect == Effect.MUTATE || tool.effect == Effect.DELETE)) {
                 val key = tool.targetArgKeys.firstOrNull { it in resolvedArgs }
                 val target = key?.let { resolvedArgs.getValue(it) }
                 if (key != null && target != null) {
@@ -355,7 +370,7 @@ class PlanInterpreter(
             val policyDecision = CapabilityPolicy.evaluate(tool, resolvedArgs, allowlist).let { d ->
                 // Overnight round guardrail: past the daily auto-create quota, a CREATE waits for approval (+ warning card).
                 if (d is PolicyDecision.Allow && step.tool in QUOTA_TOOLS && autoCreateQuotaReached(startMs)) PolicyDecision.Ask(QUOTA_REASON) else d
-            }
+            }.let { d -> if (options.approvalForAll && d is PolicyDecision.Allow) PolicyDecision.Ask(options.approvalReason) else d }
             val risk = classifyRisk(tool, resolvedArgs)
             // Gate pipeline: schema/semantic → CapabilityPolicy → risk
             val build = if (tool.effect == Effect.EXTERNAL_LOCAL && policyDecision is PolicyDecision.Deny) {
@@ -409,7 +424,7 @@ class PlanInterpreter(
                                 caps = mergedCaps.toList(),
                             ),
                         ),
-                        actor = Actor("skill:$skill@$skillVer"),
+                        actor = queueActor,
                     )
                     queuedActions.add(actionId.value)
                     trace.add(StepTrace(step.id, step.tool, "ask", risk, capTags, policyDecision.reason))
@@ -425,7 +440,7 @@ class PlanInterpreter(
                                 caps = mergedCaps.toList(),
                             ),
                         ),
-                        actor = Actor("skill:$skill@$skillVer"),
+                        actor = queueActor,
                     )
                     trace.add(StepTrace(step.id, step.tool, "deny", "CRITICAL", capTags, policyDecision.reason))
                     outcomes += StepOutcome(step.tool, "deny", code = policyDecision.reason)

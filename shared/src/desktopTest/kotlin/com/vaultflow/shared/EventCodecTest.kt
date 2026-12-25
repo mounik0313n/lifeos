@@ -72,6 +72,16 @@ class EventCodecTest {
         com.vaultflow.shared.events.CoachCardDismissedPayload("coach:evening_review:2027-01-04"),
         com.vaultflow.shared.events.LifeLogAddedPayload(com.vaultflow.shared.events.LifeLogSnapshot("fitness", "gym", 45, 1_798_000_000_000L)),
         com.vaultflow.shared.events.LifeLogRemovedPayload(com.vaultflow.shared.events.LifeLogSnapshot("skill", "kotlin", 30, 1_798_000_000_000L)),
+        // Skill map (2026-12-26, synthetic)
+        com.vaultflow.shared.events.SkillCreatedPayload(com.vaultflow.shared.events.SkillSnapshot("Synthetic Kotlin", "work", 2, listOf("kotlin"))),
+        com.vaultflow.shared.events.SkillDeletedPayload(com.vaultflow.shared.events.SkillSnapshot("Synthetic Kotlin", "work", 2, listOf("kotlin"))),
+        com.vaultflow.shared.events.SkillUpdatedPayload(mapOf("level" to com.vaultflow.shared.events.FieldChange(JsonPrimitive(2), JsonPrimitive(3)))),
+        com.vaultflow.shared.events.SkillPracticeLoggedPayload("s-1", 30, 1_798_000_000_000L),
+        com.vaultflow.shared.events.SkillPracticeRemovedPayload("s-1", 30, 1_798_000_000_000L),
+        com.vaultflow.shared.events.SkillTargetSetPayload(null, com.vaultflow.shared.events.SkillTargetProfile("Synthetic target", listOf(com.vaultflow.shared.events.SkillTargetEntry("Synthetic Kotlin", 4)))),
+        com.vaultflow.shared.events.SkillPlanProposedPayload("2027-01-04", listOf(com.vaultflow.shared.events.SkillPlanBlock("Synthetic Kotlin", "2027-01-04", 1260, 30, "practice"))),
+        com.vaultflow.shared.events.SkillPlanWithdrawnPayload("2027-01-04", listOf(com.vaultflow.shared.events.SkillPlanBlock("Synthetic Kotlin", "2027-01-04", 1260, 30, "practice"))),
+        com.vaultflow.shared.events.SkillPlanStatusPayload("draft", "accepted"),
         // Takeout bridge (people)
         com.vaultflow.shared.events.PersonCreatedPayload(com.vaultflow.shared.events.PersonSnapshot("Synthetic Person", "family")),
         com.vaultflow.shared.events.PersonDeletedPayload(com.vaultflow.shared.events.PersonSnapshot("Synthetic Person")),

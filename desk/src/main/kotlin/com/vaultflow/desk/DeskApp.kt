@@ -68,6 +68,8 @@ internal fun ApplicationScope.DeskApp(
     sync: DeskSyncService,
     appScope: CoroutineScope,
     security: DeskSecurity,
+    profileDir: java.io.File,
+    skills: com.vaultflow.shared.ui.SkillsController,
     onQuit: () -> Unit,
 ) {
     var mainVisible by remember { mutableStateOf(true) }
@@ -111,13 +113,15 @@ internal fun ApplicationScope.DeskApp(
         DeskTray(controller, notices, voice, locked = locked, onOpen = { mainVisible = true }, onQuit = onQuit)
     }
 
-    val extras = remember(controller, voice, sync, security) {
+    val extras = remember(controller, voice, sync, security, skills) {
         buildList {
             add(lifeDestination("desk-life", "Desk") { controller.life }) // Life areas + Coach (shared LifeScreenHost)
             add(workDestination { WorkPanel(controller) })
             add(scriptsDestination { ScriptsPanel(controller) }) // Slice 8d
             add(syncDestination { SyncPanel(sync, appScope) }) // Slice 7b
             add(takeoutDestination(TakeoutDeskModel(runtime, appScope, java.io.File(controller.state.value.settingsPath).absoluteFile.parentFile, notices))) // Offline Google bridge
+            add(com.vaultflow.shared.ui.skillsDestination(skills)) // Skill map + guide (2026-12-26)
+            add(com.vaultflow.desk.mcp.mcpDestination { com.vaultflow.desk.mcp.McpPanel(profileDir) }) // Local MCP (2026-12-26)
             add(
                 ExtraDestination(
                     nav = NavItem(DESK_RULES_ID, "Rules", VfIcons.Flag, group = "Desk"),

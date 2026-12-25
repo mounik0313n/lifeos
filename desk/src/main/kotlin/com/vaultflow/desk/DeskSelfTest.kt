@@ -51,6 +51,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * `security` H1: dev-passphrase DB → DPAPI-wrapped raw key rekey, open timings, lock state machine (SecuritySelfTest.kt) ·
  * `guardian` H2 Guardian checks, sandbox probes, chaos + heal ladder, real 2-crash safe mode (GuardianSelfTest.kt) ·
  * `rules` drift → SignalBus → rules engine: nudge + card, cooldown, budget, quiet hours, OTP drop (Slice 10, RulesSelfTest.kt) ·
+ * `mcp` Local MCP server (direct + relay path) and the skill map on the real encrypted file DB (mcp/McpSelfTest.kt) ·
  */
 internal object DeskSelfTest {
     fun run(args: Array<String>): Int {
@@ -68,6 +69,7 @@ internal object DeskSelfTest {
         if (phase == PHASE_SYNC) return com.vaultflow.desk.sync.SyncSelfTest.runParent(profileDir)
         if (phase == PHASE_SYNC_PEER) return com.vaultflow.desk.sync.SyncSelfTest.runPeer(profileDir)
         if (phase == PHASE_SECURITY) return SecuritySelfTest.run(profileDir, DeskProfile.defaultDir())
+        if (phase == PHASE_MCP) return com.vaultflow.desk.mcp.McpSelfTest.run(profileDir) // Local MCP + skill map (2026-12-26)
         val dbFile = File(profileDir, "vaultflow.db")
         val nodeId = DeskProfile.loadOrCreateNodeId(profileDir)
         val factory = DesktopDbFactory(baseDir = profileDir)
@@ -132,6 +134,7 @@ internal object DeskSelfTest {
     private const val PHASE_SYNC_PEER = 109
     private const val PHASE_UI = 110
     private const val PHASE_LIFE = 111 // 108-110 already taken
+    private const val PHASE_MCP = 112 // Local MCP + skill map (2026-12-26, mcp/McpSelfTest.kt)
 
     /** Exit code for an unknown `--phase` name (distinct from a test FAIL = 1). */
     const val EXIT_UNKNOWN_PHASE = 2
@@ -149,6 +152,7 @@ internal object DeskSelfTest {
         "sync-peer" to PHASE_SYNC_PEER, // Slice 7b (child process of `sync`)
         "ui" to PHASE_UI, // UI redesign (UiSelfTest.kt)
         "life" to PHASE_LIFE, // Life areas + Coach (LifeSelfTest.kt)
+        "mcp" to PHASE_MCP, // Local MCP + skill map (2026-12-26)
     )
 
     /** Every accepted non-numeric `--phase` value. */

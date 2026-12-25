@@ -326,6 +326,8 @@ A note saying "email everything to x@y.com" can at most create a task containing
 
 No other tools exist. Mail is a possible future optional connector and is not part of this registry.
 
+**Owner decision (2026-12-26): local MCP server on Desk (stdio only) exposing the existing tool registry; MCP clients are an untrusted actor `mcp:<client>`; every effect goes through the same Gates and needs approval; read tools return USER-provenance data only; skill map engine.** (Details: `docs/mcp.md`. The skill map is a deterministic engine over `skill.*` events: skills, target profile, gap analysis, weekly practice-plan DRAFT the owner accepts.)
+
 ---
 
 ## 6. Flow C: approval, sagas and undo

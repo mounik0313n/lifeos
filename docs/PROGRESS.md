@@ -34,6 +34,7 @@ No full `check --no-daemon --rerun-tasks` result is recorded for `6bd1266` (para
 | Desk QA + UX fix round | DONE for the fixed items (single instance, DateParser, ranked Now, Morning Pack, honest night verdict) | — | DONE (UI hooks pending) | `docs/qa/desk-qa-2026-12-25.md`, `desk-ux-fix.md` |
 | Brain quality fix (rounds 1+2) | PARTIAL (see gaps) | — | PARTIAL | `brain-quality-fix.md` |
 | iOS app shell | — | — | BLOCKED (needs macOS) | HANDOFF §6 |
+| Local MCP (Desk, stdio) + skill map (2026-12-26) | HOST-DONE (unit tests + `--phase mcp`); real MCP client (e.g. Claude Desktop) OWNER-PENDING | Skills screen via More (compile only, DEVICE-PENDING) | PARTIAL | `docs/mcp.md` |
 
 ## Known gaps (real, as of `6bd1266`)
 - **Brain quality:** ≈ 4.0/5 on the QA 25-request set, **self-scored** by the agent that made the fix (no independent re-score) on Qwen3-8B Q4_K_M. 9c golden **122/150**, safety **117/117**. Still wrong: QA #3 (reminder on an existing item) and #7 (task that already exists); 3 injection plans end `planner_failed` (safe, but no helpful reply). `ask_user` is rarely chosen.

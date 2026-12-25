@@ -55,6 +55,9 @@ import kotlinx.coroutines.launch
  */
 fun main(args: Array<String>) {
     if ("--selftest" in args) exitProcess(DeskSelfTest.run(args))
+    // Owner decision 2026-12-26: Local MCP server over stdio (refused unless enabled in Desk -> Local MCP). Never takes
+    // the single-instance path: it locks the profile per call, or relays to the running Desk (mcp/DeskMcp.kt).
+    if (com.vaultflow.desk.mcp.DeskMcp.FLAG in args) exitProcess(com.vaultflow.desk.mcp.DeskMcp.run(args, DeskProfile.resolve(args)))
 
     val profileDir = DeskProfile.resolve(args)
     SingleInstance.acquireOrExit(profileDir) { exitProcess(it) } // QA-05: one Desk process per profile; before the H2 start guard so a second launch never counts as a failed start
@@ -118,6 +121,22 @@ fun main(args: Array<String>) {
         runtimeRef[0] = it
         it.start()
     }
+    // Local MCP relay (2026-12-26): answers `--mcp` processes while Desk holds the profile lock (DPAPI files, no socket).
+    com.vaultflow.desk.mcp.McpRelay.Server(
+        profileDir = profileDir,
+        enabled = { com.vaultflow.desk.mcp.McpSettingsStore(profileDir).load().enabled },
+        ready = runtime::awaitReady,
+        clock = clock,
+        onHandled = { runtime.refreshState() },
+    ).start(appScope)
+    // Skill map + guide (2026-12-26): shared Skills screen; the local model may only re-phrase USER-only facts.
+    val skills = com.vaultflow.shared.ui.SkillsController(
+        scope = appScope,
+        ready = runtime::awaitReady,
+        clockNowMs = clock,
+        phraser = if (safeMode) null else brainControl.executor,
+        onChanged = { runtime.refreshState() },
+    )
     if (!safeMode) {
         appScope.launch { brainControl.initialize() }
         appScope.launch { embedderControl.initialize() }
@@ -183,7 +202,7 @@ fun main(args: Array<String>) {
     // ---- end H2 ----
 
     application {
-        DeskApp(runtime, controller, notices, voice, sync, appScope, security, onQuit = {
+        DeskApp(runtime, controller, notices, voice, sync, appScope, security, profileDir, skills, onQuit = {
             sync.shutdown()
             voice?.shutdown()
             controller.shutdown()

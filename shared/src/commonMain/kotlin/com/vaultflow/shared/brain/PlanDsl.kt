@@ -201,11 +201,20 @@ object SkillRegistry {
     const val ASSISTANT = "assistant"
     const val ASSISTANT_DESK = "assistant_desk"
 
+    /** Owner decision 2026-12-26: the local MCP server (Desk, stdio). The registry tools minus query_reader / draft_reply / ask_user / EXTERNAL. */
+    const val MCP = "mcp"
+    val MCP_TOOLS: List<String> = listOf(
+        "search_vault", "get_item", "list_day", "get_stats",
+        "create_item", "create_reminder", "log_checkin", "create_habit", "propose_plan",
+        "update_item", "reschedule", "move_block", "cancel_reminder", "archive_item",
+    )
+
     private val SKILLS: Map<String, Set<String>> = mapOf(
         GENERAL to ToolRegistry.TOOLS.keys,
         ASSISTANT to ToolSignatures.EXPOSED.map { it.tool }.toSet(),
         // Slice 8d: Desk adds the EXTERNAL-local tools (still Ask-only, allowlisted ids only).
         ASSISTANT_DESK to (ToolSignatures.EXPOSED + ToolSignatures.DESK_EXTERNAL).map { it.tool }.toSet(),
+        MCP to MCP_TOOLS.toSet(),
     )
 
     fun allowedTools(skill: String): Set<String>? = SKILLS[skill]
