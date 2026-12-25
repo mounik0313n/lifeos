@@ -1,12 +1,12 @@
 # VaultFlow — Handoff (read this first in any new chat)
-Last updated: 2026-12-26 04:20 IST · by: Claude Code (overnight run) · reflects `main` @ `c8706d6` (see `git log -1`)
+Last updated: 2026-12-26 04:20 IST · by: Claude Code (overnight run) · reflects `main` @ `e02ecf0` (see `git log -1`)
 
 ## 0. MORNING REPORT — overnight 2026-12-25 → 26 (read this first)
-main @ `c8706d6` · every commit below passed the full `gradlew check` in the pre-commit hook · pushed to GitHub.
+main @ `e02ecf0` · every commit below passed the full `gradlew check` in the pre-commit hook · pushed to GitHub.
 
 **One-line verdict:** the laptop (Desk) works end to end on the merged code; nothing on the phone has run on a real phone yet.
 
-### What landed tonight (19 commits, in merge order)
+### What landed tonight (20 commits, in merge order)
 | Area | Commit | What you get |
 |---|---|---|
 | Phone architecture | `8fd4ccd` | Sync over LINK (shared initiator + contract test), UPI listener → rules, phone Guardian, Keystore DB key |
@@ -26,9 +26,10 @@ main @ `c8706d6` · every commit below passed the full `gradlew check` in the pr
 | Onboarding | `94843ca` | 3-minute setup feeding planner hours; sidebar "Health" → "System"; Reschedule on notifications; plain-word dates/priorities |
 | Final audit fixes | `939ef69` | Guide sees meds/slots/pins; export health leak fixed; dashboard feeds wired; "book cricket ground 2 h" is a task again |
 | Polish | `c8706d6` | Desk sidebar 23 → 7 (Now · Plan · Inbox · Ask · Life · Vault · More); quieter idle (MCP relay + focus watcher use file watching); unusual vitals ask before saving; packaged `guardian` selftest SKIPs with a reason |
+| Telugu / Hindi UI | `e02ecf0` | Settings → Language (English / తెలుగు / हिन्दी) + setup step 1; core screens, notification actions and dates ("రేపు 10:00", "कल 10:00") translated; undoable |
 
 ### Verified tonight (laptop, synthetic data)
-- Every Desk selftest phase PASS on fresh temp profiles. On the rebuilt `C:\Dev\VaultFlow\VaultFlow.exe` (from `c8706d6`, 04:13): security, rules, life, guide, onboarding, money, export, mcp PASS; guardian SKIP (test helper not shipped). Previous app kept in `C:\Dev\VaultFlow-prev`.
+- Every Desk selftest phase PASS on fresh temp profiles. On the rebuilt `C:\Dev\VaultFlow\VaultFlow.exe` (from `c8706d6`, 04:13): security, rules, life, guide, onboarding, money, export, mcp PASS; guardian SKIP (test helper not shipped). Rebuilt again from `e02ecf0` (04:50): ui, onboarding, guide, life PASS. Previous app kept in `C:\Dev\VaultFlow-prev`.
 - Upgrade path: a v13 profile built with `d0081ea` opens on main; migrations 13–17 apply, data intact.
 - Tests: `:shared:desktopTest` 854 + `:desk:test` 31, 0 failed; guards (no internet, no outbound intents, wiring, audit) PASS.
 - Real AI (Qwen3-8B on the RTX 4060): golden 131/150, safety 132/132, EN/TE/HI 30-request set 28/30, 0 leaks; Ask p50 1.95 s, p90 3.3 s; VRAM 6.4 GB, GPU peak 78.7 °C.
@@ -40,7 +41,7 @@ main @ `c8706d6` · every commit below passed the full `gradlew check` in the pr
 - **No AI on the phone** until you approve the model + LiteRT-LM download; Ask says "use Desk".
 - Telugu script still weak: "అమ్మకు ఫోన్" got the title "Call the salesperson".
 - Voice: slow (~8 s reply) and Telugu speech-to-text needs a better model (download approval).
-- UI text is English only; the language choice in setup is stored but buttons are not translated yet.
+- Telugu/Hindi translations cover the core screens only (other screens stay English) and are machine-drafted: please read them (list in `docs/plans/ui-language.md`).
 - Food numbers are rough estimates; health/medication features never give dosing or diagnosis.
 - No Bluetooth sync, no live Gmail/Drive (needs internet; see `docs/plans/connectors-google.md`).
 - Idle CPU: steady idle about 0.5% of one core; the first minutes after a first start are about 10% (JVM warm-up, not a loop).
@@ -52,7 +53,7 @@ main @ `c8706d6` · every commit below passed the full `gradlew check` in the pr
 4. Decide (each one is a yes/no):
    - downloads for phone AI + Telugu voice (list in `docs/research/latest-stack-2026-12.md`);
    - live Google (Gmail/Drive) needs internet: yes/no (`docs/plans/connectors-google.md`);
-   - Telugu/Hindi button translation next (review pick #3).
+   - the Telugu/Hindi wording: correct anything that reads wrong (`docs/plans/ui-language.md`).
 5. Housekeeping: delete `%USERPROFILE%\.gradle\gradle.properties` when you no longer need the low-heat build settings.
 
 ## 1. What this is
