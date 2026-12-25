@@ -15,6 +15,7 @@ import com.vaultflow.shared.model.Id
 import com.vaultflow.shared.night.GoodnightResult
 import com.vaultflow.shared.night.NightMindRunner
 import com.vaultflow.shared.night.NightSteps
+import com.vaultflow.shared.night.NightVerdict
 import com.vaultflow.shared.store.Command
 import com.vaultflow.shared.store.VaultFlowDatabase
 import com.vaultflow.shared.store.VaultFlowRuntime
@@ -108,9 +109,11 @@ fun runNightSelfTest(profileDir: File, db: VaultFlowDatabase, nodeId: String): I
         val vecs = db.retrievalQueries.selectIndexableItems().executeAsList().size
         println("NIGHT_9A embed=${st[NightSteps.EMBED]?.status} retrain=${st[NightSteps.RETRAIN]?.status} indexable_items=$vecs")
         val ok = run.status == "ok" && readerOk && embedOk && retrainOk && pack != null && b?.drillStatus == "ok" && !leak
+        // QA §5: PARTIAL (not PASS) while any DAG step is still not_implemented / unavailable.
+        val verdict = NightVerdict.of(ok, run.steps.associate { it.kind to it.status })
         println(
-            "DESK_SELFTEST_NIGHT=${if (ok) "PASS" else "FAIL"} status=${run.status} memory=$readerOk embed=$embedOk retrain=$retrainOk " +
-                "pack=${pack != null} drill=${b?.drillStatus} leak=$leak",
+            "DESK_SELFTEST_NIGHT=${verdict.label} status=${run.status} memory=$readerOk embed=$embedOk retrain=$retrainOk " +
+                "pack=${pack != null} drill=${b?.drillStatus} leak=$leak missing=${verdict.missingSteps.joinToString(",").ifEmpty { "none" }}",
         )
         if (ok) 0 else 1
     } finally {

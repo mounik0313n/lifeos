@@ -24,6 +24,8 @@ object MorningPackKind {
 object PackEntryKind {
     const val TOP_TASKS = "top_tasks"
     const val PLAN_PREVIEW = "plan_preview"
+    /** QA §4: today's COMMITTED plan blocks (still ahead or running), joined live from `plan_blocks`. */
+    const val PLAN_TODAY = "plan_today"
     const val HABITS_DUE = "habits_due"
     const val REMINDERS_TODAY = "reminders_today"
     const val YESTERDAY_STATS = "yesterday_stats"
@@ -99,13 +101,23 @@ class MorningPackBuilder(
             )
         }
 
-        val p = preview ?: runCatching { previewBuilder.preview(packDay) }.getOrNull()
-        if (p != null) {
-            for (b in p.blocks.take(MAX_BLOCKS)) {
-                entries += PackEntry(PackEntryKind.PLAN_PREVIEW, b.title, "${hhmm(b.startAt)}–${hhmm(b.endAt)} ${b.kind}", b.caps, b.itemId)
+        // QA §4: today's committed plan wins over a draft preview; a preview never shows blocks already over.
+        val committed = liveBlockEntries(packDay, nowMs)
+        if (committed != null) {
+            entries += committed
+        } else {
+            val p = preview ?: runCatching { previewBuilder.preview(packDay) }.getOrNull()
+            if (p != null) {
+                val ahead = p.blocks.filter { it.endAt > nowMs }
+                for (b in ahead.take(MAX_BLOCKS)) {
+                    entries += PackEntry(PackEntryKind.PLAN_PREVIEW, b.title, "${hhmm(b.startAt)}–${hhmm(b.endAt)} ${b.kind}", b.caps, b.itemId)
+                }
+                when {
+                    p.blocks.isEmpty() -> entries += PackEntry(PackEntryKind.PLAN_PREVIEW, "Nothing to plan yet", "", listOf("USER"))
+                    ahead.isEmpty() -> entries += PackEntry(PackEntryKind.PLAN_PREVIEW, "No time left in today's draft", "open Plan to re-plan", listOf("USER"))
+                }
+                if (p.notTodayCount > 0) entries += PackEntry(PackEntryKind.PLAN_PREVIEW, "${p.notTodayCount} task(s) won't fit", "preview only — open Plan to commit", listOf("USER"))
             }
-            if (p.blocks.isEmpty()) entries += PackEntry(PackEntryKind.PLAN_PREVIEW, "Nothing to plan yet", "", listOf("USER"))
-            if (p.notTodayCount > 0) entries += PackEntry(PackEntryKind.PLAN_PREVIEW, "${p.notTodayCount} task(s) won't fit", "preview only — open Plan to commit", listOf("USER"))
         }
 
         val doneToday = g.selectHabitIdsDoneOnDay(packDay.toString()).executeAsList().toSet()
@@ -149,10 +161,36 @@ class MorningPackBuilder(
         return entries
     }
 
-    fun load(packDay: LocalDate): MorningPackView? {
+    /**
+     * Loads the stored pack. With [nowMs], the plan section is made live (QA §4): when the day has committed
+     * plan blocks they replace whatever plan lines the pack stored (a stale draft, or "Nothing to plan yet").
+     */
+    fun load(packDay: LocalDate, nowMs: Long? = null): MorningPackView? {
         val row = n.selectMorningPack(packDay.toString()).executeAsOneOrNull() ?: return null
-        val entries = runCatching { EventCodec.json.decodeFromString(ListSerializer(PackEntry.serializer()), row.entries) }.getOrDefault(emptyList())
+        val stored = runCatching { EventCodec.json.decodeFromString(ListSerializer(PackEntry.serializer()), row.entries) }.getOrDefault(emptyList())
+        val live = nowMs?.let { liveBlockEntries(packDay, it) }
+        val entries = if (live == null) stored else {
+            val planKinds = setOf(PackEntryKind.PLAN_PREVIEW, PackEntryKind.PLAN_TODAY)
+            stored.filter { it.kind == PackEntryKind.TOP_TASKS } + live +
+                stored.filter { it.kind != PackEntryKind.TOP_TASKS && it.kind !in planKinds }
+        }
         return MorningPackView(row.day, row.kind, row.built_at, entries, row.dismissed_at != null)
+    }
+
+    /** Committed blocks of [packDay] that are still running or ahead; null when the day has no committed plan. */
+    private fun liveBlockEntries(packDay: LocalDate, nowMs: Long): List<PackEntry>? {
+        val blocks = q.selectActivePlanBlocksForDay(packDay.toString()).executeAsList()
+        if (blocks.isEmpty()) return null
+        val ahead = blocks.filter { it.end_at > nowMs }
+        if (ahead.isEmpty()) return listOf(PackEntry(PackEntryKind.PLAN_TODAY, "Today's plan is done", "", listOf("USER")))
+        return ahead.take(MAX_BLOCKS).map { b ->
+            val (title, caps) = if (b.kind == DayPlanService.KIND_HABIT) {
+                b.item_id?.let { id -> g.selectHabitById(id).executeAsOneOrNull() }?.let { it.title to tags(it.caps) }
+            } else {
+                b.item_id?.let { id -> q.selectItemByIdRaw(id).executeAsOneOrNull() }?.let { it.title to tags(it.caps) }
+            } ?: (b.title.ifEmpty { b.kind } to listOf("USER"))
+            PackEntry(PackEntryKind.PLAN_TODAY, title, "${hhmm(b.start_at)}–${hhmm(b.end_at)} ${b.kind}", caps, b.item_id)
+        }
     }
 
     fun dismiss(packDay: LocalDate, nowMs: Long) {

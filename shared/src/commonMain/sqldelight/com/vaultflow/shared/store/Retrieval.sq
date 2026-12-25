@@ -134,6 +134,15 @@ JOIN items i ON i.id = c.item_id
 WHERE c.status = 'open' AND c.field_hlc LIKE '%"req"%' AND i.deleted = 0 AND i.kind != ''
 ORDER BY c.created_at ASC, c.id ASC;
 
+-- QA perf: the Vault tab shows the oldest open ClarifyCards with their item title in ONE query, capped
+-- (one item lookup per card made every capture refresh O(open cards)).
+selectOpenClarifyCardsForUi:
+SELECT c.id, c.item_id, c.head, c.question, c.options, i.title FROM clarify_cards c
+JOIN items i ON i.id = c.item_id
+WHERE c.status = 'open' AND c.field_hlc LIKE '%"req"%' AND i.deleted = 0 AND i.kind != ''
+ORDER BY c.created_at ASC, c.id ASC
+LIMIT ?;
+
 selectAllClarify:
 SELECT * FROM clarify_cards ORDER BY id ASC;
 

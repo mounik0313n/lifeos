@@ -57,6 +57,7 @@ fun main(args: Array<String>) {
     if ("--selftest" in args) exitProcess(DeskSelfTest.run(args))
 
     val profileDir = DeskProfile.resolve(args)
+    SingleInstance.acquireOrExit(profileDir) { exitProcess(it) } // QA-05: one Desk process per profile; before the H2 start guard so a second launch never counts as a failed start
     // ---- H2 guardian: safe-mode start counter (before anything that could crash) ----
     val startGuard = DeskStartGuard(profileDir)
     val safeMode = startGuard.beginStart()

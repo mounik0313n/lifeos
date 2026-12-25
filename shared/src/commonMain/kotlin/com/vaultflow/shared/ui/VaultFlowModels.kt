@@ -119,7 +119,10 @@ data class VaultFlowUiState(
     val dbError: String? = null,
     val captureInput: String = "",
     val focusCaptureNonce: Int = 0,
+    /** Ranked, capped Now list (NowRanking: overdue → due today → current/next block → high priority → recent). */
     val nowItems: List<ItemUiModel> = emptyList(),
+    /** Actionable items beyond the Now cap ("+N more in Inbox"). Inbox ([inboxItems]) stays the full list. */
+    val nowMoreCount: Int = 0,
     val inboxItems: List<ItemUiModel> = emptyList(),
     val cards: List<CardUiModel> = emptyList(),
     val warnings: List<WarningUiModel> = emptyList(),

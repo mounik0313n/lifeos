@@ -20,6 +20,19 @@ import kotlinx.datetime.toLocalDateTime
  * - Same weekday → next week (+7 days)
  * - `"next <weekday>"` → coming occurrence
  * - Date without explicit time → 23:59 IST (`hasExplicitTime = false`)
+ *
+ * QA 2026-12-25 fixes (docs/plans/desk-ux-fix.md):
+ * - `"tonight at 8"` / `"tonight 8 baje"` / `"kal shaam at 6"`: an evening hint (tonight, evening, night, raat,
+ *   shaam) makes an ambiguous hour (no am/pm, no period word) PM; `"tonight"` alone stays 21:00.
+ * - A bare `"at N"` is a time only when the text also carries a day or a part-of-day ("tomorrow at 8").
+ * - An explicit time that is already past on the resolved day ("today 5pm" said at 18:00) rolls forward to the
+ *   next occurrence (+1 day) and sets [ParsedDateResult.rolledForward] so callers can say so. Never a past due.
+ *   `"tonight"` said after 21:00 becomes today 23:59 (date-only) instead.
+ * - Past-tense `"kal"` ("kal kya kiya", "kal gaya tha") and any `"yesterday"` → no date at all.
+ * - `"kal"` / `"parso"` said before [kalLateNightCutoffHour] (default 04:00 IST) count from the day that is
+ *   about to start: at 00:30 on the 26th, "kal" = the 26th (how people speak before sleeping), "parso" = the 27th.
+ *   English `"tomorrow"` stays calendar-literal (00:30 on the 26th → the 27th).
+ * - `"note:"` / `"idea:"` text is never stripped by [DateParser.parseAndStrip] (notes keep their dates as text).
  */
 data class DateParserConfig(
     val utcOffset: UtcOffset = IstTime.OFFSET,
@@ -28,6 +41,8 @@ data class DateParserConfig(
     val nextWeekdayIsComing: Boolean = true,
     val dateOnlyHour: Int = 23,
     val dateOnlyMinute: Int = 59,
+    /** Before this IST hour, Hinglish "kal"/"parso" count from the coming day (see class doc). 0 = disabled. */
+    val kalLateNightCutoffHour: Int = 4,
 )
 
 data class ParsedDateResult(
@@ -35,6 +50,16 @@ data class ParsedDateResult(
     val matchedSpans: List<IntRange>,
     val matchedText: String,
     val hasExplicitTime: Boolean,
+    /** True when an explicit time had already passed on the named day and was moved to the next occurrence. */
+    val rolledForward: Boolean = false,
+)
+
+private data class TimeMatch(
+    val time: LocalTime,
+    val range: IntRange,
+    val nextDayMidnight: Boolean,
+    /** Hour given without am/pm or a period word ("at 8", "8 baje"): evening hints may move it to PM. */
+    val ambiguousHour: Boolean,
 )
 
 /**
@@ -52,6 +77,9 @@ class DateParser(
 
         // Guard ambiguous / hedged phrasing so we never guess a wrong deadline.
         if (AMBIGUOUS_PHRASE_RE.containsMatchIn(lower)) return null
+        // Past tense: "yesterday ..." / "kal kya kiya" / "kal gaya tha" talk about the past, never a due date.
+        if (YESTERDAY_RE.containsMatchIn(lower)) return null
+        if (KAL_RE.containsMatchIn(lower) && PAST_TENSE_RE.containsMatchIn(lower)) return null
 
         val nowLocal = IstTime.toLocalDateTime(nowMs)
         val today = nowLocal.date
@@ -63,6 +91,8 @@ class DateParser(
         var date: LocalDate? = null
         var time: LocalTime? = null
         var forceNextDayForMidnight = false
+        var impliedTonight = false
+        var ambiguousHour = false
 
         // 2. Date extraction
         parseExplicitDate(lower, today)?.let { (d, range) ->
@@ -70,10 +100,11 @@ class DateParser(
             spans.add(range)
         }
         if (date == null) {
-            parseRelativeDay(lower, today)?.let { (d, range, impliedTime) ->
+            val lateNight = config.kalLateNightCutoffHour > 0 && nowLocal.hour < config.kalLateNightCutoffHour
+            parseRelativeDay(lower, today, lateNight)?.let { (d, range, tonight) ->
                 date = d
                 spans.add(range)
-                if (impliedTime != null) time = impliedTime
+                impliedTonight = tonight
             }
         }
         if (date == null) {
@@ -84,19 +115,27 @@ class DateParser(
         }
 
         // 3. Time extraction
-        if (time == null) {
-            parseTime(lower)?.let { (t, range, nextDayMidnight) ->
-                time = t
-                spans.add(range)
-                forceNextDayForMidnight = nextDayMidnight
-            }
+        val periodHint = periodHint(lower, impliedTonight)
+        parseTime(lower, allowBareAt = date != null || periodHint != null)?.let { m ->
+            time = m.time
+            spans.add(m.range)
+            forceNextDayForMidnight = m.nextDayMidnight
+            ambiguousHour = m.ambiguousHour
         }
+        val parsedTime = time
+        if (parsedTime != null && ambiguousHour && periodHint == PeriodHint.PM && parsedTime.hour in 1..11) {
+            time = LocalTime(parsedTime.hour + 12, parsedTime.minute)
+        } else if (parsedTime != null && ambiguousHour && periodHint == PeriodHint.AM && parsedTime.hour in 13..19) {
+            time = LocalTime(parsedTime.hour - 12, parsedTime.minute) // "kal subah at 7" stays 07:00
+        }
+        if (time == null && impliedTonight) time = LocalTime(TONIGHT_DEFAULT_HOUR, 0)
 
         if (date == null && time == null) return null
 
-        val hasExplicitTime = time != null
-        val resolvedDate: LocalDate
-        val resolvedTime: LocalTime
+        var hasExplicitTime = time != null
+        var resolvedDate: LocalDate
+        var resolvedTime: LocalTime
+        var rolledForward = false
 
         when {
             date != null && time != null -> {
@@ -119,9 +158,28 @@ class DateParser(
             }
         }
 
-        val epochMs = LocalDateTime(resolvedDate, resolvedTime)
+        var epochMs = LocalDateTime(resolvedDate, resolvedTime)
             .toInstant(config.utcOffset)
             .toEpochMilliseconds()
+
+        // Never hand back a past explicit time on the named day: roll to the next occurrence (QA-03).
+        if (hasExplicitTime && epochMs <= nowMs && resolvedDate <= today) {
+            if (impliedTonight && !forceNextDayForMidnight && resolvedTime.hour == TONIGHT_DEFAULT_HOUR && resolvedTime.minute == 0) {
+                // "tonight" said after 21:00: keep it tonight, date-only (23:59) while that is still ahead.
+                val endOfDay = LocalDateTime(today, LocalTime(config.dateOnlyHour, config.dateOnlyMinute))
+                    .toInstant(config.utcOffset).toEpochMilliseconds()
+                if (endOfDay > nowMs) {
+                    resolvedTime = LocalTime(config.dateOnlyHour, config.dateOnlyMinute)
+                    hasExplicitTime = false
+                    epochMs = endOfDay
+                }
+            }
+            if (epochMs <= nowMs) {
+                resolvedDate = resolvedDate.plus(DatePeriod(days = 1))
+                epochMs = LocalDateTime(resolvedDate, resolvedTime).toInstant(config.utcOffset).toEpochMilliseconds()
+                rolledForward = true
+            }
+        }
 
         val matchedText = spans.sortedBy { it.first }
             .joinToString(" ") { text.substring(it.first, (it.last + 1).coerceAtMost(text.length)).trim() }
@@ -132,11 +190,16 @@ class DateParser(
             matchedSpans = spans,
             matchedText = matchedText,
             hasExplicitTime = hasExplicitTime,
+            rolledForward = rolledForward,
         )
     }
 
-    /** Strips matched date/time phrases to yield a clean task title. */
+    /**
+     * Strips matched date/time phrases to yield a clean task title.
+     * Notes (`note:` / `idea:` prefix) are returned untouched with no date: a date inside a note is content.
+     */
     fun parseAndStrip(text: String, nowMs: Long): Pair<String, ParsedDateResult?> {
+        if (isNoteText(text)) return text.trim() to null
         val result = parse(text, nowMs) ?: return text.trim() to null
         val chars = text.toCharArray()
         for (span in result.matchedSpans) {
@@ -150,6 +213,12 @@ class DateParser(
             .replace(MULTI_SPACE_RE, " ")
             .trim()
         return (cleaned.ifEmpty { text.trim() }) to result
+    }
+
+    /** Notes keep their date phrases as text and never get a due date (QA-04). */
+    fun isNoteText(text: String): Boolean {
+        val l = text.trimStart().lowercase()
+        return l.startsWith("note:") || l.startsWith("idea:")
     }
 
     private fun parseRelativeOffset(lower: String, nowMs: Long, today: LocalDate): ParsedDateResult? {
@@ -183,13 +252,27 @@ class DateParser(
         return null
     }
 
-    private fun parseRelativeDay(lower: String, today: LocalDate): Triple<LocalDate, IntRange, LocalTime?>? {
-        DAY_AFTER_TOMORROW_RE.find(lower)?.let { return Triple(today.plus(DatePeriod(days = 2)), it.range, null) }
-        PARSO_RE.find(lower)?.let { return Triple(today.plus(DatePeriod(days = 2)), it.range, null) }
-        TOMORROW_RE.find(lower)?.let { return Triple(today.plus(DatePeriod(days = 1)), it.range, null) }
-        TONIGHT_RE.find(lower)?.let { return Triple(today, it.range, LocalTime(21, 0)) }
-        TODAY_RE.find(lower)?.let { return Triple(today, it.range, null) }
+    /** Third value: true for "tonight" (evening hint + 21:00 default when no time is given). */
+    private fun parseRelativeDay(lower: String, today: LocalDate, lateNight: Boolean): Triple<LocalDate, IntRange, Boolean>? {
+        // Before the late-night cutoff, Hinglish "kal"/"parso" count from the day that is about to start.
+        val hinglishShift = if (lateNight) 1 else 0
+        DAY_AFTER_TOMORROW_RE.find(lower)?.let { return Triple(today.plus(DatePeriod(days = 2)), it.range, false) }
+        PARSO_RE.find(lower)?.let { return Triple(today.plus(DatePeriod(days = 2 - hinglishShift)), it.range, false) }
+        TOMORROW_RE.find(lower)?.let {
+            val shift = if (it.value == "kal") hinglishShift else 0
+            return Triple(today.plus(DatePeriod(days = 1 - shift)), it.range, false)
+        }
+        TONIGHT_RE.find(lower)?.let { return Triple(today, it.range, true) }
+        TODAY_RE.find(lower)?.let { return Triple(today, it.range, false) }
         return null
+    }
+
+    private enum class PeriodHint { AM, PM }
+
+    private fun periodHint(lower: String, tonight: Boolean): PeriodHint? = when {
+        tonight || PM_HINT_RE.containsMatchIn(lower) -> PeriodHint.PM
+        AM_HINT_RE.containsMatchIn(lower) -> PeriodHint.AM
+        else -> null
     }
 
     private fun parseWeekday(lower: String, today: LocalDate): Pair<LocalDate, IntRange>? {
@@ -249,11 +332,11 @@ class DateParser(
         return null
     }
 
-    private fun parseTime(lower: String): Triple<LocalTime, IntRange, Boolean>? {
+    private fun parseTime(lower: String, allowBareAt: Boolean): TimeMatch? {
         // "raat 12" / "raat 12 baje" -> 00:00 next day
-        RAAT_12_RE.find(lower)?.let { return Triple(LocalTime(0, 0), it.range, true) }
-        MIDNIGHT_RE.find(lower)?.let { return Triple(LocalTime(0, 0), it.range, true) }
-        NOON_RE.find(lower)?.let { return Triple(LocalTime(12, 0), it.range, false) }
+        RAAT_12_RE.find(lower)?.let { return TimeMatch(LocalTime(0, 0), it.range, true, false) }
+        MIDNIGHT_RE.find(lower)?.let { return TimeMatch(LocalTime(0, 0), it.range, true, false) }
+        NOON_RE.find(lower)?.let { return TimeMatch(LocalTime(12, 0), it.range, false, false) }
 
         // Hinglish "<period>? <H>(:<MM>)? baje"
         BAJE_RE.find(lower)?.let { m ->
@@ -270,7 +353,7 @@ class DateParser(
                     else -> rawHour
                 }
             }
-            return Triple(LocalTime(hour24, minute), m.range, false)
+            return TimeMatch(LocalTime(hour24, minute), m.range, false, ambiguousHour = period.isEmpty() && rawHour != 12)
         }
 
         // 12-hour with am/pm ("at 6pm", "6:30 pm", "10am")
@@ -285,7 +368,7 @@ class DateParser(
                 ampm == "pm" && rawHour == 12 -> 12
                 else -> rawHour + 12
             }
-            return Triple(LocalTime(hour24, minute), m.range, false)
+            return TimeMatch(LocalTime(hour24, minute), m.range, false, false)
         }
 
         // 24-hour ("18:00", "09:30")
@@ -293,7 +376,21 @@ class DateParser(
             val hour = m.groupValues[1].toIntOrNull() ?: return@let
             val minute = m.groupValues[2].toIntOrNull() ?: return@let
             if (hour !in 0..23 || minute !in 0..59) return null
-            return Triple(LocalTime(hour, minute), m.range, false)
+            return TimeMatch(LocalTime(hour, minute), m.range, false, false)
+        }
+
+        // Bare "at N" / "at N:MM" ("tonight at 8", "tomorrow at 11"): only with a day or part-of-day in the text.
+        if (allowBareAt) {
+            AT_BARE_HOUR_RE.findAll(lower).firstOrNull { !BARE_AT_SUFFIX_RE.containsMatchIn(lower.substring(it.range.last + 1)) }?.let { m ->
+                val rawHour = m.groupValues[1].toIntOrNull() ?: return@let
+                if (rawHour !in 1..12) return@let
+                val hour24 = when {
+                    rawHour == 12 -> 12
+                    rawHour in config.ambiguousHourPmRange -> rawHour + 12
+                    else -> rawHour
+                }
+                return TimeMatch(LocalTime(hour24, 0), m.range, false, ambiguousHour = rawHour != 12)
+            }
         }
 
         // Named parts of day
@@ -305,7 +402,7 @@ class DateParser(
                 "night" -> LocalTime(21, 0)
                 else -> return null
             }
-            return Triple(t, m.range, false)
+            return TimeMatch(t, m.range, false, false)
         }
 
         return null
@@ -342,7 +439,22 @@ class DateParser(
     }
 
     private companion object {
-        val AMBIGUOUS_PHRASE_RE = Regex("""\b(sometime|maybe|perhaps|whenever|eventually|kal\s+ya\s+parso|aaj\s+ya\s+kal|not\s+sure)\b""")
+        const val TONIGHT_DEFAULT_HOUR = 21
+
+        val YESTERDAY_RE = Regex("""\b(yesterday|kal\s+raat\s+ko\s+(?:kiya|gaya|hua))\b""")
+        val KAL_RE = Regex("""\bkal\b""")
+
+        /** Hindi/Hinglish past-tense markers. Future forms ("karna", "hai", "dena", "jaana") are not here. */
+        val PAST_TENSE_RE = Regex(
+            """\b(kiya|kia|kiye|kari\s+thi|tha|thi|thhe|gaya|gayi|gaye|gya|gyi|hua|hui|hue|huye|liya|liye|diya|diye|aaya|aya|aayi|ayi|mila|mili|dekha|dekhi|khaya|khayi|bola|boli|suna|kya\s+hua)\b""",
+        )
+        val PM_HINT_RE = Regex("""\b(evening|night|raat|shaam|sham|afternoon|dopahar)\b""")
+        val AM_HINT_RE = Regex("""\b(morning|subah|savere)\b""")
+        val AT_BARE_HOUR_RE = Regex("""\bat\s+(\d{1,2})\b(?![:/.\-]\d)""")
+        val BARE_AT_SUFFIX_RE = Regex(
+            """^\s*(?:%|st\b|nd\b|rd\b|th\b|am\b|pm\b|baje|people|persons?|places?|km|kg|rs\b|inr|rupees?|percent|times?|items?|pages?|mins?|minutes?|hrs?|hours?|days?)""",
+        )
+        private val AMBIGUOUS_PHRASE_RE = Regex("""\b(sometime|maybe|perhaps|whenever|eventually|kal\s+ya\s+parso|aaj\s+ya\s+kal|not\s+sure)\b""")
         val HALF_HOUR_RE = Regex("""\bin\s+(?:a\s+)?half\s+(?:an\s+)?hour\b""")
         val AN_HOUR_RE = Regex("""\bin\s+an\s+hour\b""")
         val REL_NUM_RE = Regex("""\bin\s+(\d+)\s+(secs?|seconds?|mins?|minutes?|hrs?|hours?|days?|weeks?)\b""")

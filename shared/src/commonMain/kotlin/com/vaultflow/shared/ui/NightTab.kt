@@ -213,6 +213,7 @@ fun MorningPackCard(pack: MorningPackUiModel, onIntent: (VaultFlowIntent) -> Uni
 private fun sectionTitle(kind: String): String = when (kind) {
     PackEntryKind.TOP_TASKS -> "Top tasks"
     PackEntryKind.PLAN_PREVIEW -> "Draft plan (preview — open Plan to commit)"
+    PackEntryKind.PLAN_TODAY -> "Today's plan"
     PackEntryKind.HABITS_DUE -> "Habits due"
     PackEntryKind.REMINDERS_TODAY -> "Reminders today"
     PackEntryKind.YESTERDAY_STATS -> "Yesterday"

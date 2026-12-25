@@ -72,7 +72,6 @@ import com.vaultflow.shared.ui.PlanBlockUiModel
 import com.vaultflow.shared.ui.PlanMessages
 import com.vaultflow.shared.ui.PlanUiState
 import com.vaultflow.shared.ui.PlanUndoPrompt
-import com.vaultflow.shared.ui.IstFormatter
 import com.vaultflow.shared.ui.ItemUiModel
 import com.vaultflow.shared.ui.VaultFlowUiState
 import com.vaultflow.shared.ui.WarningUiModel
@@ -131,6 +130,9 @@ sealed interface DbState {
     data class Ready(val database: VaultFlowDatabase, val eventStore: EventStore) : DbState
     data class Failed(val message: String) : DbState
 }
+
+/** Thrown by [VaultFlowRuntime.awaitReady] when the database could not be opened (QA-05). */
+class DbOpenFailedException(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
 
 data class PendingCapture(
     val captureId: Id,
@@ -284,6 +286,8 @@ class VaultFlowRuntime(
             } catch (t: Throwable) {
                 _dbState.value = DbState.Failed(t.message ?: t::class.simpleName ?: "DB open failed")
                 _uiState.update { it.copy(dbError = t.message ?: "DB open failed") }
+                // QA-05: never leave awaitReady() callers (plan, goals, Ask, brain) suspended forever.
+                readyDeferred.completeExceptionally(DbOpenFailedException(t.message ?: "DB open failed", t))
                 return@launch
             }
             // Flush outside DB-open try/catch so a transient capture error never marks the DB Failed.
@@ -1150,9 +1154,8 @@ class VaultFlowRuntime(
         val snap = db.transactionWithResult {
             Snap(
                 recent = p.retriever.recent(RetrievalCaller.VAULT_UI).map { it.toVaultUi(db) },
-                clarify = db.retrievalQueries.selectOpenClarifyCards().executeAsList().mapNotNull { c ->
-                    val item = db.vaultFlowQueries.selectItemById(c.item_id).executeAsOneOrNull() ?: return@mapNotNull null
-                    ClarifyUiModel(c.id, c.item_id, item.title, c.head, c.question, EventCodec.json.decodeFromString(c.options))
+                clarify = db.retrievalQueries.selectOpenClarifyCardsForUi(CLARIFY_UI_LIMIT).executeAsList().map { c ->
+                    ClarifyUiModel(c.id, c.item_id, c.title, c.head, c.question, EventCodec.json.decodeFromString(c.options))
                 },
                 total = if (emb == null) 0 else db.retrievalQueries.selectIndexableItems().executeAsList().size,
                 heads = db.retrievalQueries.selectReflexHeadsForSpace(ReflexFeatures.HASH_SPACE).executeAsList()
@@ -1370,7 +1373,8 @@ class VaultFlowRuntime(
             episodes = mem.episodes(),
             facts = mem.facts(),
         )
-        val pack = packs.load(IstTime.toLocalDateTime(clockNowMs()).date)
+        val nowMs = clockNowMs()
+        val pack = packs.load(IstTime.toLocalDateTime(nowMs).date, nowMs) // QA §4: live plan section
             ?.takeIf { !it.dismissed }
             ?.let { MorningPackUiModel(it.day, it.kind, it.builtAt, it.entries) }
         return ui to pack
@@ -1378,6 +1382,8 @@ class VaultFlowRuntime(
 
     private companion object {
         const val NIGHT_WATCH_MS = 60_000L
+        /** Vault tab shows at most this many open ClarifyCards (QA perf: was every card, one lookup each). */
+        const val CLARIFY_UI_LIMIT = 20L
     }
 
     // ---- end Slice 9b memory/night/backup ----
@@ -1813,17 +1819,14 @@ class VaultFlowRuntime(
             }
 
         val allItems = queuedItems + persistedItems
-        val nowItems = allItems.filter { item ->
-            item.status != DayPlanService.STATUS_DONE
-        }.filter { item ->
-            item.dueAt == null || IstFormatter.isSameLocalDay(item.dueAt, nowMs) || item.dueAt <= nowMs
-        }
         val cards = ready?.database?.vaultFlowQueries?.selectActiveCards()?.executeAsList().orEmpty()
             .map { c -> CardUiModel(c.id, c.kind, c.ref, c.severity, c.created_at) }
         val warnings = ready?.database?.vaultFlowQueries?.selectActiveWarnings()?.executeAsList().orEmpty()
             .map { w -> WarningUiModel(w.id, w.kind, w.scope, w.severity, w.message_code, w.created_at) }
 
         val planView = stateMutex.withLock { dayPlanService }?.view(nowMs)
+        // QA §3: Now = ranked + capped; Inbox keeps every item.
+        val now = NowRanking.rank(allItems, planView?.blocks.orEmpty().map { NowBlock(it.itemId, it.startAtMs, it.endAtMs) }, nowMs)
         val askModel = stateMutex.withLock { askReadModel }
         val askApprovals = askModel?.approvalCards(nowMs)
         val askHistory = askModel?.history()
@@ -1835,7 +1838,8 @@ class VaultFlowRuntime(
         _uiState.update { state ->
             state.copy(
                 dbReady = ready != null,
-                nowItems = nowItems,
+                nowItems = now.items,
+                nowMoreCount = now.moreCount,
                 inboxItems = allItems,
                 cards = cards,
                 warnings = warnings,

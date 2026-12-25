@@ -31,6 +31,8 @@ data class CaptureResult(
     val priority: Int = 0,
     /** Slice 9a: ClarifyCard asked in the same batch (τ_ask ≤ p < τ_auto). */
     val clarifyCardId: Id? = null,
+    /** QA-03: the explicit time had already passed today, so the due/reminder moved to the next occurrence. */
+    val dueRolledForward: Boolean = false,
 )
 
 /**
@@ -59,15 +61,7 @@ class CaptureHandler(
         actor: Actor = Actor.USER,
     ): CaptureResult {
         val nowMs = clockNowMs()
-        val (cleanTitle, parsed) = dateParser.parseAndStrip(raw, nowMs)
-        val dueAt = parsed?.epochMs
-        val hasExplicitTime = parsed?.hasExplicitTime ?: false
-        val shouldScheduleReminder = dueAt != null && dueAt > nowMs && (
-            (hasExplicitTime && autoCreateReminderForExplicitTime) ||
-                (!hasExplicitTime && autoCreateReminderForDateOnly)
-            )
-        val reminderId = if (shouldScheduleReminder) Id.uuidv7(nowMs) else null
-        val ruleKind = classifyKind(raw, shouldScheduleReminder)
+        val ruleKind = classifyKind(raw)
         val explicitKind = hasExplicitKindPrefix(raw)
 
         // Slice 9a Reflex: p >= tau_auto -> auto-file (actor reflex); tau_ask <= p < tau_auto -> ONE ClarifyCard.
@@ -92,6 +86,15 @@ class CaptureHandler(
             reflex.log(prediction, decisions)
         }
         val kind = auto[ReflexHeads.KIND] ?: ruleKind
+        // QA-04: a note keeps its text verbatim (dates inside a note are content) and never gets a due date.
+        val (cleanTitle, parsed) = if (kind == KIND_NOTE) raw.trim() to null else dateParser.parseAndStrip(raw, nowMs)
+        val dueAt = parsed?.epochMs
+        val hasExplicitTime = parsed?.hasExplicitTime ?: false
+        val shouldScheduleReminder = dueAt != null && dueAt > nowMs && (
+            (hasExplicitTime && autoCreateReminderForExplicitTime) ||
+                (!hasExplicitTime && autoCreateReminderForDateOnly)
+            )
+        val reminderId = if (shouldScheduleReminder) Id.uuidv7(nowMs) else null
         val area = auto[ReflexHeads.AREA]
         val priority = if (auto[ReflexHeads.URGENT] == "yes") URGENT_PRIORITY else 0
         // Only heads that actually changed the item name the actor (urgent=no changes nothing).
@@ -170,6 +173,7 @@ class CaptureHandler(
             area = area,
             priority = priority,
             clarifyCardId = clarifyId,
+            dueRolledForward = parsed?.rolledForward ?: false,
         )
     }
 
@@ -178,17 +182,17 @@ class CaptureHandler(
         return lower.startsWith("note:") || lower.startsWith("idea:") || lower.startsWith("remind ") || lower.startsWith("reminder:")
     }
 
-    private fun classifyKind(raw: String, hasReminder: Boolean): String {
+    private fun classifyKind(raw: String): String {
         val lower = raw.trim().lowercase()
         return when {
-            lower.startsWith("note:") || lower.startsWith("idea:") -> "note"
+            lower.startsWith("note:") || lower.startsWith("idea:") -> KIND_NOTE
             lower.startsWith("remind ") || lower.startsWith("reminder:") -> "reminder"
-            hasReminder -> "task"
             else -> "task"
         }
     }
 
     companion object {
+        const val KIND_NOTE = "note"
         const val URGENT_PRIORITY = 3
         const val MIN_OPTION_P = 0.05
     }
