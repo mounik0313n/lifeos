@@ -11,6 +11,22 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+
+# Auto-locate adb if not already in PATH
+$AdbCmd = (Get-Command adb -ErrorAction SilentlyContinue).Source
+if (-not $AdbCmd) {
+    $candidates = @(
+        (Join-Path $env:ANDROID_HOME "platform-tools\adb.exe"),
+        (Join-Path $env:LOCALAPPDATA "Android\Sdk\platform-tools\adb.exe")
+    )
+    $AdbCmd = $candidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+    if ($AdbCmd) {
+        $env:Path += ";" + (Split-Path $AdbCmd -Parent)
+    } else {
+        throw "adb not found in PATH, ANDROID_HOME, or LOCALAPPDATA\Android\Sdk\platform-tools"
+    }
+}
+
 $Pkg = "com.vaultflow.core"
 $MainActivity = "$Pkg/.MainActivity"
 $Results = New-Object System.Collections.Generic.List[object]
@@ -194,7 +210,7 @@ try {
         adb shell input keyevent KEYCODE_HOME | Out-Null
         Start-Sleep -Milliseconds 400
         $out = (adb shell am start -W -n $MainActivity --ez com.vaultflow.core.EXTRA_OPEN_CAPTURE true --es com.vaultflow.core.EXTRA_SOURCE launcher) -join "`n"
-        $m = [regex]::Match($out, "TotalTime:\s*(\d+)")
+        $m = [regex]::Match($out, "(?:TotalTime|WaitTime):\s*(\d+)")
         if ($m.Success) { $warmMs += [double]$m.Groups[1].Value }
     }
     $coldMed = Percentile $coldMs 50
@@ -234,9 +250,10 @@ try {
     $e2eDetails = @()
     foreach ($spec in $phraseSpecs) {
         $beforeIds = @((Get-RemindersDump) | ForEach-Object { $_.Id })
-        $submitIst = (Get-Date).ToUniversalTime().AddHours(5.5)
+        $submitIst = [datetime]::UtcNow.AddHours(5.5)
         $expectIst = & $spec.Calc $submitIst
-        $expectUtcMs = [long]($expectIst.AddHours(-5.5) - [datetime]"1970-01-01T00:00:00Z").TotalMilliseconds
+        $expectUtc = [datetime]::SpecifyKind($expectIst.AddHours(-5.5), [DateTimeKind]::Utc)
+        $expectUtcMs = ([datetimeoffset]$expectUtc).ToUnixTimeMilliseconds()
         Submit-CaptureText $spec.Text
         Start-Sleep -Milliseconds 400
         $after = Get-RemindersDump
