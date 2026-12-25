@@ -28,6 +28,8 @@
                 <action android:name="com.vaultflow.core.debug.SYNC_STATUS" />
                 <action android:name="com.vaultflow.core.debug.SYNC_UNPAIR_ALL" />
                 <action android:name="com.vaultflow.core.debug.UPI_INJECT" />
+                <action android:name="com.vaultflow.core.debug.MODEL_STATUS" />
+                <action android:name="com.vaultflow.core.debug.NUDGE_STOP" />
                 <action android:name="com.vaultflow.core.debug.CONNECTOR_STATUS" />
                 <action android:name="com.vaultflow.core.debug.GUARDIAN_RUN" />
                 <action android:name="com.vaultflow.core.debug.KEY_STATUS" />

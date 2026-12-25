@@ -17,18 +17,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
-/**
- * Direct-boot-safe application entry point.
- * - While locked (before first unlock), credential-encrypted DB/SharedPreferences are NOT touched.
- * - Once unlocked, opens the single SQLCipher DB ONCE off the main thread on `Dispatchers.IO`,
- *   persists a stable per-install `node_id`, wires `onReminderScheduled` & `onMissedReminder`,
- *   and completes [reminderEngineDeferred] so receivers awaiting it never race the ~400 ms open.
- */
+/** Direct-boot-safe entry point: opens the SQLCipher DB once after unlock, then reminders, then [PhoneComposition]. */
 open class VaultFlowApplication : Application() {
     lateinit var runtime: VaultFlowRuntime
         private set
 
     val latencyBuffer = LatencyRingBuffer()
+    val phoneBrain by lazy { PhoneBrainControl(this, database = { runtime.awaitReady().database }) }
 
     @Volatile
     var reminderEngine: ReminderEngine? = null
@@ -75,6 +70,7 @@ open class VaultFlowApplication : Application() {
             // Audit #4: re-arm / disarm after undo, approval, task done, editor and sync (idempotent request codes).
             onRemindersChanged = { engineDeferred.await().reconcile(System.currentTimeMillis()) },
             monotonicMs = { SystemClock.elapsedRealtime() }, // H2 / audit #9 clock-jump guard (counts deep sleep)
+            brain = phoneBrain.wiring(), // §3.1 model installer; Ask shows "not installed" (no phone LLM runtime yet)
         )
         runtime.start()
         WidgetRefresher.start(this, appScope) // home-screen widgets follow the projection
@@ -97,6 +93,7 @@ open class VaultFlowApplication : Application() {
             reconcileAndRearm()
             val composition = PhoneComposition(this@VaultFlowApplication, runtime, nodeId, engine, appScope, safeMode)
             runCatching { composition.start() }
+            runCatching { phoneBrain.refresh() }
             compositionDeferred.complete(composition)
         }
         return true

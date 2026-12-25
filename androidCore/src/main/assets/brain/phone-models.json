@@ -1,0 +1,18 @@
+{
+  "models": [
+    {
+      "id": "gemma-4-e2b-it",
+      "file": "gemma-4-E2B-it.litertlm",
+      "size": 0,
+      "sha256": "OWNER_PINS_SHA256_SEE_docs/research/latest-stack-2026-12.md",
+      "version": "TODO-owner-pins"
+    },
+    {
+      "id": "gemma-4-e4b-it",
+      "file": "gemma-4-E4B-it.litertlm",
+      "size": 0,
+      "sha256": "OWNER_PINS_SHA256_SEE_docs/research/latest-stack-2026-12.md",
+      "version": "TODO-owner-pins"
+    }
+  ]
+}

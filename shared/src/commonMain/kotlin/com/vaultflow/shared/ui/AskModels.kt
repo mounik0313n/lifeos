@@ -1,5 +1,6 @@
 package com.vaultflow.shared.ui
 
+import com.vaultflow.shared.brain.install.PhoneModelText
 import com.vaultflow.shared.brain.llm.BrainStatus
 import com.vaultflow.shared.brain.llm.ModelStatus
 import com.vaultflow.shared.brain.llm.ServerStatus
@@ -106,7 +107,7 @@ object AskMessages {
     const val MODEL_STARTING = "The local model is still starting. Try again in a few seconds."
 
     /** One-line status for an unavailable brain, specific to what the Brain card knows. */
-    fun unavailable(status: BrainStatus?): String = when {
+    fun unavailable(status: BrainStatus?): String = PhoneModelText.askMessage(status?.detail) ?: when { // phone §3.1 state first
         status == null -> MODEL_NOT_RUNNING
         status.model == ModelStatus.MISSING -> MODEL_MISSING
         status.model == ModelStatus.MISMATCH || status.model == ModelStatus.UNPINNED -> MODEL_MISMATCH

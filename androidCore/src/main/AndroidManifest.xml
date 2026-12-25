@@ -61,6 +61,12 @@
             android:exported="false"
             android:label="@string/pair_label" />
 
+        <!-- §3.1 manual model pick (SAF picker, read-only content URI). Not exported. -->
+        <activity
+            android:name=".ModelInstallActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- §10 notifications connector (UPI). System-bound; the owner grants Notification access. -->
         <service
             android:name=".SignalListener"
@@ -150,6 +156,11 @@
 
         <receiver
             android:name=".GuardianWorker"
+            android:exported="false" />
+
+        <!-- §10 "Stop suggesting this" nudge action (own immutable PendingIntent only). -->
+        <receiver
+            android:name=".NudgeActionReceiver"
             android:exported="false" />
 
         <receiver

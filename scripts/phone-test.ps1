@@ -5,6 +5,7 @@
 
 .USAGE
   powershell -ExecutionPolicy Bypass -File scripts/phone-test.ps1
+  powershell -ExecutionPolicy Bypass -File scripts/phone-test.ps1 -Smoke    # phone-smoke, under 5 minutes
 #>
 param(
     [switch]$SkipReboot,
@@ -12,6 +13,8 @@ param(
     # (JSON) or a path to a file holding it; without it the pairing checks are MANUAL.
     [string]$DeskPairCode = "",
     [switch]$SkipPhoneCompletion,
+    # Quick first check (< 5 min, no reboot/Doze/timings): start, UI, key, Guardian, OTP drop, sync, AI model, nudge stop.
+    [switch]$Smoke,
     [string]$ResultsDir = "",
     [string]$JsonOut = ""
 )
@@ -240,6 +243,53 @@ function Run-DozeModeTest($ModeLabel, $SetupCmd, $TeardownCmd) {
     }
 }
 
+function Invoke-PhoneDebug($Action, $Extra, $Tag, $Pattern, $TimeoutSec = 25) {
+    adb logcat -c | Out-Null
+    $cmd = "am broadcast -a com.vaultflow.core.debug.$Action -p $Pkg $Extra"
+    adb shell $cmd | Out-Null
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    while ((Get-Date) -lt $deadline) {
+        $hit = (adb logcat -d -s "${Tag}:I" "${Tag}:W") | Select-String -Pattern $Pattern | Select-Object -Last 1
+        if ($hit) { return $hit.ToString() }
+        Start-Sleep -Milliseconds 700
+    }
+    return $null
+}
+
+function Write-PhoneReport {
+    if ($JsonOut) {
+        $Results | ConvertTo-Json -Depth 4 | Set-Content -Path $JsonOut -Encoding UTF8
+    }
+
+    $manualItems = @($Results | Where-Object { $_.Status -eq "MANUAL" })
+    $lines = @(
+        "# Phone Test Results - $DateStamp",
+        "",
+        "| Check | Status | Detail |",
+        "|---|---|---|"
+    )
+    foreach ($r in $Results) { $lines += "| $($r.Check) | $($r.Status) | $($r.Detail) |" }
+    $lines += ""
+    $lines += "Screenshots: ``$ShotDir``"
+    $lines += ""
+    $lines += "## Manual Items Required"
+    if ($manualItems.Count -eq 0) {
+        $lines += "- None"
+    } else {
+        foreach ($m in $manualItems) { $lines += "- **$($m.Check):** $($m.Detail)" }
+    }
+    $lines | Set-Content -Path $OutFile -Encoding UTF8
+
+    $p = ($Results | Where-Object { $_.Status -eq "PASS" }).Count
+    $f = ($Results | Where-Object { $_.Status -eq "FAIL" }).Count
+    $mn = $manualItems.Count
+    $s = ($Results | Where-Object { $_.Status -eq "SKIP" }).Count
+    Write-Host ""
+    $Results | Format-Table -AutoSize
+    Write-Host "Summary: PASS=$p FAIL=$f MANUAL=$mn SKIP=$s"
+    Write-Host "Saved report to $OutFile"
+}
+
 # 1. Device, unlock, install, INTERNET, POST_NOTIFICATIONS
 $devs = (adb devices) -join "`n"
 if ($devs -notmatch "\tdevice(\r|\n|$)") {
@@ -277,6 +327,41 @@ Add-Result "POST_NOTIFICATIONS granted" "PASS" "granted=true"
 
 adb logcat -G 16M | Out-Null
 adb logcat -c | Out-Null
+
+# ======================================================================================
+# phone-smoke (-Smoke): the quick first check of the day. Debug receivers log ids/codes only.
+# ======================================================================================
+if ($Smoke) {
+    $smokeWatch = [Diagnostics.Stopwatch]::StartNew()
+    adb shell am force-stop $Pkg | Out-Null
+    $out = (adb shell am start -W -n $MainActivity) -join "`n"
+    $m = [regex]::Match($out, "TotalTime:\s*(\d+)")
+    $coldOne = if ($m.Success) { [int]$m.Groups[1].Value } else { -1 }
+    Add-Result "Smoke: cold start" ($(if ($coldOne -gt 0 -and $coldOne -lt 3000) { "PASS" } else { "FAIL" })) "TotalTime=${coldOne}ms (limit 3000)"
+    Start-Sleep -Seconds 3
+    $xml = Get-UiDump
+    Add-Result "Smoke: UI on screen" ($(if ($xml -match "package=`"$Pkg`"") { "PASS" } else { "FAIL" })) "uiautomator sees $Pkg"
+    Save-Screenshot "smoke_home.png" | Out-Null
+
+    $k = Invoke-PhoneDebug "KEY_STATUS" "" "VF_SECURITY" "KEY_STATUS"
+    Add-Result "Smoke: Keystore DB key" ($(if ($k -match "status=(MIGRATED|ALREADY_MIGRATED|FRESH_RAW_KEY|RECOVERED_FROM_BACKUP)") { "PASS" } else { "FAIL" })) ($(if ($k) { ($k -replace '.*KEY_STATUS ', '') } else { "no KEY_STATUS line" }))
+    $g = Invoke-PhoneDebug "GUARDIAN_RUN" "" "VF_GUARDIAN" "GUARDIAN_CYCLE"
+    Add-Result "Smoke: Guardian cycle (no RED)" ($(if ($g -and ($g -notmatch "=RED") -and ($g -notmatch "=FAIL")) { "PASS" } else { "FAIL" })) ($(if ($g) { ($g -replace '.*GUARDIAN_CYCLE ', '') } else { "no GUARDIAN_CYCLE line" }))
+    $o = Invoke-PhoneDebug "UPI_INJECT" "--es pkg com.google.android.apps.nbu.paisa.user --es title 'GPay' --es text '482913 is your OTP. Do not share it'" "VF_CONNECTOR" "UPI_INJECT"
+    Add-Result "Smoke: OTP dropped before storage" ($(if ($o -match "result=DroppedSensitive") { "PASS" } else { "FAIL" })) ($(if ($o) { ($o -replace '.*UPI_INJECT ', '') } else { "no UPI_INJECT line" }))
+    $sy = Invoke-PhoneDebug "SYNC_STATUS" "" "VF_SYNC" "SYNC_STATUS"
+    Add-Result "Smoke: LINK + sync service" ($(if ($sy -match "link=true") { "PASS" } else { "FAIL" })) ($(if ($sy) { ($sy -replace '.*SYNC_STATUS ', '') } else { "no SYNC_STATUS line (install androidLink debug too)" }))
+    $mo = Invoke-PhoneDebug "MODEL_STATUS" "" "VF_BRAIN" "MODEL_STATUS"
+    $moState = if ($mo -match "state=(\w+)") { $Matches[1] } else { "" }
+    Add-Result "Smoke: AI model state shown" ($(if ($moState) { "PASS" } else { "FAIL" })) ($(if ($mo) { ($mo -replace '.*MODEL_STATUS ', '') + $(if ($moState -ne "VERIFIED") { " (Ask shows: not installed - Install / Use Desk)" } else { "" }) } else { "no MODEL_STATUS line" }))
+    $nu = Invoke-PhoneDebug "NUDGE_STOP" "--es rule storage_low" "VF_RULES" "NUDGE_STOP_CHECK"
+    Add-Result "Smoke: nudge 'Stop suggesting this' mutes rule" ($(if ($nu -match "muted=true restored=true") { "PASS" } else { "FAIL" })) ($(if ($nu) { ($nu -replace '.*NUDGE_STOP_CHECK ', '') } else { "no NUDGE_STOP_CHECK line" }))
+    $smokeWatch.Stop()
+    $secs = [int]$smokeWatch.Elapsed.TotalSeconds
+    Add-Result "Smoke: finished under 5 min" ($(if ($secs -lt 300) { "PASS" } else { "FAIL" })) "${secs}s"
+    Write-PhoneReport
+    exit 0
+}
 
 try {
     # 2. Spoof tests (cold + warm)
@@ -574,18 +659,6 @@ try {
 # Separate section on purpose (the UI agent appends widget checks elsewhere). Debug-only
 # receiver DebugPhoneReceiver (android.permission.DUMP); logs ids/counts/result kinds only.
 # ======================================================================================
-function Invoke-PhoneDebug($Action, $Extra, $Tag, $Pattern, $TimeoutSec = 25) {
-    adb logcat -c | Out-Null
-    $cmd = "am broadcast -a com.vaultflow.core.debug.$Action -p $Pkg $Extra"
-    adb shell $cmd | Out-Null
-    $deadline = (Get-Date).AddSeconds($TimeoutSec)
-    while ((Get-Date) -lt $deadline) {
-        $hit = (adb logcat -d -s "${Tag}:I" "${Tag}:W") | Select-String -Pattern $Pattern | Select-Object -Last 1
-        if ($hit) { return $hit.ToString() }
-        Start-Sleep -Milliseconds 700
-    }
-    return $null
-}
 
 if (-not $SkipPhoneCompletion) {
     adb shell am start -n $MainActivity | Out-Null
@@ -724,3 +797,4 @@ Write-Host ""
 $Results | Format-Table -AutoSize
 Write-Host "Summary: PASS=$p FAIL=$f MANUAL=$mn SKIP=$s"
 Write-Host "Saved report to $OutFile"
+Write-PhoneReport

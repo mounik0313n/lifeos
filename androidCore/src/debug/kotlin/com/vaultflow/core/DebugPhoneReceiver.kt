@@ -23,6 +23,8 @@ import kotlinx.coroutines.withTimeout
  *   CONNECTOR_STATUS                                       VF_CONNECTOR counters + ledger/signal counts
  *   GUARDIAN_RUN                                           VF_GUARDIAN GUARDIAN_CYCLE ...
  *   KEY_STATUS                                             VF_SECURITY KEY_STATUS ...
+ *   MODEL_STATUS                                           VF_BRAIN MODEL_STATUS model=<id> state=<MISSING|VERIFIED|UNPINNED> ...
+ *   NUDGE_STOP --es rule <ruleId>                          VF_RULES NUDGE_STOP_CHECK muted=<bool> restored=<bool> (real stop path, then undone)
  */
 class DebugPhoneReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -80,6 +82,14 @@ class DebugPhoneReceiver : BroadcastReceiver() {
                     }
                     "GUARDIAN_RUN" -> GuardianWorker.logReport(c.periodic("debug"))
                     "KEY_STATUS" -> Log.i(TAG_SEC, "KEY_STATUS ${app.keyStatusLine()}")
+                    "MODEL_STATUS" -> Log.i("VF_BRAIN", "MODEL_STATUS ${app.phoneBrain.statusLine()}")
+                    "NUDGE_STOP" -> {
+                        val rule = intent.getStringExtra("rule").orEmpty()
+                        val wasMuted = c.rules.isMuted(rule)
+                        val muted = NudgeActionReceiver.stopSuggesting(app, rule, notificationId = null)
+                        if (!wasMuted) c.rules.unmute(rule) // leave the owner's settings as they were
+                        Log.i("VF_RULES", "NUDGE_STOP_CHECK muted=$muted restored=${!wasMuted && !c.rules.isMuted(rule)}")
+                    }
                 }
             } catch (e: Exception) {
                 Log.w(TAG_SYNC, "$action=FAIL reason=${e::class.simpleName}")

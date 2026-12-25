@@ -103,13 +103,16 @@ class AndroidNudgeSink(private val context: Context) : NudgeSink {
     override fun post(nudge: RuleNudge) {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Nudges", NotificationManager.IMPORTANCE_DEFAULT))
+        val id = nudge.nudgeId.hashCode()
         val n = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_launcher)
             .setContentTitle(nudge.title)
             .setContentText(nudge.text)
             .setAutoCancel(true)
+            // §10 "Stop suggesting this" → RulesEngine.mute(ruleId) via the non-exported NudgeActionReceiver.
+            .addAction(0, context.getString(R.string.nudge_stop_suggesting), NudgeActionReceiver.stopIntent(context, nudge.ruleId, id))
             .build()
-        runCatching { nm.notify(nudge.nudgeId.hashCode(), n) }
+        runCatching { nm.notify(id, n) }
         Log.i("VF_RULES", "NUDGE rule=${nudge.ruleId}") // id only, never the text
     }
 

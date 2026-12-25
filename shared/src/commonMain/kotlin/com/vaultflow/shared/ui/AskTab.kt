@@ -1,5 +1,6 @@
 package com.vaultflow.shared.ui
 
+import com.vaultflow.shared.brain.install.PhoneModelText
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -76,6 +77,10 @@ fun AskTab(state: AskUiState, onIntent: (VaultFlowIntent) -> Unit, updates: Brai
                 state.message?.let { m ->
                     item(key = "msg") {
                         Banner(m, tone = Tone.INFO) {
+                            // Phone §3.1: the Brain rail is hidden below 600 dp, so the install action lives in the banner.
+                            if (PhoneModelText.offersInstall(m)) {
+                                VfButton(PhoneModelText.INSTALL_ACTION, { onIntent(AskIntent.BrainStart) }, kind = ButtonKind.AI, compact = true)
+                            }
                             state.lastApprovalSagaId?.let { saga ->
                                 VfButton("Undo approval", { onIntent(AskIntent.UndoSaga(saga)) }, icon = VfIcons.Undo, compact = true)
                             }

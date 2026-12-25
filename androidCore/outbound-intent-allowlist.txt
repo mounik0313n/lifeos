@@ -50,3 +50,6 @@ call:src/main/kotlin/com/vaultflow/core/ConnectorPermissions.kt:runCatching { ac
 
 # Debug-only connectors harness hook for automated phone tests (protected by android.permission.DUMP; never in release):
 exported-component:com.vaultflow.core.DebugConnectorsReceiver
+
+# §3.1 phone model installer: Brain card Start opens our own non-exported ModelInstallActivity (explicit; no data):
+call:src/main/kotlin/com/vaultflow/core/PhoneBrain.kt:app.startActivity(Intent(app, ModelInstallActivity::class.java)

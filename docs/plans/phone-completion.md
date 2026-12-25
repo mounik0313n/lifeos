@@ -36,8 +36,8 @@ Host evidence = compile + host tests + guards listed below.
   sync use the `lan_hint` from the QR; a DHCP change still needs a re-pair.
 - **`ACCESS_LOCAL_NETWORK`** (Android 17 local-network protection) is declared/requested on LINK from memory of the
   platform change; verify the exact permission name on the OnePlus 13.
-- Nudges have no "Stop suggesting this" action on the phone yet (mute exists in shared, no UI/receiver).
-- **LINK has no host tests on main.** The earlier WIP's `SocketPipeEngineTest` / `CallerVerifierTest` did not compile
+- ~~Nudges have no "Stop suggesting this" action~~ → follow-up: notification action → `NudgeActionReceiver` → `RulesEngine.mute`.
+- ~~**LINK has no host tests on main.**~~ Follow-up: wired with `kotlin("test-junit")`, 17/17 pass. Old note: The earlier WIP's `SocketPipeEngineTest` / `CallerVerifierTest` did not compile
   with `testImplementation(kotlin("test"))` (no JUnit variant resolved) and were parked, not shipped. Wiring
   `kotlin("test-junit")` (kotlin-test-junit 2.4.21 + junit 4.13.2 are pinned) is the next step. The pipe semantics
   are covered on the host only through the recorded TCP pipe in `PhoneDeskPipeSyncContractTest`.
@@ -50,4 +50,20 @@ Host evidence = compile + host tests + guards listed below.
 4. Run `powershell -ExecutionPolicy Bypass -File scripts/phone-test.ps1 -SkipReboot -DeskPairCode <Desk text code>`
    (or long-press the CORE icon → Pair with Desk → scan the QR).
 5. Grant "Notification access" to VaultFlow CORE (the harness does it with `cmd notification allow_listener` on debug).
-6. Phone AI: approve the LiteRT-LM dependency + a Gemma model (see report).
+6. Phone AI: pin `androidCore/src/main/assets/brain/phone-models.json` (file, exact size, sha256, version) from
+   `docs/research/latest-stack-2026-12.md`; until then every pick is refused `unpinned`. Approve the LiteRT-LM dependency.
+7. First check of the day: `powershell -ExecutionPolicy Bypass -File scripts/phone-test.ps1 -Smoke` (under 5 min).
+
+## Follow-up (phone AI installer, nudge stop, LINK tests, smoke)
+| Bullet | Files | Tests | Status |
+|---|---|---|---|
+| §3.1 installer: SAF pick → streaming SHA-256 + exact size vs bundled manifest → `.part` copy → rename → `local_models` row; previous version kept inactive (file kept) | `shared/.../brain/install/PinnedModelInstaller.kt`, `androidCore/.../PhoneBrain.kt`, `ModelInstallActivity.kt`, `assets/brain/phone-models.json` (placeholders) | `PinnedModelInstallerTest` (correct, wrong hash, truncated/oversized, wrong version, unknown, unpinned, keep previous, missing file, I/O codes) | DONE (host) / DEVICE-PENDING (SAF) |
+| Ask "AI model not installed — Install / Use Desk" | `PhoneBrainControl` as the phone `BrainControl`; Ask banner "Install model" button (Brain rail is hidden < 600 dp) → `AskIntent.BrainStart` → picker; `AskMessages.unavailable` → `PhoneModelText.askMessage` | `phoneAskStateSaysNotInstalledOnlyForPhoneStatuses` | DONE / DEVICE-PENDING |
+| "Stop suggesting this" | `PhoneComposition.AndroidNudgeSink` action → `NudgeActionReceiver` (not exported) → `RulesEngine.mute` | harness `NUDGE_STOP` (real stop path, restores) | DEVICE-PENDING |
+| LINK host tests | `androidLink/build.gradle.kts`, `androidLink/src/test/...` | SocketPipeEngineTest 9, CallerVerifierTest 8 | DONE |
+| phone-smoke | `scripts/phone-test.ps1 -Smoke` | parse check 0 errors | DEVICE-PENDING |
+
+Gaps: no on-phone LLM runtime (Ask stays "not installed"/"use Desk" even after a verified install); the Brain card
+is hidden on phones (UI lane), so install is the Ask banner button, shown after the first Ask; SAF copy of a ~2 GB file runs in the app process
+with no foreground service, so the system may kill it if the app is backgrounded (the `.part` file is then left for
+the next attempt to overwrite).
