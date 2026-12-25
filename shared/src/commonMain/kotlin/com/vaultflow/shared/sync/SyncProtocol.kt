@@ -4,6 +4,7 @@ import com.vaultflow.shared.events.RawEventRecord
 import com.vaultflow.shared.model.Id
 import com.vaultflow.shared.store.EventStore
 import com.vaultflow.shared.store.Events
+import com.vaultflow.shared.store.HoldCause
 import com.vaultflow.shared.store.RemoteApplyOutcome
 import com.vaultflow.shared.store.VaultFlowDatabase
 import kotlinx.coroutines.CancellationException
@@ -152,14 +153,48 @@ class SyncSession(
         )
     }
 
-    fun buildPush(hello: SyncMessage.Hello, maxBatch: Int = MAX_BATCH_SIZE): SyncMessage.Push {
+    /**
+     * Next batch for the peer, capped by count ([maxBatch]) AND by encoded wire size ([maxBatchBytes], audit #7):
+     * a batch never approaches the transport frame limit ([MAX_SYNC_FRAME_BYTES]), so the receiver can always
+     * read it. At least one event is sent when it fits a frame on its own. A single event that can NEVER fit
+     * ([maxEventBytes]) stops the batch before it and raises one deduplicated `sync_event_too_large` warning
+     * (scope `node:seq`) instead of resending an unreadable frame every round; later events wait behind it
+     * because the receiver's chain is gapless.
+     */
+    fun buildPush(
+        hello: SyncMessage.Hello,
+        maxBatch: Int = MAX_BATCH_SIZE,
+        maxBatchBytes: Int = MAX_BATCH_BYTES,
+        maxEventBytes: Int = MAX_EVENT_WIRE_BYTES,
+    ): SyncMessage.Push {
         // Uses indexed SQL query with LIMIT — never loads the entire event log into memory.
         val rows = queries.selectEventsByNodeAfterSeq(
             node = localNode,
             seq = hello.lastAckSeq,
             value_ = maxBatch.toLong(),
         ).executeAsList()
-        return SyncMessage.Push(fromNode = localNode, events = rows.map { it.toRawRecord() })
+        val out = ArrayList<RawEventRecord>(rows.size)
+        var used = PUSH_ENVELOPE_BYTES + localNode.length
+        for (row in rows) {
+            val rec = row.toRawRecord()
+            val size = estimateWireBytes(rec)
+            if (size > maxEventBytes) {
+                val nowMs = clockNowMs()
+                queries.insertWarningIfAbsent(
+                    id = Id.uuidv7(nowMs).value,
+                    kind = WARN_SYNC_EVENT_TOO_LARGE,
+                    scope = "${rec.node}:${rec.seq}",
+                    severity = "error",
+                    message_code = "sync_event_too_large_kib=${size / 1024}",
+                    created_at = nowMs,
+                )
+                break
+            }
+            if (out.isNotEmpty() && used + size > maxBatchBytes) break
+            out.add(rec)
+            used += size
+        }
+        return SyncMessage.Push(fromNode = localNode, events = out)
     }
 
     suspend fun receivePush(push: SyncMessage.Push, peerPubkey: String = "pinned"): SyncMessage.Ack {
@@ -199,6 +234,20 @@ class SyncSession(
                     }
                 }
                 is RemoteApplyOutcome.Held -> {
+                    // Audit #9: a seq gap / chain fork is never held silently. Only the FIRST stop of a batch
+                    // raises it (later events are held only because of that first one).
+                    if (!stoppedAdvancing && (outcome.cause == HoldCause.SEQ_GAP || outcome.cause == HoldCause.FORK)) {
+                        val nowMs = clockNowMs()
+                        val gap = outcome.cause == HoldCause.SEQ_GAP
+                        queries.insertWarningIfAbsent(
+                            id = Id.uuidv7(nowMs).value,
+                            kind = if (gap) WARN_SYNC_GAP else WARN_SYNC_FORK,
+                            scope = push.fromNode,
+                            severity = "warn",
+                            message_code = "${if (gap) "sync_gap" else "sync_fork"}:expected=${outcome.expectedSeq}:got=${record.seq}",
+                            created_at = nowMs,
+                        )
+                    }
                     stoppedAdvancing = true
                     heldCount++
                 }
@@ -250,6 +299,54 @@ class SyncSession(
     companion object {
         const val MAX_BATCH_SIZE = 500
         const val WARN_SYNC_REJECTED = "sync_rejected"
+        const val WARN_SYNC_EVENT_TOO_LARGE = "sync_event_too_large"
+        const val WARN_SYNC_GAP = "sync_gap"
+        const val WARN_SYNC_FORK = "sync_fork"
+
+        /** Largest encrypted PUSH frame any transport accepts (desk TCP and the phone LINK pipe must agree). */
+        const val MAX_SYNC_FRAME_BYTES = MAX_SYNC_FRAME
+
+        /** Byte budget of one PUSH batch (encoded JSON), far below [MAX_SYNC_FRAME_BYTES]. */
+        const val MAX_BATCH_BYTES = 4 * 1024 * 1024
+
+        /** One event larger than this (encoded) can never be framed; it raises `sync_event_too_large`. */
+        const val MAX_EVENT_WIRE_BYTES = MAX_SYNC_FRAME_BYTES - 256 * 1024
+
+        private const val PUSH_ENVELOPE_BYTES = 64
+
+        /**
+         * "Resync from peer" (audit #9 resolve path for `sync_gap` / `sync_fork`): moves this device's cursor for
+         * [peerNode] back to the last event of that node actually stored here, so the peer re-sends everything
+         * after it next session (duplicates are idempotent), and lifts both warnings. A real fork (peer restored
+         * an older backup and wrote new events) re-raises `sync_fork` on the next session: that peer must be
+         * restored from a newer backup or unpaired and re-paired.
+         */
+        fun resyncCursorFromStore(database: VaultFlowDatabase, peerNode: String, nowMs: Long): Long {
+            val q = database.vaultFlowQueries
+            return database.transactionWithResult {
+                val last = q.selectLastEventForNode(peerNode).executeAsOneOrNull()
+                val peer = q.selectSyncPeerByNode(peerNode).executeAsOneOrNull()
+                val seq = last?.seq ?: -1L
+                if (peer != null) {
+                    q.upsertSyncPeer(node = peerNode, pubkey = peer.pubkey, last_ack_hlc = last?.hlc, last_ack_seq = seq, last_seen = peer.last_seen)
+                }
+                q.resolveWarningByKindAndScope(nowMs, WARN_SYNC_GAP, peerNode)
+                q.resolveWarningByKindAndScope(nowMs, WARN_SYNC_FORK, peerNode)
+                seq
+            }
+        }
+
+        /**
+         * Upper bound of one event's UTF-8 size inside the PUSH JSON: payload travels hex (2 bytes per byte);
+         * every text field is counted 3x so JSON escaping / multi-byte characters can never under-count.
+         */
+        fun estimateWireBytes(r: RawEventRecord): Int {
+            var text = r.id.length + r.hlc.length + r.node.length + r.type.length + r.entity.length +
+                r.entityId.length + r.actor.length + r.hash.length
+            text += (r.caps?.length ?: 0) + (r.undoOf?.length ?: 0) + (r.sagaId?.length ?: 0) + (r.prevHash?.length ?: 0)
+            val total = 2L * r.payloadBytes.size + 3L * text + 256L
+            return total.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        }
 
         fun bytesToHex(b: ByteArray): String {
             val hex = "0123456789abcdef"

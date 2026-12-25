@@ -64,6 +64,25 @@ class LlamaServerManagerTest {
     }
 
     @Test
+    fun settingsCanNeverOverrideHostPortKeyOrExposeWebUi() = withDir { d ->
+        // Audit #13: llama.cpp takes the last value of a repeated flag, so these must never reach argv.
+        val hostile = listOf(
+            "--host", "0.0.0.0", "--port=8080", "--HOST=0.0.0.0", "--api-key-file", "k.txt", "--webui", "--slots",
+            "--path", "/srv", "--threads", "6", "--flash-attn",
+        )
+        val cmd = LlamaServerManager(settings(d).copy(extraArgs = hostile), health = { false }).command()
+        assertEquals(1, cmd.count { it == "--host" }, "exactly one --host")
+        assertEquals("127.0.0.1", cmd[cmd.indexOf("--host") + 1])
+        assertEquals(1, cmd.count { it == "--port" })
+        assertEquals("18999", cmd[cmd.indexOf("--port") + 1])
+        assertFalse(cmd.any { it.contains("0.0.0.0") || it.lowercase().startsWith("--host=") || it.startsWith("--port=") })
+        assertFalse(cmd.any { it.startsWith("--api-key") || it == "k.txt" || it == "--webui" || it == "--slots" || it == "--path" || it == "/srv" })
+        // Harmless tuning flags still pass through.
+        assertEquals("6", cmd[cmd.indexOf("--threads") + 1])
+        assertTrue("--flash-attn" in cmd)
+    }
+
+    @Test
     fun neverAttachesToAForeignServerOnThePort() = withDir { d ->
         val r = Recorder().apply { portBusy = true }
         // A healthy foreign server answers /health: we still refuse, launch nothing and expose no key.

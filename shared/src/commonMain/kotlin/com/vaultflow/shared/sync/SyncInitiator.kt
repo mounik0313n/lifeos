@@ -110,7 +110,14 @@ object SyncInitiator {
     fun checkPairable(localNode: String, keyring: SyncKeyring, payload: PairingQrPayload) {
         require(payload.nodeId != localNode) { "this is this device's own pairing code" }
         require(NodeId.isValid(payload.nodeId)) { "bad node id in pairing code" }
-        if (keyring.isPaired(payload.nodeId)) throw IllegalStateException("already paired with ${payload.nodeId}; unpair first")
+        // Idempotent (audit #15): re-pairing the same node with the same pinned key just refreshes the session
+        // PSK (recovers a pairing whose confirmation was lost); a different key for a paired node needs Unpair.
+        if (keyring.isPaired(payload.nodeId)) {
+            val pinned = keyring.pairedPeers().firstOrNull { it.node == payload.nodeId }?.pubkeyHex
+            if (pinned == null || !pinned.equals(payload.pubkeyHex, ignoreCase = true)) {
+                throw IllegalStateException("already paired with ${payload.nodeId} under another key; unpair first")
+            }
+        }
     }
 
     /** One HELLO → PUSH → ACK round with the pinned peer [peerNode]. */

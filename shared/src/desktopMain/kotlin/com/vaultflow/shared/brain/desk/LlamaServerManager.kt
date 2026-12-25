@@ -95,7 +95,7 @@ class LlamaServerManager(
         "-np", "1",
         "--no-slots",
         "--no-webui",
-    ) + settings.extraArgs.filterNot { it.startsWith("--api-key") }
+    ) + sanitizeExtraArgs(settings.extraArgs)
 
     fun launchEnvironment(apiKey: String): Map<String, String> = mapOf(API_KEY_ENV to apiKey)
 
@@ -149,6 +149,38 @@ class LlamaServerManager(
     }
 
     companion object {
+        /**
+         * Audit #13: settings may never override the bind address, port, API key, web UI or slot endpoints
+         * (llama.cpp takes the LAST value of a repeated flag, so an `--host 0.0.0.0` in `brain.json` would
+         * expose the server on the LAN). Denied flags are dropped together with their value (`--host x` or
+         * `--host=x`); everything else passes through unchanged.
+         */
+        internal val DENIED_EXTRA_FLAGS_WITH_VALUE = setOf("--host", "--port", "--api-key", "--api-key-file", "--path", "--ssl-key-file", "--ssl-cert-file")
+        internal val DENIED_EXTRA_FLAGS = setOf("--webui", "--slots", "--metrics", "--props", "--no-api-key")
+
+        fun sanitizeExtraArgs(extra: List<String>): List<String> {
+            val out = ArrayList<String>(extra.size)
+            var i = 0
+            while (i < extra.size) {
+                val a = extra[i]
+                val flag = a.substringBefore('=').trim().lowercase()
+                when {
+                    flag in DENIED_EXTRA_FLAGS_WITH_VALUE || flag.startsWith("--api-key") -> {
+                        // `--flag value` also drops the value; `--flag=value` is one token.
+                        i += if ('=' !in a && i + 1 < extra.size && !extra[i + 1].startsWith("-")) 2 else 1
+                        continue
+                    }
+                    flag in DENIED_EXTRA_FLAGS -> {
+                        i++
+                        continue
+                    }
+                    else -> out.add(a)
+                }
+                i++
+            }
+            return out
+        }
+
         const val POLL_MS = 500L
         const val API_KEY_ENV = "LLAMA_API_KEY"
         const val PORT_IN_USE = "port_in_use_by_foreign_server"

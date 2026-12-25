@@ -53,11 +53,21 @@ sealed interface AppendOutcome {
     data class Refused(val reason: String) : AppendOutcome
 }
 
+enum class HoldCause { QUARANTINED_NODE, SEQ_GAP, FORK, OTHER }
+
 sealed interface RemoteApplyOutcome {
     data class Applied(val event: Event) : RemoteApplyOutcome
     data class Duplicate(val eventId: String) : RemoteApplyOutcome
     data class Quarantined(val node: String, val reason: String) : RemoteApplyOutcome
-    data class Held(val node: String, val eventId: String, val reason: String = "") : RemoteApplyOutcome
+    data class Held(
+        val node: String,
+        val eventId: String,
+        val reason: String = "",
+        /** Why it is held; [HoldCause.SEQ_GAP] / [HoldCause.FORK] get a visible warning (audit #9). */
+        val cause: HoldCause = HoldCause.OTHER,
+        /** Next `seq` this store expects from [node] (chain causes only; -1 otherwise). */
+        val expectedSeq: Long = -1L,
+    ) : RemoteApplyOutcome
     data class Rejected(val node: String, val eventId: String, val reason: String) : RemoteApplyOutcome
 }
 
@@ -127,9 +137,19 @@ class EventStore(
             )
         }
 
-        // 1. Idempotency
-        if (queries.selectEventById(record.id).executeAsOneOrNull() != null) {
-            return RemoteApplyOutcome.Duplicate(record.id)
+        // 1. Idempotency: a duplicate only if the stored row is the SAME event (node, seq, hash). Any other
+        //    row under this id is an id collision: never counted as applied, so the cursor cannot skip it (audit #10).
+        val existing = queries.selectEventById(record.id).executeAsOneOrNull()
+        if (existing != null) {
+            return if (existing.node == record.node && existing.seq == record.seq && existing.hash == record.hash) {
+                RemoteApplyOutcome.Duplicate(record.id)
+            } else {
+                RemoteApplyOutcome.Rejected(
+                    node = record.node,
+                    eventId = record.id,
+                    reason = "id_collision: stored ${existing.node}:${existing.seq} differs from ${record.node}:${record.seq}",
+                )
+            }
         }
 
         val nowMs = clockNowMs()
@@ -146,6 +166,7 @@ class EventStore(
                     node = record.node,
                     eventId = record.id,
                     reason = "node quarantined for clock skew",
+                    cause = HoldCause.QUARANTINED_NODE,
                 )
             }
 
@@ -177,6 +198,9 @@ class EventStore(
                 node = record.node,
                 eventId = record.id,
                 reason = "seq gap for ${record.node}: expected $expectedSeq got ${record.seq}",
+                // A different event at a seq we already hold is a fork (e.g. peer restored an old backup).
+                cause = if (record.seq < expectedSeq) HoldCause.FORK else HoldCause.SEQ_GAP,
+                expectedSeq = expectedSeq,
             )
         }
         if (record.prevHash != expectedPrevHash) {
@@ -184,6 +208,8 @@ class EventStore(
                 node = record.node,
                 eventId = record.id,
                 reason = "prev_hash mismatch for ${record.node} at seq ${record.seq}",
+                cause = HoldCause.FORK,
+                expectedSeq = expectedSeq,
             )
         }
 
@@ -232,15 +258,21 @@ class EventStore(
         )
     }
 
-    /** Lifts the quarantine only (legacy entry point; the held copies stay until Accept / Discard). */
+    /**
+     * **Retry** on a clock-skew card: lifts the quarantine and drops this node's held copies (audit #19). Nothing
+     * is lost: held events never advanced the peer cursor, so the peer re-sends them next session, where they
+     * are re-checked (applied if the peer's clock is now sane, quarantined again otherwise).
+     */
     suspend fun resolveQuarantine(remoteNode: String) = writerMutex.withLock {
         withContext(ioDispatcher) {
-            val nowMs = clockNowMs()
-            queries.resolveWarningByKindAndScope(
-                resolved_at = nowMs,
-                kind = WARN_SKEW_QUARANTINE,
-                scope = remoteNode,
-            )
+            database.transaction {
+                database.guardianQueries.deleteQuarantinedForNode(remoteNode)
+                queries.resolveWarningByKindAndScope(
+                    resolved_at = clockNowMs(),
+                    kind = WARN_SKEW_QUARANTINE,
+                    scope = remoteNode,
+                )
+            }
         }
     }
 
@@ -646,7 +678,7 @@ class EventStore(
         payload: EventPayload,
     ): AppendOutcome.Applied {
         val lastForNode = queries.selectLastEventForNode(node).executeAsOneOrNull()
-        val prevMaxHlc = queries.selectMaxHlc().executeAsOneOrNull()?.let { Hlc.parse(it) }
+        val prevMaxHlc = clockDrivingMaxHlc(nowMs, lastForNode?.hlc)
         val hlc = Hlc.next(prevMaxHlc, guardedNow(nowMs, prevMaxHlc?.wallMs), node)
         val seq = (lastForNode?.seq ?: -1L) + 1L
         val prevHash = lastForNode?.hash
@@ -729,6 +761,22 @@ class EventStore(
     }
 
     /** Audit #9: the wall time the next HLC may use (see [LocalClockGuard] for the exact rule). */
+    /**
+     * The HLC that drives the next LOCAL event (§2.1 `next`/`recv`: local = max(own, remote seen, now)), with one
+     * limit (audit #8): remote events more than [MAX_REMOTE_HLC_LEAD_MS] ahead of now (only possible after the
+     * owner ACCEPTED a clock-skew quarantine) keep their own HLC but never drag this node's clock. So new local
+     * events stay within now + 1 h and a peer whose clock was fixed never quarantines this node (> now + 24 h).
+     * This node's own last event always counts (its HLC stays monotonic).
+     */
+    private fun clockDrivingMaxHlc(nowMs: Long, ownLastHlc: String?): Hlc? {
+        val bound = (nowMs.coerceAtLeast(0L) + MAX_REMOTE_HLC_LEAD_MS + 1L).coerceAtMost(Hlc.MAX_WALL_MS)
+        // Fixed-width HLC text: every hlc with wallMs <= bound - 1 sorts strictly below "<bound>-".
+        val upper = bound.toString().padStart(Hlc.WALL_WIDTH, '0') + "-"
+        val remoteMax = queries.selectMaxHlcBelow(upper).executeAsOneOrNull()?.let { Hlc.parse(it) }
+        val own = ownLastHlc?.let { Hlc.parse(it) }
+        return listOfNotNull(remoteMax, own).maxOrNull()
+    }
+
     private fun guardedNow(nowMs: Long, persistedMaxWallMs: Long?): Long {
         val g = clockGuard ?: return nowMs
         val r = g.read(nowMs, persistedMaxWallMs)
@@ -823,6 +871,9 @@ class EventStore(
         const val WARN_SKEW_QUARANTINE = "skew_quarantine"
         const val WARN_UNDO_CONFLICT = "undo_conflict"
         const val WARN_LOCAL_CLOCK_JUMP = "local_clock_jump"
+
+        /** Remote HLCs further ahead of now than this never drive local HLCs (audit #8; « 24 h quarantine). */
+        const val MAX_REMOTE_HLC_LEAD_MS: Long = 60L * 60L * 1000L
 
         const val ENTITY_ITEM = "item"
         const val ENTITY_REMINDER = "reminder"

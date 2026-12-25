@@ -143,9 +143,20 @@ class KeyringResponderPolicy(
     private val served: (SyncServedReport) -> Unit = {},
     private val paired: (String) -> Unit = {},
 ) : SyncResponderPolicy {
+    /**
+     * Nodes this responder paired whose first real (session-PSK) sync has not been served yet. If the PAIR_OK
+     * confirmation was lost, the initiator never stored the pairing (one-sided pairing, audit #15): while such a
+     * node is unconfirmed AND the owner shows a NEW pairing code, its key is answered with that offer's PSK so
+     * the pairing can simply be repeated. In memory only (a restart falls back to Unpair + pair again).
+     */
+    private val unconfirmed = java.util.Collections.synchronizedSet(HashSet<String>())
+
     override fun resolve(remoteStaticHex: String): ResponderPsk? {
         val node = keyring.pairedNodeForPubkey(remoteStaticHex)
-        if (node != null) return keyring.sessionPskForNode(node)?.let { ResponderPsk.Session(node, it) }
+        if (node != null) {
+            if (node in unconfirmed) runBlocking { offers.claimCandidate() }?.let { return ResponderPsk.Pairing(it) }
+            return keyring.sessionPskForNode(node)?.let { ResponderPsk.Session(node, it) }
+        }
         return runBlocking { offers.claimCandidate() }?.let { ResponderPsk.Pairing(it) }
     }
 
@@ -154,8 +165,14 @@ class KeyringResponderPolicy(
     override fun completePairing(remoteStaticHex: String, pair: SyncPairWire): Boolean {
         if (pair.kind != SyncPairWire.KIND || !NodeId.isValid(pair.node) || pair.node == localNode) return false
         if (pair.sessionPskHex.length != 64 || remoteStaticHex.length != 64) return false
-        if (keyring.isPaired(pair.node)) return false // re-pairing a node needs Unpair first
+        if (keyring.isPaired(pair.node)) {
+            // Idempotent re-pair (audit #15): the SAME node with the SAME pinned static key may pair again over
+            // a fresh one-time code (it replaces the session PSK). A different key still needs Unpair first.
+            val pinned = keyring.pairedPeers().firstOrNull { it.node == pair.node }?.pubkeyHex
+            if (pinned == null || !pinned.equals(remoteStaticHex, ignoreCase = true)) return false
+        }
         keyring.storePairedPeer(pair.node, remoteStaticHex, SyncSession.hexToBytes(pair.sessionPskHex), pair.lanHint)
+        unconfirmed.add(pair.node)
         return true
     }
 
@@ -173,7 +190,11 @@ class KeyringResponderPolicy(
         return if (got) ({ m.unlock() }) else null
     }
 
-    override fun onServed(report: SyncServedReport) = served(report)
+    override fun onServed(report: SyncServedReport) {
+        // A served sync session used the session PSK: the initiator has the pairing, so it is two-sided.
+        unconfirmed.remove(report.peer)
+        served(report)
+    }
 
     override fun onPaired(node: String) = paired(node)
 

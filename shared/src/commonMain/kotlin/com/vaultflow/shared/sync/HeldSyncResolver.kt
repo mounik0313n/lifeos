@@ -19,6 +19,8 @@ data class HeldSyncEntry(
  * - `retry`: clears the device-local warning (for `skew_quarantine` this lifts the node quarantine) so
  *   the next session re-evaluates the peer's events. If the peer's clock is still > 24 h ahead, its
  *   events are quarantined again; held events are never force-applied here.
+ *   For `sync_gap` / `sync_fork` (audit #9) it is "Resync from peer" ([SyncSession.resyncCursorFromStore]).
+ *   For `sync_event_too_large` it only re-checks (the next session raises it again while the event exists).
  * - `dismiss`: hides the note. For `sync_rejected` the event is still not applied and the cursor
  *   still does not advance past it (the peer keeps re-sending it), so dismiss is "hide", not "drop".
  */
@@ -37,6 +39,9 @@ class WarningHeldSyncResolver(
         EventStore.WARN_SKEW_QUARANTINE,
         SyncSession.WARN_SYNC_REJECTED,
         SyncConflictDetector.WARN_SYNC_CONFLICT,
+        SyncSession.WARN_SYNC_GAP,
+        SyncSession.WARN_SYNC_FORK,
+        SyncSession.WARN_SYNC_EVENT_TOO_LARGE,
     )
 
     override fun list(): List<HeldSyncEntry> = kinds.flatMap { k ->
@@ -46,10 +51,11 @@ class WarningHeldSyncResolver(
     }
 
     override suspend fun retry(entry: HeldSyncEntry) {
-        if (entry.kind == EventStore.WARN_SKEW_QUARANTINE) {
-            eventStore.resolveQuarantine(entry.scope)
-        } else {
-            resolve(entry)
+        when (entry.kind) {
+            EventStore.WARN_SKEW_QUARANTINE -> eventStore.resolveQuarantine(entry.scope)
+            SyncSession.WARN_SYNC_GAP, SyncSession.WARN_SYNC_FORK ->
+                SyncSession.resyncCursorFromStore(database, entry.scope, clockNowMs())
+            else -> resolve(entry)
         }
     }
 

@@ -246,6 +246,10 @@ SELECT * FROM events WHERE node = ? ORDER BY seq DESC LIMIT 1;
 selectMaxHlc:
 SELECT hlc FROM events ORDER BY hlc DESC LIMIT 1;
 
+-- Audit #8: largest HLC strictly below a fixed-width bound (uses ev_hlc); far-future accepted events are excluded.
+selectMaxHlcBelow:
+SELECT hlc FROM events WHERE hlc < ? ORDER BY hlc DESC LIMIT 1;
+
 selectEventsSinceHlc:
 SELECT * FROM events WHERE hlc > ? ORDER BY hlc ASC, id ASC;
 
