@@ -268,6 +268,7 @@ private fun ApprovalCard(card: ApprovalCardUi, state: AskUiState, onIntent: (Vau
     val c = Vf.colors
     val t = c.tone(riskTone(card.risk))
     val nowMs = LocalVfNowMs.current
+    val busy = card.actionId in state.deciding || runKey(card.runId) in state.deciding // audit #6
     VfSurface(Modifier.fillMaxWidth().animateContentSize(VfMotion.expand), raised = true, borderColor = t.fg.copy(alpha = 0.35f)) {
         Column(Modifier.fillMaxWidth().padding(VfSpace.l)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -299,18 +300,18 @@ private fun ApprovalCard(card: ApprovalCardUi, state: AskUiState, onIntent: (Vau
                         VfTextField(value = v, onValueChange = { onIntent(AskIntent.EditArg(k, it)) }, placeholder = "", label = k, modifier = Modifier.fillMaxWidth())
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
-                        VfButton("Save & approve", { onIntent(AskIntent.SaveEdit) }, kind = ButtonKind.PRIMARY, icon = VfIcons.Check)
+                        VfButton("Save & approve", { onIntent(AskIntent.SaveEdit) }, kind = ButtonKind.PRIMARY, icon = VfIcons.Check, enabled = !busy)
                         VfButton("Cancel", { onIntent(AskIntent.CancelEdit) }, kind = ButtonKind.GHOST)
                     }
                 }
             } else {
                 Row(Modifier.padding(top = VfSpace.m), horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
-                    VfButton("Approve", { onIntent(AskIntent.Approve(card.actionId)) }, kind = ButtonKind.PRIMARY, icon = VfIcons.Check, enabled = card.previewError == null)
-                    VfButton("Edit", { onIntent(AskIntent.StartEdit(card.actionId)) }, icon = VfIcons.Edit)
-                    VfButton("Reject", { onIntent(AskIntent.Reject(card.actionId)) }, kind = ButtonKind.GHOST, icon = VfIcons.Close)
+                    VfButton("Approve", { onIntent(AskIntent.Approve(card.actionId)) }, kind = ButtonKind.PRIMARY, icon = VfIcons.Check, enabled = card.previewError == null && !busy)
+                    VfButton("Edit", { onIntent(AskIntent.StartEdit(card.actionId)) }, icon = VfIcons.Edit, enabled = !busy)
+                    VfButton("Reject", { onIntent(AskIntent.Reject(card.actionId)) }, kind = ButtonKind.GHOST, icon = VfIcons.Close, enabled = !busy)
                     if (state.approvals.count { it.runId == card.runId } > 1) {
                         Spacer(Modifier.weight(1f))
-                        VfButton("Approve all in run", { onIntent(AskIntent.ApproveRun(card.runId)) }, kind = ButtonKind.GHOST)
+                        VfButton("Approve all in run", { onIntent(AskIntent.ApproveRun(card.runId)) }, kind = ButtonKind.GHOST, enabled = !busy)
                     }
                 }
             }

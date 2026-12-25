@@ -13,6 +13,7 @@ import com.vaultflow.shared.store.DbKey
 import com.vaultflow.shared.store.SqlCipherKeys
 import com.vaultflow.shared.store.VaultFlowDatabase
 import java.io.File
+import java.io.RandomAccessFile
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.time.Instant
@@ -32,7 +33,10 @@ data class BackupManifest(
     val schemaVersion: Long,
     val tables: Map<String, Long>,
     val heads: List<BackupHead>,
-    /** True when SQLite3MultipleCiphers kept the dev-passphrase encryption on the `VACUUM INTO` copy. */
+    /**
+     * True only for legacy (pre audit 2026-12-26 #1) backups whose snapshot kept the live SQLCipher key. Since the fix
+     * the snapshot is decrypted before age encryption (always false): age is the only layer.
+     */
     val encryptedCopy: Boolean,
 )
 
@@ -41,14 +45,24 @@ private data class BackupSettings(val recipient: String)
 
 /**
  * Desk encrypted backup (ARCHITECTURE §11 job I, §19): `VACUUM INTO` a temp file in the profile →
- * age v1 X25519 ([AgeV1]) → `<profile>/backups/vaultflow-<day>-<ms>.age` → temp deleted → row in device-local
- * `local_backups`. Retention keeps the newest backup per day (7), ISO week (4) and month (6).
+ * `PRAGMA rekey = ''` on that temp copy (plain SQLite) → age v1 X25519 ([AgeV1]) →
+ * `<profile>/backups/vaultflow-<day>-<ms>.age` → temp overwritten + deleted → row in device-local `local_backups`.
+ * Retention keeps the newest backup per day (7), ISO week (4) and month (6).
+ *
+ * Audit 2026-12-26 #1: the snapshot inside the `.age` used to stay keyed with the DPAPI-bound DB key, so no other
+ * machine could ever open it. Now age is the ONLY layer: `age -d -i identity.txt x.age > x.db` gives a standard
+ * SQLite file. Chosen over "put the raw DB key inside the age payload" because recovery then needs only the age
+ * identity and stock tools (no custom container format, no SQLCipher build), and the live key never leaves DPAPI.
+ * Cost: a plaintext temp file exists in the profile for the seconds age encryption takes; it is zero-overwritten and
+ * deleted right after, and any leftover from a crash is wiped at the next backup / start.
  *
  * Keys: an age X25519 identity is generated on first use (age-keygen format) and stored through
  * [BackupIdentityStore]: H1 = DPAPI-wrapped `<profile>/keys/backup-identity.dpapi` (a legacy plaintext
- * `backup-identity.txt` is migrated once, crash-safely); its recipient goes into `backup.json`.
- * Restore drill: decrypt into a sandbox dir, open it, compare per-table row counts + per-node hash-chain
- * heads with the manifest, `PRAGMA integrity_check`, check every head still exists in the live log, delete.
+ * `backup-identity.txt` is migrated once, crash-safely). The recipient is ALWAYS derived from that identity;
+ * `backup.json` is a mirror and a mismatch fails loudly (audit #18: never back up to a key the owner does not hold).
+ * Restore drill: decrypt into a sandbox dir with the age identity ONLY, open it as plain SQLite (never the live key),
+ * compare per-table row counts + per-node hash-chain heads with the manifest, `PRAGMA integrity_check`, check every
+ * head still exists in the live log, wipe.
  */
 class DeskBackupService(
     private val profileDir: File,
@@ -68,36 +82,54 @@ class DeskBackupService(
     init {
         // One-time plaintext -> wrapped migration at composition; failures surface again on first use.
         runCatching { identity.migrate() }
+        runCatching { wipeStaleSnapshots() }
     }
     private val settingsFile = File(profileDir, SETTINGS_FILE)
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = false }
 
+    /**
+     * The backup recipient, derived from the identity (audit #18). Throws [IllegalStateException] when `backup.json`
+     * names a different recipient, or names one while the identity is missing: backing up to it would produce files
+     * nobody on this profile can decrypt (and a fresh identity would silently orphan every older backup).
+     */
     @Synchronized
     fun ensureKeys(nowMs: Long): AgeRecipient {
         identity.migrate()
-        if (settingsFile.exists()) {
-            runCatching { json.decodeFromString(BackupSettings.serializer(), settingsFile.readText()) }.getOrNull()
-                ?.let { return AgeRecipient.parse(it.recipient) }
-        }
-        val id = if (identity.exists()) {
-            AgeIdentity.parseFile(identity.read()).first()
+        val configured = if (settingsFile.exists()) {
+            runCatching { json.decodeFromString(BackupSettings.serializer(), settingsFile.readText()).recipient.trim() }.getOrNull()
         } else {
-            AgeIdentity.generate(random).also { identity.create(it.toIdentityFile(Instant.ofEpochMilli(nowMs).toString())) }
+            null
         }
-        settingsFile.writeText(json.encodeToString(BackupSettings.serializer(), BackupSettings(id.recipient.encode())))
-        return id.recipient
+        if (!identity.exists()) {
+            check(configured == null) {
+                "backup recipient in $SETTINGS_FILE has no backup identity on this profile: restore the identity (recovery key) or remove $SETTINGS_FILE"
+            }
+            identity.create(AgeIdentity.generate(random).toIdentityFile(Instant.ofEpochMilli(nowMs).toString()))
+        }
+        val recipient = AgeIdentity.parseFile(identity.read()).first().recipient
+        val expected = recipient.encode()
+        if (configured == null) {
+            settingsFile.writeText(json.encodeToString(BackupSettings.serializer(), BackupSettings(expected)))
+        } else {
+            check(configured == expected) {
+                "backup recipient in $SETTINGS_FILE does not match the backup identity's public key: refusing to back up"
+            }
+        }
+        return recipient
     }
 
     override suspend fun backup(day: String, nowMs: Long): BackupInfo = withContext(Dispatchers.IO) {
         val recipient = ensureKeys(nowMs)
         val tmpDir = File(backupDir, "tmp").apply { mkdirs() }
-        val snapshot = File(tmpDir, "snapshot-$nowMs.db")
+        val snapshot = File(tmpDir, "$SNAPSHOT_PREFIX$nowMs.db")
         val out = File(backupDir, "vaultflow-$day-$nowMs.age")
         try {
-            snapshot.delete()
+            wipeStaleSnapshots()
             rawDriver(dbFile).use { d ->
                 d.execute(null, "VACUUM INTO '" + snapshot.absolutePath.replace("'", "''") + "'", 0)
             }
+            // Audit #1: drop the live (DPAPI-bound) key from the copy, so only the age identity is needed to restore.
+            decryptInPlace(snapshot)
             val manifest = measure(snapshot)
             val partial = File(backupDir, out.name + ".partial")
             snapshot.inputStream().buffered().use { input ->
@@ -112,7 +144,7 @@ class DeskBackupService(
             applyRetention()
             info
         } finally {
-            snapshot.delete()
+            wipe(snapshot)
         }
     }
 
@@ -127,6 +159,7 @@ class DeskBackupService(
         } catch (e: Exception) {
             DrillReport(row.id, ok = false, detail = "error:" + (e::class.simpleName ?: "exception") + ":" + (e.message ?: "").take(120))
         } finally {
+            sandbox.listFiles().orEmpty().forEach(::wipe) // plaintext restore copy
             sandbox.deleteRecursively()
         }.copy(ms = (System.nanoTime() - started) / 1_000_000)
         q.recordDrill(if (report.ok) "ok" else "failed", nowMs, report.detail.take(300), row.id)
@@ -143,8 +176,13 @@ class DeskBackupService(
             restored.outputStream().buffered().use { output -> AgeV1.decrypt(identities, input, output) }
         }
         val expected = json.decodeFromString(BackupManifest.serializer(), manifestJson)
+        // Audit #1: identity only. A snapshot that does not open as plain SQLite is a legacy keyed copy: it would only
+        // ever open on this profile, so it is reported as NOT restorable instead of being opened with the live key.
+        val plain = runCatching { openPlain(restored) }.getOrNull()
+            ?: return DrillReport(id, false, "snapshot is not plain SQLite (legacy keyed backup: not restorable elsewhere)")
+        plain.close()
         val actual = measure(restored)
-        val integrity = openSnapshot(restored).use { d -> d.queryString("PRAGMA integrity_check") }
+        val integrity = openPlain(restored).use { d -> d.queryString("PRAGMA integrity_check") }
         if (integrity != "ok") return DrillReport(id, false, "integrity_check: ${integrity.take(80)}")
         if (actual.schemaVersion != expected.schemaVersion) return DrillReport(id, false, "schema ${actual.schemaVersion} != ${expected.schemaVersion}")
         val tableMismatch = (expected.tables.keys + actual.tables.keys).sorted().firstOrNull { expected.tables[it] != actual.tables[it] }
@@ -160,7 +198,7 @@ class DeskBackupService(
         return DrillReport(
             id, true,
             "${actual.tables.size} tables, ${actual.tables["events"] ?: 0} events, ${actual.heads.size} chain heads match" +
-                if (actual.encryptedCopy) "" else " (snapshot copy unencrypted inside age)",
+                " (opened with the age identity only)",
             tablesCompared = actual.tables.size,
             nodesCompared = actual.heads.size,
         )
@@ -203,8 +241,10 @@ class DeskBackupService(
         }
     }
 
+    /** Measures a PLAIN snapshot (never opened with the live key). */
     private fun measure(db: File): BackupManifest {
-        val (driver, encrypted) = openSnapshotWithMode(db)
+        val driver = openPlain(db)
+        val encrypted = false
         // One transaction = one JDBC connection: outside a transaction JdbcSqliteDriver opens a new
         // connection (and SQLCipher re-runs its KDF) for every statement.
         return driver.use { d -> object : TransacterImpl(d) {}.transactionWithResult {
@@ -225,17 +265,44 @@ class DeskBackupService(
         } }
     }
 
-    private fun openSnapshot(db: File): SqlDriver = openSnapshotWithMode(db).first
-
-    /** Opens a snapshot read-only-in-practice: dev passphrase first, plain SQLite if the copy is unencrypted. */
-    private fun openSnapshotWithMode(db: File): Pair<SqlDriver, Boolean> {
-        val keyed = rawDriver(db)
-        if (runCatching { keyed.queryLong("SELECT COUNT(*) FROM sqlite_master") }.isSuccess) return keyed to true
-        keyed.close()
+    /** Opens [db] as plain SQLite (no key). Throws if it is not a plain database; closes first (Windows file locks). */
+    private fun openPlain(db: File): SqlDriver {
         val plain = JdbcSqliteDriver("jdbc:sqlite:file:" + db.absolutePath.replace('\\', '/'))
-        // Throws if neither works; close first so the sandbox / temp file can be deleted on Windows.
         runCatching { plain.queryLong("SELECT COUNT(*) FROM sqlite_master") }.onFailure { plain.close() }.getOrThrow()
-        return plain to false
+        return plain
+    }
+
+    /** `PRAGMA rekey = ''` with the live key on the temp copy: SQLite3MultipleCiphers rewrites every page unencrypted. */
+    private fun decryptInPlace(snapshot: File) {
+        SqlCipherKeys.connect(snapshot, dbKey()).use { c ->
+            c.createStatement().use { it.execute("PRAGMA rekey = ''") }
+        }
+    }
+
+    /** Best-effort secure delete of a plaintext temp file (+ its journal): zero-overwrite, sync, delete. */
+    private fun wipe(file: File) {
+        for (f in listOf(file, File(file.path + "-journal"), File(file.path + "-wal"), File(file.path + "-shm"))) {
+            if (!f.exists()) continue
+            runCatching {
+                RandomAccessFile(f, "rw").use { raf ->
+                    val zeros = ByteArray(64 * 1024)
+                    var left = raf.length()
+                    raf.seek(0)
+                    while (left > 0) {
+                        val n = minOf(left, zeros.size.toLong()).toInt()
+                        raf.write(zeros, 0, n)
+                        left -= n
+                    }
+                    raf.fd.sync()
+                }
+            }
+            f.delete()
+        }
+    }
+
+    /** A crash between `VACUUM INTO` and the final wipe can leave a plaintext snapshot behind: wipe it. */
+    private fun wipeStaleSnapshots() {
+        File(backupDir, "tmp").listFiles().orEmpty().filter { it.name.startsWith(SNAPSHOT_PREFIX) }.forEach(::wipe)
     }
 
     /** H1: key in connection properties, never in the URL ([SqlCipherKeys]). */
@@ -258,6 +325,7 @@ class DeskBackupService(
         /** Legacy plaintext identity file (pre-H1); migrated into [BackupIdentityStore.WRAPPED_FILE]. */
         const val IDENTITY_FILE = BackupIdentityStore.PLAIN_FILE
         const val SETTINGS_FILE = "backup.json"
+        private const val SNAPSHOT_PREFIX = "snapshot-"
         const val KEEP_DAILY = 7
         const val KEEP_WEEKLY = 4
         const val KEEP_MONTHLY = 6

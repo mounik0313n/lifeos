@@ -76,6 +76,8 @@ data class AskUiState(
     /** Slice 8d: open `ask_user` question card (answer continues the conversation as a new request). */
     val question: AskQuestionUi? = null,
     val questionAnswer: String = "",
+    /** Audit #6: approval cards with a decision in flight (action ids, `run:<runId>`): their buttons are disabled. */
+    val deciding: Set<String> = emptySet(),
 )
 
 /** Ask tab intents (Slice 8c). Handled by [AskIntentHandler]. */

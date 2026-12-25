@@ -110,8 +110,9 @@ Built on main `bd79ca0` (Slice 9a + pooled SQLCipher driver). Migration `7.sqm` 
   - Entries still carry their sources' caps.
 - **Backup.**
   - `VACUUM INTO` runs on its own keyed JDBC connection and writes into `backups/tmp`. With
-    SQLite3MultipleCiphers the snapshot stays SQLCipher-encrypted (`encryptedCopy=true` in the
-    manifest).
+    SQLite3MultipleCiphers the copy is still keyed, so (audit 2026-12-26 #1) `PRAGMA rekey = ''` decrypts the
+    temp copy before age encryption (`encryptedCopy=false`): age is the only layer, and the identity alone restores
+    it on any machine. The plaintext temp is zero-overwritten and deleted right after; the drill never uses the live key.
   - The snapshot is then age-encrypted to `vaultflow-<day>-<ms>.age`. It is written as `.partial` and
     renamed when complete.
   - The manifest (schema version, per-table counts, per-node chain heads) is measured on the snapshot

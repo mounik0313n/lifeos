@@ -238,6 +238,7 @@ internal object DeskSelfTest {
             deviceAffinity = DESK_AFFINITY,
             onReminderScheduled = reminders::onScheduled,
             onReminderCancelled = reminders::onCancelled,
+            onRemindersChanged = reminders::reconcile,
         )
         try {
             runtime.start()

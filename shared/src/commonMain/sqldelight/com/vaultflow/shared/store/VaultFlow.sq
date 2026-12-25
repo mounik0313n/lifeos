@@ -300,6 +300,8 @@ SELECT * FROM reminders WHERE cancelled = 0 ORDER BY id ASC;
 -- fire_at = 0 and no "fireAt" key in field_hlc), cancelled rows, past/missed rows
 -- (handled by selectMissedReminders during rearmAll), wrong device_affinity, already-fired
 -- occurrences, and reminders whose item is deleted (no ghost reminders for undone captures).
+-- Audit 2026-12-26 #3: a ONE-SHOT reminder whose item is done/archived is not armable either
+-- (ticking a task done disarms it; reopening it re-arms it). Recurring series are unaffected.
 -- The lower bound is `now - grace`: a reminder due within the grace window is armed (fires at
 -- once as a normal fire) instead of being relabelled "missed".
 selectArmableReminders:
@@ -309,12 +311,14 @@ WHERE cancelled = 0
   AND fire_at > ?
   AND field_hlc LIKE '%"fireAt"%'
   AND (last_fired IS NULL OR last_fired < fire_at)
-  AND NOT EXISTS (SELECT 1 FROM items i WHERE i.id = reminders.item_id AND i.deleted = 1)
+  AND NOT EXISTS (SELECT 1 FROM items i WHERE i.id = reminders.item_id
+    AND (i.deleted = 1 OR (reminders.rrule IS NULL AND i.status IN ('done', 'archived'))))
 ORDER BY fire_at ASC, id ASC;
 
 -- Missed reminders whose scheduled fire_at passed while not fired and not cancelled.
 -- Handled once on rearmAll (boot, app start, time/tz change): post missed notification,
 -- record ReminderFired, and advance recurring series to first occurrence > now.
+-- Same item rule as selectArmableReminders: no "missed" notice for a deleted or completed task.
 selectMissedReminders:
 SELECT * FROM reminders
 WHERE cancelled = 0
@@ -323,13 +327,14 @@ WHERE cancelled = 0
   AND fire_at <= ?
   AND field_hlc LIKE '%"fireAt"%'
   AND (last_fired IS NULL OR last_fired < fire_at)
-  AND NOT EXISTS (SELECT 1 FROM items i WHERE i.id = reminders.item_id AND i.deleted = 1)
+  AND NOT EXISTS (SELECT 1 FROM items i WHERE i.id = reminders.item_id
+    AND (i.deleted = 1 OR (reminders.rrule IS NULL AND i.status IN ('done', 'archived'))))
 ORDER BY fire_at ASC, id ASC;
 
--- 1 when the reminder points at an item that is deleted (tombstoned), else 0.
-isReminderItemDeleted:
+-- Audit #3: 1 when the reminder must not fire: its item is deleted, or it is one-shot and its item is done/archived.
+isReminderItemInactive:
 SELECT COUNT(*) FROM reminders r JOIN items i ON i.id = r.item_id
-WHERE r.id = ? AND i.deleted = 1;
+WHERE r.id = ? AND (i.deleted = 1 OR (r.rrule IS NULL AND i.status IN ('done', 'archived')));
 
 upsertReminder:
 INSERT OR REPLACE INTO reminders(id, item_id, fire_at, rrule, channel, device_affinity, last_fired, cancelled, field_hlc)

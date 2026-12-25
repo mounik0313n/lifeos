@@ -64,7 +64,8 @@ data class FixedEventView(
 data class PlanOutcome(val changed: Boolean, val eventId: Id?)
 
 sealed interface PlanEditResult {
-    data class Applied(val eventId: Id) : PlanEditResult
+    /** [alsoUndo]: other events of the same action (e.g. the reminder that followed a due change), undone together. */
+    data class Applied(val eventId: Id, val alsoUndo: List<Id> = emptyList()) : PlanEditResult
     data class Rejected(val reason: String) : PlanEditResult
 }
 

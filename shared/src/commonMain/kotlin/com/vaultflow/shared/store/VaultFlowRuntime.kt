@@ -100,6 +100,7 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -200,6 +201,12 @@ class VaultFlowRuntime(
     private val monotonicMs: (() -> Long)? = null,
     /** Audit #13 test seam: runs between a refresh's DB reads and its publish. */
     private val refreshPublishHook: (suspend () -> Unit)? = null,
+    /**
+     * Audit 2026-12-26 #4: re-syncs OS alarms with the reminder read model (platform: `ReminderEngine.reconcile()`).
+     * Signalled (conflated, off the writer lock) after every committed local append (undo, approval, task done,
+     * editor, …) and after every applied sync batch. Null = platform without alarms.
+     */
+    private val onRemindersChanged: (suspend () -> Unit)? = null,
 ) {
     // H2: no unhandled coroutine exception may escape the runtime scope (codes only, never content).
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher + CoroutineExceptionHandler { _, t -> recordUncaught(t) })
@@ -224,6 +231,7 @@ class VaultFlowRuntime(
 
     fun start() {
         startBrainStatusCollector()
+        startReminderReconciler()
         scope.launch {
             val shouldStart = stateMutex.withLock {
                 if (started) false else {
@@ -573,14 +581,39 @@ class VaultFlowRuntime(
     suspend fun syncNow(reason: String): SyncNowReport =
         syncTriggerRef.value?.syncNow(reason) ?: SyncNowReport.disabled(reason)
 
-    /** Called by the transport after remote events were applied: refresh UI + index new items. */
+    /** Called by the transport after remote events were applied: refresh UI + index new items + re-sync alarms. */
     fun onRemoteEventsApplied() {
         refreshState()
         if (retrieval != null) scheduleIndexing()
+        signalRemindersChanged()
     }
 
+    /** EventStore `onLocalAppend` (runs under the writer lock): only non-blocking signals here. */
     private fun onLocalAppendForSync() {
         syncTriggerRef.value?.onLocalWrite(clockNowMs())
+        signalRemindersChanged()
+    }
+
+    // Audit #4: conflated so a burst of appends costs one reconcile; the collector never runs under the writer lock.
+    private val remindersChanged = Channel<Unit>(Channel.CONFLATED)
+
+    private fun signalRemindersChanged() {
+        if (onRemindersChanged != null) remindersChanged.trySend(Unit)
+    }
+
+    private fun startReminderReconciler() {
+        val hook = onRemindersChanged ?: return
+        scope.launch {
+            for (signal in remindersChanged) {
+                try {
+                    hook()
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (t: Throwable) {
+                    recordUncaught(t)
+                }
+            }
+        }
     }
     // ---- end in-app sync ----
 
@@ -928,7 +961,7 @@ class VaultFlowRuntime(
             is PlanEditResult.Applied -> _uiState.update {
                 it.copy(
                     goals = it.goals.copy(message = null),
-                    plan = it.plan.copy(undo = PlanUndoPrompt(out.eventId, undoLabel)),
+                    plan = it.plan.copy(undo = PlanUndoPrompt(out.eventId, undoLabel, out.alsoUndo)),
                 )
             }
             is PlanEditResult.Rejected -> showGoalsMessage(out.reason)

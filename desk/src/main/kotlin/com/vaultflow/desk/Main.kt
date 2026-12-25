@@ -106,6 +106,7 @@ fun main(args: Array<String>) {
         deviceAffinity = DESK_AFFINITY,
         onReminderScheduled = reminders::onScheduled,
         onReminderCancelled = reminders::onCancelled,
+        onRemindersChanged = reminders::reconcile, // audit #4: re-arm after undo / approval / sync
         // H2 safe mode: core only (no brain, no semantic retrieval, no Night Mind).
         brain = if (safeMode) null else brainControl.wiring(external = externalActions).let { BrainWiring(it.planner, it.reader, WatchedBrainControl(brainControl, chatWatch), it.skill) },
         retrieval = if (safeMode) null else RetrievalWiring(embedderControl.embedder, WatchedEmbedderControl(embedderControl, embedWatch)),

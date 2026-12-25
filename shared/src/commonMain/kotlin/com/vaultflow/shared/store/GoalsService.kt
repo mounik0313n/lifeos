@@ -190,7 +190,11 @@ class GoalsService(
             if (r.due_at != e.dueAt) put("dueAt", FieldChange(r.due_at.json(), e.dueAt.json()))
             if (r.project_id != e.projectId) put("projectId", FieldChange(r.project_id.json(), e.projectId.json()))
         }
-        return if (changes.isEmpty()) PlanEditResult.Rejected("unchanged") else append(Command.UpdateItem(Id(itemId), changes))
+        if (changes.isEmpty()) return PlanEditResult.Rejected("unchanged")
+        // Audit 2026-12-26 #4: the one-shot reminder at the old due moves with it, in the same undoable batch.
+        val follow = if ("dueAt" in changes) ReminderFollow.commands(queries, itemId, r.due_at, e.dueAt, clockNowMs()) else null
+        if (follow == null || follow.commands.isEmpty()) return append(Command.UpdateItem(Id(itemId), changes))
+        return appendBatch(listOf(Command.UpdateItem(Id(itemId), changes)) + follow.commands)
     }
 
     /** True if [itemId] (a task, or a habit for [kind] = habit) has a not-yet-started block today (`task_done` re-plan). */
@@ -234,6 +238,17 @@ class GoalsService(
             is AppendOutcome.Conflict -> PlanEditResult.Rejected("conflict")
             is AppendOutcome.Refused -> PlanEditResult.Rejected(out.reason)
         }
+
+    /** One transaction + one saga; the first event is the undo anchor, the rest are undone with it. */
+    private suspend fun appendBatch(cmds: List<Command>): PlanEditResult {
+        val outs = eventStore.append(cmds, Actor.USER, sagaId = Id.uuidv7(clockNowMs()))
+        val applied = outs.filterIsInstance<AppendOutcome.Applied>().map { it.event.id }
+        return when (val first = outs.first()) {
+            is AppendOutcome.Applied -> PlanEditResult.Applied(first.event.id, alsoUndo = applied.drop(1))
+            is AppendOutcome.Conflict -> PlanEditResult.Rejected("conflict")
+            is AppendOutcome.Refused -> PlanEditResult.Rejected(first.reason)
+        }
+    }
 
     private fun diff(vararg fields: Pair<String, Pair<String, String>>): Map<String, FieldChange> =
         fields.filter { (_, v) -> v.first != v.second }

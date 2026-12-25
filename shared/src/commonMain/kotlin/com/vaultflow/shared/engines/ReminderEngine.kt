@@ -36,7 +36,8 @@ data class ReminderInvariantResult(
  * - **Single-flight:** arm / rearmAll / onFired / markDone / snooze / reschedule / disarm run under one
  *   [Mutex], so a fire racing a cold-start `rearmAll` can't produce two `ReminderFired` events.
  * - **Idempotent fire:** `onFired` records nothing for an occurrence that is already fired
- *   (`last_fired >= fire_at`), cancelled, or whose item is deleted (it disarms those instead), nor
+ *   (`last_fired >= fire_at`), cancelled, whose item is deleted, or (one-shot) whose item is done / archived
+ *   (it disarms those instead), nor
  *   for a delivery > 1 min before the current `fire_at` (recurring series already advanced).
  * - **Missed grace:** reminders due within the last [MISSED_GRACE_MS] are armed (they fire at once
  *   as a normal fire) instead of being relabelled "missed" while their alarm is being delivered.
@@ -52,6 +53,9 @@ class ReminderEngine(
     private val queries = database.vaultFlowQueries
     private val lock = Mutex()
 
+    /** fire_at last handed to the OS per reminder in this process (lets [reconcile] skip unchanged alarms). */
+    private val armedFireAt = mutableMapOf<String, Long>()
+
     /** Arms one reminder (callback path after a capture / schedule). Skips ghosts (deleted item, cancelled). */
     suspend fun armSingle(
         reminderId: String,
@@ -59,7 +63,7 @@ class ReminderEngine(
         alarmClock: Boolean = true,
     ): Unit = lock.withLock {
         val rem = queries.selectReminderById(reminderId).executeAsOneOrNull()
-        if (rem != null && (rem.cancelled != 0L || isItemDeleted(reminderId))) {
+        if (rem != null && (rem.cancelled != 0L || isItemInactive(reminderId))) {
             disarmLocked(reminderId)
         } else {
             armLocked(reminderId, fireAtMs, alarmClock)
@@ -72,10 +76,12 @@ class ReminderEngine(
     private fun disarmLocked(reminderId: String) {
         scheduler.cancelAlarm(reminderId, stableRequestCode(reminderId))
         queries.deleteLocalAlarmById(reminderId)
+        armedFireAt.remove(reminderId)
     }
 
-    private fun isItemDeleted(reminderId: String): Boolean =
-        queries.isReminderItemDeleted(reminderId).executeAsOne() > 0L
+    /** Audit #3: deleted item, or a one-shot reminder whose item is done / archived → must not fire. */
+    private fun isItemInactive(reminderId: String): Boolean =
+        queries.isReminderItemInactive(reminderId).executeAsOne() > 0L
 
     private fun armLocked(
         reminderId: String,
@@ -112,11 +118,37 @@ class ReminderEngine(
             request_code = requestCode.toLong(),
             armed_at = nowMs,
         )
+        armedFireAt[reminderId] = fireAtMs
+    }
+
+    /**
+     * Audit 2026-12-26 #4: cheap, idempotent re-sync of OS alarms with the reminder read model after ANY committed
+     * change (local append incl. undo / approval / task done / editor, or an applied sync batch). Arms armable
+     * reminders that are not armed (or armed at another time) and disarms registered alarms that are no longer
+     * armable. Unlike [rearmAll] it never posts "missed" notices or advances series (that stays on start / boot).
+     * Stable request codes make every call safe to repeat.
+     */
+    suspend fun reconcile(nowMs: Long = clockNowMs()): Unit = lock.withLock {
+        val armable = queries.selectArmableReminders(deviceAffinity, nowMs - MISSED_GRACE_MS).executeAsList()
+        val armableIds = armable.map { it.id }.toSet()
+        val registered = queries.selectAllLocalAlarms().executeAsList()
+        for (row in registered) {
+            if (row.reminder_id !in armableIds) {
+                scheduler.cancelAlarm(row.reminder_id, row.request_code.toInt())
+                queries.deleteLocalAlarmById(row.reminder_id)
+                armedFireAt.remove(row.reminder_id)
+            }
+        }
+        val registeredIds = registered.filter { it.os_registered == 1L }.map { it.reminder_id }.toSet()
+        for (rem in armable) {
+            if (rem.id in registeredIds && armedFireAt[rem.id] == rem.fire_at) continue
+            armLocked(reminderId = rem.id, fireAtMs = rem.fire_at, alarmClock = true)
+        }
     }
 
     suspend fun rearmAll(nowMs: Long = clockNowMs()): Unit = lock.withLock {
         // 1. Process missed reminders whose fire_at passed (before the grace window) while not
-        //    fired, not cancelled, and whose item still exists.
+        //    fired, not cancelled, and whose item still exists (and, for one-shots, is not done).
         val missed = queries.selectMissedReminders(deviceAffinity, nowMs - MISSED_GRACE_MS).executeAsList()
         for (rem in missed) {
             val scheduledAnchor = rem.fire_at
@@ -125,6 +157,7 @@ class ReminderEngine(
                 actor = Actor.SYSTEM,
             )
             queries.deleteLocalAlarmById(rem.id)
+            armedFireAt.remove(rem.id)
             onMissedReminder?.invoke(rem.id, scheduledAnchor)
             val rrule = rem.rrule
             if (rrule != null && rem.cancelled == 0L) {
@@ -160,6 +193,7 @@ class ReminderEngine(
             if (row.reminder_id !in armableIds) {
                 scheduler.cancelAlarm(row.reminder_id, row.request_code.toInt())
                 queries.deleteLocalAlarmById(row.reminder_id)
+                armedFireAt.remove(row.reminder_id)
             }
         }
 
@@ -188,8 +222,8 @@ class ReminderEngine(
         if (rem != null) {
             val lastFired = rem.last_fired
             val alreadyFired = lastFired != null && rem.fire_at > 0L && lastFired >= rem.fire_at
-            if (rem.cancelled != 0L || isItemDeleted(reminderId) || alreadyFired) {
-                if (rem.cancelled != 0L || isItemDeleted(reminderId)) disarmLocked(reminderId)
+            if (rem.cancelled != 0L || isItemInactive(reminderId) || alreadyFired) {
+                if (rem.cancelled != 0L || isItemInactive(reminderId)) disarmLocked(reminderId)
                 return@withLock false
             }
             // Delivery for an earlier occurrence (a recurring series already advanced by a
@@ -205,6 +239,7 @@ class ReminderEngine(
             actor = Actor.SYSTEM,
         )
         queries.deleteLocalAlarmById(reminderId)
+        armedFireAt.remove(reminderId)
         val rrule = rem?.rrule
         if (rem != null && rrule != null && rem.cancelled == 0L) {
             // Compute next occurrence strictly from the SCHEDULED fire_at anchor, not firedAtMs.
@@ -268,8 +303,7 @@ class ReminderEngine(
             ),
             actor = Actor.USER,
         )
-        scheduler.cancelAlarm(reminderId, stableRequestCode(reminderId))
-        queries.deleteLocalAlarmById(reminderId)
+        disarmLocked(reminderId)
     }
 
     /**

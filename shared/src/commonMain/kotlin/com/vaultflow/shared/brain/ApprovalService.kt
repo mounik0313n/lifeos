@@ -11,6 +11,8 @@ import com.vaultflow.shared.store.PlanDraftService
 import com.vaultflow.shared.store.Command
 import com.vaultflow.shared.store.EventStore
 import com.vaultflow.shared.store.VaultFlowDatabase
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
@@ -55,6 +57,13 @@ data class UndoSagaResult(val undone: Int, val conflicts: Int, val refused: Int)
  * - Reject → `ActionRejected` + `ActionDecided(rejected)`.
  * - Expired (> 48 h) → `ActionDecided(expired)`; never auto-committed, approve is refused.
  * Every committed event is Undoable and can be undone as a saga via [undoSaga].
+ *
+ * Audit 2026-12-26 #6 (single decision): approve / approve-run / edit / reject run under one [decisionLock] and read
+ * the action's status INSIDE it, so the `needs_approval → decided` transition is a compare-and-set: a double click,
+ * or Approve racing "Approve all in run", commits once and the loser is refused (`already_<status>`). The final
+ * `ActionDecided` is written only for rows still `needs_approval`, so a saga result never overwrites another
+ * decision (e.g. one synced from the other device meanwhile). A persisted "approving" state was not used: a crash
+ * mid-saga would strand the card forever; the lock gives the same guarantee within the one process that decides.
  */
 class ApprovalService(
     private val database: VaultFlowDatabase,
@@ -71,6 +80,7 @@ class ApprovalService(
     private val builder = ToolCommandBuilder(queries, deviceAffinity, planDrafts = planDrafts, external = external)
     private val saga = SagaExecutor(eventStore)
     private val argsSerializer = MapSerializer(String.serializer(), String.serializer())
+    private val decisionLock = Mutex()
 
     fun pending(nowMs: Long = clockNowMs()): List<PendingApproval> {
         val traces = mutableMapOf<String, List<StepTrace>>()
@@ -97,24 +107,26 @@ class ApprovalService(
         }
     }
 
-    suspend fun approve(actionId: String): ApprovalOutcome {
-        val row = queries.selectActionQueueById(actionId).executeAsOneOrNull() ?: return ApprovalOutcome.Refused("not_found")
-        return commit(listOf(row), sagaId = Id(row.id), edits = emptyMap())
+    suspend fun approve(actionId: String): ApprovalOutcome = decisionLock.withLock {
+        val row = queries.selectActionQueueById(actionId).executeAsOneOrNull() ?: return@withLock ApprovalOutcome.Refused("not_found")
+        commit(listOf(row), sagaId = Id(row.id), edits = emptyMap())
     }
 
     /** Approves every pending action of one run as ONE saga (all or nothing). */
-    suspend fun approveRun(runId: String): ApprovalOutcome {
+    suspend fun approveRun(runId: String): ApprovalOutcome = decisionLock.withLock {
         val rows = brainQueries.selectPendingActionsForRun(runId).executeAsList()
-        if (rows.isEmpty()) return ApprovalOutcome.Refused("nothing_pending")
-        return commit(rows, sagaId = Id("approve:$runId"), edits = emptyMap())
+        if (rows.isEmpty()) return@withLock ApprovalOutcome.Refused("nothing_pending")
+        commit(rows, sagaId = Id("approve:$runId"), edits = emptyMap())
     }
 
-    suspend fun editAndApprove(actionId: String, edits: Map<String, String>): ApprovalOutcome {
-        val row = queries.selectActionQueueById(actionId).executeAsOneOrNull() ?: return ApprovalOutcome.Refused("not_found")
-        return commit(listOf(row), sagaId = Id(row.id), edits = mapOf(row.id to edits))
+    suspend fun editAndApprove(actionId: String, edits: Map<String, String>): ApprovalOutcome = decisionLock.withLock {
+        val row = queries.selectActionQueueById(actionId).executeAsOneOrNull() ?: return@withLock ApprovalOutcome.Refused("not_found")
+        commit(listOf(row), sagaId = Id(row.id), edits = mapOf(row.id to edits))
     }
 
-    suspend fun reject(actionId: String): ApprovalOutcome {
+    suspend fun reject(actionId: String): ApprovalOutcome = decisionLock.withLock { rejectLocked(actionId) }
+
+    private suspend fun rejectLocked(actionId: String): ApprovalOutcome {
         val row = queries.selectActionQueueById(actionId).executeAsOneOrNull() ?: return ApprovalOutcome.Refused("not_found")
         if (row.status != STATUS_PENDING) return ApprovalOutcome.Refused("already_${row.status}")
         val caps = EventCodec.decodeCaps(row.caps)
@@ -184,6 +196,7 @@ class ApprovalService(
         // At-most-once: the decision is recorded BEFORE the process starts, so a second approve is refused.
         val runs = mutableListOf<Pair<String, ExternalRunResult>>()
         for ((row, entry, edited) in externalEntries) {
+            if (!stillPending(row.id)) continue // decided elsewhere meanwhile: never run twice
             eventStore.append(listOf(Command.DecideAction(Id(row.id), if (edited) "edited" else "approved")), Actor.USER)
             val r = external.run(entry)
             eventStore.append(
@@ -207,18 +220,21 @@ class ApprovalService(
         }
         return when (val result = saga.run(sagaId, Actor.USER, steps)) {
             is SagaResult.Completed -> {
-                eventStore.append(
-                    prepared.map { (row, _, edited) -> Command.DecideAction(Id(row.id), if (edited) "edited" else "approved") },
-                    Actor.USER,
-                )
+                val decisions = prepared.filter { (row, _, _) -> stillPending(row.id) }
+                    .map { (row, _, edited) -> Command.DecideAction(Id(row.id), if (edited) "edited" else "approved") }
+                if (decisions.isNotEmpty()) eventStore.append(decisions, Actor.USER)
                 ApprovalOutcome.Committed(sagaId.value, result.eventIds, result.reminders)
             }
             is SagaResult.Failed -> {
-                eventStore.append(prepared.map { (row, _, _) -> Command.DecideAction(Id(row.id), "failed") }, Actor.USER)
+                val decisions = prepared.filter { (row, _, _) -> stillPending(row.id) }.map { (row, _, _) -> Command.DecideAction(Id(row.id), "failed") }
+                if (decisions.isNotEmpty()) eventStore.append(decisions, Actor.USER)
                 ApprovalOutcome.Failed(sagaId.value, "${result.failedStep}:${result.code}", result.compensatedEventIds.size)
             }
         }
     }
+
+    private fun stillPending(actionId: String): Boolean =
+        queries.selectActionQueueById(actionId).executeAsOneOrNull()?.status == STATUS_PENDING
 
     private fun decodeArgs(json: String): Map<String, String> =
         runCatching { EventCodec.json.decodeFromString(argsSerializer, json) }.getOrDefault(emptyMap())

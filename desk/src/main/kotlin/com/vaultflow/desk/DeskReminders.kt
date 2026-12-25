@@ -48,6 +48,11 @@ internal class DeskReminders(
         engineDeferred.await().rearmAll(clockNowMs())
     }
 
+    /** VaultFlowRuntime `onRemindersChanged` (audit #4): re-sync timers after undo / approval / sync / task done. */
+    suspend fun reconcile() {
+        engineDeferred.await().reconcile(clockNowMs())
+    }
+
     /** VaultFlowRuntime callback: a capture scheduled a reminder (affinity already `desk`). */
     fun onScheduled(reminderId: String, fireAtMs: Long) {
         scope.launch { engineDeferred.await().armSingle(reminderId, fireAtMs, alarmClock = true) }

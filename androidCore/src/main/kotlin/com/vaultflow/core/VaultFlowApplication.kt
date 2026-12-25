@@ -72,6 +72,8 @@ open class VaultFlowApplication : Application() {
                 }
             },
             onReminderCancelled = { reminderId -> appScope.launch { awaitReminderEngine().disarm(reminderId) } },
+            // Audit #4: re-arm / disarm after undo, approval, task done, editor and sync (idempotent request codes).
+            onRemindersChanged = { engineDeferred.await().reconcile(System.currentTimeMillis()) },
             monotonicMs = { SystemClock.elapsedRealtime() }, // H2 / audit #9 clock-jump guard (counts deep sleep)
         )
         runtime.start()
