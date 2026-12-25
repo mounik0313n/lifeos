@@ -14,6 +14,12 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -33,6 +39,60 @@ private val syncJson = Json {
 
 /** Per-socket read timeout: a silent or stalled peer can never block sync (audit finding #18). */
 internal const val SYNC_SOCKET_TIMEOUT_MS = 30_000
+
+/**
+ * T16 pre-auth limits of [DesktopTcpSyncServer] (LAN DoS):
+ * - at most [maxConnections] sockets are served at once; extra connections are closed at accept;
+ * - the whole Noise handshake must finish within [handshakeTimeoutMs] (a watchdog closes the socket, so a
+ *   peer trickling one byte at a time cannot hold a slot past the deadline);
+ * - per remote IP, after [failuresBeforeBackoff] consecutive failed handshakes new connections from that IP
+ *   are closed at accept for `baseBackoffMs * 2^(n - failuresBeforeBackoff)` (capped at [maxBackoffMs]);
+ *   a successful handshake clears the IP. At most [maxTrackedIps] IPs are tracked (oldest dropped).
+ */
+data class SyncServerLimits(
+    val maxConnections: Int = 4,
+    val handshakeTimeoutMs: Long = 10_000L,
+    val failuresBeforeBackoff: Int = 3,
+    val baseBackoffMs: Long = 5_000L,
+    val maxBackoffMs: Long = 300_000L,
+    val maxTrackedIps: Int = 256,
+) {
+    init {
+        require(maxConnections in 1..64 && handshakeTimeoutMs > 0 && failuresBeforeBackoff >= 1 && baseBackoffMs > 0)
+    }
+}
+
+/** Content-free counters of the listener (selftest / tests / Guardian). */
+data class SyncServerStats(val accepted: Long, val rejectedFull: Long, val rejectedBackoff: Long, val handshakeFailures: Long, val active: Int)
+
+/** Per-IP failed-handshake backoff (pure; clock injected). Thread-safe. */
+class HandshakeBackoff(private val limits: SyncServerLimits, private val nowMs: () -> Long) {
+    private class Entry(var failures: Int, var blockedUntil: Long)
+    private val byIp = LinkedHashMap<String, Entry>()
+
+    @Synchronized
+    fun isBlocked(ip: String): Boolean = (byIp[ip]?.blockedUntil ?: 0L) > nowMs()
+
+    @Synchronized
+    fun onFailure(ip: String) {
+        val e = byIp.remove(ip) ?: Entry(0, 0L)
+        e.failures++
+        if (e.failures >= limits.failuresBeforeBackoff) {
+            val shift = (e.failures - limits.failuresBeforeBackoff).coerceAtMost(20)
+            e.blockedUntil = nowMs() + (limits.baseBackoffMs shl shift).coerceAtMost(limits.maxBackoffMs)
+        }
+        byIp[ip] = e
+        while (byIp.size > limits.maxTrackedIps) byIp.remove(byIp.keys.first())
+    }
+
+    @Synchronized
+    fun onSuccess(ip: String) {
+        byIp.remove(ip)
+    }
+
+    @Synchronized
+    fun failures(ip: String): Int = byIp[ip]?.failures ?: 0
+}
 
 private val PROLOGUE = "vf-sync-v1".encodeToByteArray()
 
@@ -177,6 +237,8 @@ class DesktopTcpSyncServer(
     private val policy: SyncResponderPolicy,
     bindAddress: InetAddress,
     port: Int,
+    private val limits: SyncServerLimits = SyncServerLimits(),
+    private val nowMs: () -> Long = System::currentTimeMillis,
 ) : AutoCloseable {
     /** Slice 7 constructor (fixed PSK, loopback by default) kept for the protocol tests. */
     constructor(
@@ -199,6 +261,18 @@ class DesktopTcpSyncServer(
 
     @Volatile private var running = true
     private var acceptThread: Thread? = null
+    private val slots = Semaphore(limits.maxConnections)
+    val backoff = HandshakeBackoff(limits, nowMs)
+    private val accepted = AtomicLong()
+    private val rejectedFull = AtomicLong()
+    private val rejectedBackoff = AtomicLong()
+    private val handshakeFailures = AtomicLong()
+    private val watchdog: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "vf-sync-handshake-watchdog").apply { isDaemon = true }
+    }
+
+    val stats: SyncServerStats
+        get() = SyncServerStats(accepted.get(), rejectedFull.get(), rejectedBackoff.get(), handshakeFailures.get(), limits.maxConnections - slots.availablePermits())
 
     fun start() {
         acceptThread = Thread({
@@ -208,16 +282,36 @@ class DesktopTcpSyncServer(
                 } catch (_: Throwable) {
                     if (!running) break else continue
                 }
-                Thread({
-                    socket.use {
-                        runCatching {
-                            it.soTimeout = SYNC_SOCKET_TIMEOUT_MS
-                            handleClient(it)
+                val ip = socket.inetAddress?.hostAddress ?: "?"
+                if (backoff.isBlocked(ip)) {
+                    rejectedBackoff.incrementAndGet()
+                    runCatching { socket.close() }
+                    continue
+                }
+                if (!slots.tryAcquire()) {
+                    rejectedFull.incrementAndGet()
+                    runCatching { socket.close() }
+                    continue
+                }
+                accepted.incrementAndGet()
+                val started = try {
+                    Thread({
+                        try {
+                            socket.use { serveConnection(it, ip) }
+                        } finally {
+                            slots.release()
                         }
+                    }, "vf-sync-conn").apply {
+                        isDaemon = true
+                        start()
                     }
-                }, "vf-sync-conn").apply {
-                    isDaemon = true
-                    start()
+                    true
+                } catch (_: Throwable) {
+                    false
+                }
+                if (!started) {
+                    slots.release()
+                    runCatching { socket.close() }
                 }
             }
         }, "vf-sync-server").apply {
@@ -226,7 +320,38 @@ class DesktopTcpSyncServer(
         }
     }
 
-    private fun handleClient(socket: Socket) {
+    /** One connection: handshake under the T16 deadline + per-IP backoff, then the session under the read timeout. */
+    private fun serveConnection(socket: Socket, ip: String) {
+        val handshakeDone = AtomicBoolean(false)
+        val timedOut = AtomicBoolean(false)
+        val deadline = watchdog.schedule({
+            // Exactly one of {deadline, handshake completion} wins (no close of a just-authenticated session).
+            synchronized(handshakeDone) { if (!handshakeDone.get()) timedOut.set(true) }
+            if (timedOut.get()) runCatching { socket.close() }
+        }, limits.handshakeTimeoutMs, TimeUnit.MILLISECONDS)
+        try {
+            socket.soTimeout = limits.handshakeTimeoutMs.coerceAtMost(SYNC_SOCKET_TIMEOUT_MS.toLong()).toInt()
+            handleClient(socket) {
+                synchronized(handshakeDone) {
+                    if (timedOut.get()) throw SecurityException("handshake deadline exceeded")
+                    handshakeDone.set(true)
+                }
+                deadline.cancel(false)
+                backoff.onSuccess(ip)
+                socket.soTimeout = SYNC_SOCKET_TIMEOUT_MS
+            }
+        } catch (_: Throwable) {
+            // Post-handshake failures are protocol/session errors of an authenticated peer: no backoff.
+        } finally {
+            deadline.cancel(false)
+            if (!handshakeDone.get()) {
+                handshakeFailures.incrementAndGet()
+                backoff.onFailure(ip)
+            }
+        }
+    }
+
+    private fun handleClient(socket: Socket, onHandshakeComplete: () -> Unit) {
         val inp = DataInputStream(socket.getInputStream())
         val out = DataOutputStream(socket.getOutputStream())
         val crypto = platformNoiseCrypto()
@@ -241,10 +366,12 @@ class DesktopTcpSyncServer(
             psk = null,
             pskLookup = { rs -> policy.resolve(SyncSession.bytesToHex(rs)).also { chosen = it }?.psk },
         )
-        resp.readMessage(readFrame(inp))
+        // Pre-auth frames are tiny Noise messages: cap them so an unauthenticated peer cannot make us allocate 16 MiB.
+        resp.readMessage(readFrame(inp, MAX_HANDSHAKE_FRAME))
         writeFrame(out, resp.writeMessage(ByteArray(0)))
-        resp.readMessage(readFrame(inp)) // PSK mixed here: a wrong / expired / reused PSK fails to decrypt
+        resp.readMessage(readFrame(inp, MAX_HANDSHAKE_FRAME)) // PSK mixed here: a wrong / expired / reused PSK fails to decrypt
         val transport = resp.split()
+        onHandshakeComplete()
         val peerPubHex = SyncSession.bytesToHex(transport.remoteStaticPublicKey)
 
         when (val mode = checkNotNull(chosen)) {
@@ -295,6 +422,7 @@ class DesktopTcpSyncServer(
     override fun close() {
         running = false
         runCatching { serverSocket.close() }
+        watchdog.shutdownNow()
     }
 }
 
@@ -441,9 +569,12 @@ private fun writeFrame(out: DataOutputStream, data: ByteArray) {
     out.flush()
 }
 
-private fun readFrame(inp: DataInputStream): ByteArray {
+/** Largest pre-handshake frame the responder accepts (Noise XXpsk3 messages 1 and 3 are < 200 bytes). */
+internal const val MAX_HANDSHAKE_FRAME = 4_096
+
+private fun readFrame(inp: DataInputStream, maxLen: Int = 16_777_216): ByteArray {
     val len = inp.readInt()
-    require(len in 0..16_777_216) { "Invalid sync frame length: $len" }
+    require(len in 0..maxLen) { "Invalid sync frame length: $len" }
     val buf = ByteArray(len)
     inp.readFully(buf)
     return buf

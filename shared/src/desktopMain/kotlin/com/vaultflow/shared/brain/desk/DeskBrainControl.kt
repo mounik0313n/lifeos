@@ -34,19 +34,22 @@ class DeskBrainControl(
     private val brainQueries: suspend () -> BrainQueries,
     clockNowMs: () -> Long = System::currentTimeMillis,
     log: (String) -> Unit = {},
+    /** OS boundary of the llama-server child (real by default; tests fake the process, never the gates). */
+    launchEnv: LlamaLaunchEnv = LlamaLaunchEnv(),
 ) : BrainControl {
     private val _status = MutableStateFlow(BrainStatus(modelId = settings.modelId))
     override val status: StateFlow<BrainStatus> = _status.asStateFlow()
     private val lock = Mutex()
     private val installer = ModelInstaller(manifest, clockNowMs)
 
-    val executor = LlamaCppExecutor(
+    val executor: LlamaCppExecutor = LlamaCppExecutor(
         baseUrl = settings.baseUrl,
         modelName = "${settings.modelId}@llama.cpp",
         onResult = ::onLlmResult,
         log = log,
+        apiKey = { manager.apiKey() },
     )
-    val manager = LlamaServerManager(settings, health = { executor.health() })
+    val manager: LlamaServerManager = LlamaServerManager(settings, health = { executor.health() }, env = launchEnv)
 
     /** Wiring handed to `VaultFlowRuntime` (Flow B). */
     fun wiring(
@@ -84,8 +87,7 @@ class DeskBrainControl(
         _status.update { it.copy(server = ServerStatus.STARTING, detail = null) }
         when (val r = withContext(Dispatchers.IO) { manager.start() }) {
             is ServerStart.Started -> _status.update { it.copy(server = ServerStatus.READY, attached = false, detail = "load_ms=${r.loadMs}") }
-            ServerStart.Attached -> _status.update { it.copy(server = ServerStatus.READY, attached = true, detail = null) }
-            is ServerStart.Failed -> _status.update { it.copy(server = ServerStatus.FAILED, detail = r.code) }
+            is ServerStart.Failed -> _status.update { it.copy(server = ServerStatus.FAILED, attached = false, detail = LlamaServerManager.describe(r.code)) }
         }
         _status.value
     }
@@ -94,10 +96,8 @@ class DeskBrainControl(
         val stopped = withContext(Dispatchers.IO) { manager.stop() }
         if (stopped) {
             _status.update { it.copy(server = ServerStatus.OFFLINE, attached = false, detail = null) }
-        } else if (_status.value.attached) {
-            _status.update { it.copy(detail = "attached_server_not_owned") }
         } else {
-            _status.update { it.copy(server = ServerStatus.OFFLINE) }
+            _status.update { it.copy(server = ServerStatus.OFFLINE, attached = false) }
         }
         _status.value
     }
@@ -113,11 +113,12 @@ class DeskBrainControl(
         manager.stop()
     }
 
+    /** Health of OUR server only: the executor refuses to probe anything while we own no process (T19). */
     private suspend fun probe() {
         val ok = executor.health()
         _status.update {
             when {
-                ok -> it.copy(server = ServerStatus.READY, attached = !manager.isOwnedAlive)
+                ok -> it.copy(server = ServerStatus.READY, attached = false)
                 it.server == ServerStatus.STARTING -> it
                 else -> it.copy(server = ServerStatus.OFFLINE, attached = false)
             }

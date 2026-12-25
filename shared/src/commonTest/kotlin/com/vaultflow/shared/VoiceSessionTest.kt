@@ -88,12 +88,67 @@ class VoiceSessionTest {
         cfg: VoiceConfig = VoiceConfig(confirmMs = 50),
         logs: MutableList<String> = mutableListOf(),
         preflight: suspend () -> String? = { null },
+        isLocked: () -> Boolean = { false },
     ) = VoiceSession(
         audio = mic, stt = stt, tts = tts,
         capture = { sinks.capture(it) }, ask = { sinks.ask(it) },
         scope = scope, clockNowMs = { 1_767_587_400_000L }, config = { cfg },
-        log = VoiceLog { logs += it }, preflight = preflight,
+        log = VoiceLog { logs += it }, preflight = preflight, isLocked = isLocked,
     )
+
+    @Test
+    fun lockedAppNeverRecordsTranscribesOrCommits() = withScope { scope ->
+        val sinks = Sinks()
+        val mic = FakeMic(oneSecond)
+        val stt = FakeStt()
+        val tts = FakeTts()
+        val s = session(scope, mic, stt, tts, sinks, isLocked = { true })
+        s.start(VoiceMode.PUSH_TO_TALK)
+        val f = assertIs<VoiceState.Failed>(s.awaitState { it is VoiceState.Failed || it is VoiceState.Done })
+        assertEquals(VoiceSession.LOCKED, f.code)
+        assertTrue(f.message.contains("locked"))
+        s.toggle()
+        s.say("test")
+        delay(200)
+        assertEquals(0, mic.recordings, "microphone never opened while locked")
+        assertEquals(0, stt.calls)
+        assertTrue(sinks.captured.isEmpty() && sinks.asked.isEmpty() && tts.spoken.isEmpty())
+    }
+
+    @Test
+    fun lockEngagingMidRecordingDropsTheRunAndSavesNothing() = withScope { scope ->
+        var locked = false
+        val sinks = Sinks()
+        val mic = FakeMic(oneSecond, waitForStop = true)
+        val stt = FakeStt()
+        val s = session(scope, mic, stt, FakeTts(), sinks, cfg = VoiceConfig(confirmMs = 5_000), isLocked = { locked })
+        s.start(VoiceMode.TOGGLE)
+        s.awaitState { it is VoiceState.Recording }
+        locked = true
+        s.onLocked()
+        val end = s.awaitState { it is VoiceState.Done || it is VoiceState.Idle || it is VoiceState.Failed }
+        assertTrue(end !is VoiceState.Done || end.route == null, "nothing committed: $end")
+        delay(200)
+        assertEquals(0, stt.calls)
+        assertTrue(sinks.captured.isEmpty() && sinks.asked.isEmpty())
+        // While still locked a new start is refused.
+        s.start(VoiceMode.TOGGLE)
+        assertEquals(VoiceSession.LOCKED, assertIs<VoiceState.Failed>(s.awaitState { it is VoiceState.Failed }).code)
+        assertEquals(1, mic.recordings)
+    }
+
+    @Test
+    fun lockDuringConfirmationRefusesTheCommit() = withScope { scope ->
+        var locked = false
+        val sinks = Sinks()
+        val s = session(scope, FakeMic(oneSecond), FakeStt("buy milk"), FakeTts(), sinks, cfg = VoiceConfig(confirmMs = 5_000), isLocked = { locked })
+        s.start(VoiceMode.TOGGLE)
+        s.awaitState { it is VoiceState.Confirming }
+        locked = true
+        s.confirmNow() // lock check right before the commit
+        assertEquals(VoiceSession.LOCKED, assertIs<VoiceState.Failed>(s.awaitState { it is VoiceState.Failed || it is VoiceState.Done }).code)
+        assertTrue(sinks.captured.isEmpty())
+    }
 
     private suspend fun VoiceSession.awaitState(pred: (VoiceState) -> Boolean): VoiceState =
         withTimeout(10_000) { state.first(pred) }

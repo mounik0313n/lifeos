@@ -108,6 +108,8 @@ class LlamaCppEmbedder(
     private val timeoutMs: Long = 30_000L,
     private val onResult: (EmbedResult) -> Unit = {},
     private val nanoTime: () -> Long = System::nanoTime,
+    /** T19/T20: Bearer key of OUR embedding server; while it returns null nothing is sent (see [LlamaCppExecutor]). */
+    private val apiKey: (() -> String?)? = null,
 ) : Embedder {
     private val base: URI = LlamaCppExecutor.requireLoopback(baseUrl)
     private val client: HttpClient = HttpClient.newBuilder()
@@ -121,8 +123,13 @@ class LlamaCppEmbedder(
     val baseUri: URI get() = base
 
     suspend fun health(timeoutMs: Long = 2_000L): Boolean = try {
-        val req = HttpRequest.newBuilder(base.resolve("/health")).timeout(Duration.ofMillis(timeoutMs)).GET().build()
-        client.sendAsync(req, HttpResponse.BodyHandlers.discarding()).await().statusCode() == 200
+        val auth = authHeader()
+        if (auth == LlamaCppExecutor.NOT_OWNED) {
+            false
+        } else {
+            val req = HttpRequest.newBuilder(base.resolve("/health")).timeout(Duration.ofMillis(timeoutMs)).GET().withAuth(auth).build()
+            client.sendAsync(req, HttpResponse.BodyHandlers.discarding()).await().statusCode() == 200
+        }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -167,15 +174,27 @@ class LlamaCppEmbedder(
         put("encoding_format", "float")
     }.toString()
 
+    private fun authHeader(): String? {
+        val supplier = apiKey ?: return null
+        return supplier()?.let { "Bearer $it" } ?: LlamaCppExecutor.NOT_OWNED
+    }
+
+    private fun HttpRequest.Builder.withAuth(auth: String?): HttpRequest.Builder =
+        if (auth != null && auth != LlamaCppExecutor.NOT_OWNED) header("Authorization", auth) else this
+
     private suspend fun sendBatch(chunk: List<EmbedInput>, start: Long): EmbedResult {
+        val auth = authHeader()
+        if (auth == LlamaCppExecutor.NOT_OWNED) return EmbedResult.Failure("unavailable:${LlamaCppExecutor.SERVER_NOT_OWNED}", elapsed(start))
         val http = HttpRequest.newBuilder(base.resolve("/v1/embeddings"))
             .timeout(Duration.ofMillis(timeoutMs))
             .header("Content-Type", "application/json")
+            .withAuth(auth)
             .POST(HttpRequest.BodyPublishers.ofString(buildBody(chunk)))
             .build()
         val resp = client.sendAsync(http, HttpResponse.BodyHandlers.ofString()).await()
         return when (resp.statusCode()) {
             200 -> parse(resp.body(), chunk.size, elapsed(start))
+            401, 403 -> EmbedResult.Failure("unavailable:unauthorized", elapsed(start))
             503 -> EmbedResult.Failure("unavailable:loading", elapsed(start))
             else -> EmbedResult.Failure("bad_output:http_${resp.statusCode()}", elapsed(start))
         }
@@ -216,27 +235,25 @@ class DeskEmbedderControl(
     manifest: ModelManifest,
     private val brainQueries: suspend () -> BrainQueries,
     clockNowMs: () -> Long = System::currentTimeMillis,
+    launchEnv: LlamaLaunchEnv = LlamaLaunchEnv(),
 ) : EmbedderControl {
     private val _status = MutableStateFlow(EmbedderStatus(modelId = settings.modelId, state = EmbedderState.OFF))
     override val status: StateFlow<EmbedderStatus> = _status.asStateFlow()
     private val lock = Mutex()
     private val installer = ModelInstaller(manifest, clockNowMs)
 
-    val embedder = LlamaCppEmbedder(
+    val embedder: LlamaCppEmbedder = LlamaCppEmbedder(
         baseUrl = settings.baseUrl,
         modelId = "${settings.modelId}@${settings.dims}",
         dims = settings.dims,
         batchSize = settings.batchSize,
         onResult = ::onResult,
+        apiKey = { manager.apiKey() },
     )
-    val manager = LlamaServerManager(settings.asServerSettings(), health = { embedder.health() })
+    val manager: LlamaServerManager = LlamaServerManager(settings.asServerSettings(), health = { embedder.health() }, env = launchEnv)
 
+    /** T19: never attaches to a server already on the port; starts our own (pinned, keyed) one if enabled. */
     suspend fun initialize() {
-        if (embedder.health()) {
-            // Attach only if the file is still the verified one.
-            if (checkModel()) _status.update { it.copy(state = EmbedderState.READY, detail = "attached") }
-            return
-        }
         if (settings.autoStart) start()
     }
 
@@ -245,8 +262,7 @@ class DeskEmbedderControl(
         _status.update { it.copy(state = EmbedderState.STARTING, detail = null) }
         when (val r = withContext(Dispatchers.IO) { manager.start() }) {
             is ServerStart.Started -> _status.update { it.copy(state = EmbedderState.READY, detail = "load_ms=${r.loadMs}") }
-            ServerStart.Attached -> _status.update { it.copy(state = EmbedderState.READY, detail = "attached") }
-            is ServerStart.Failed -> _status.update { it.copy(state = EmbedderState.FAILED, detail = r.code) }
+            is ServerStart.Failed -> _status.update { it.copy(state = EmbedderState.FAILED, detail = LlamaServerManager.describe(r.code)) }
         }
         _status.value
     }
@@ -277,7 +293,7 @@ class DeskEmbedderControl(
     private fun onResult(r: EmbedResult) {
         when (r) {
             is EmbedResult.Success -> _status.update { it.copy(lastLatencyMs = r.latencyMs) }
-            is EmbedResult.Failure -> if (r.code == "unavailable:connection_refused") {
+            is EmbedResult.Failure -> if (r.code == "unavailable:connection_refused" || r.code == "unavailable:${LlamaCppExecutor.SERVER_NOT_OWNED}") {
                 _status.update { it.copy(state = EmbedderState.FAILED, detail = r.code) }
             }
         }

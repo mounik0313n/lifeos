@@ -70,7 +70,7 @@ class BrainE2ETest {
                 )
                 val manifest = ModelManifest(listOf(ModelManifestEntry("test-model", "test.gguf", modelBytes.size.toLong(), modelSha, "v1")))
                 val db = createTestDatabase()
-                val control = DeskBrainControl(settings, manifest, brainQueries = { db.brainQueries })
+                val control = DeskBrainControl(settings, manifest, brainQueries = { db.brainQueries }, launchEnv = srv.launchEnv())
                 val runtime = VaultFlowRuntime(
                     nodeId = "desk_e2e",
                     ioDispatcher = Dispatchers.IO,
@@ -90,13 +90,16 @@ class BrainE2ETest {
                 )
                 val handler = VaultFlowIntentHandler(runtime, scope, nanoTime = { 0L })
 
-                // Brain section: verify (real streaming SHA-256) + attach to the running server.
+                // Brain section: verify (real streaming SHA-256) + launch OUR server (T19: never attach; per-launch key).
                 handler.handle(AskIntent.BrainRefresh)?.join()
                 assertEquals(ModelStatus.VERIFIED, runtime.uiState.value.ask.brain?.model)
                 handler.handle(AskIntent.BrainStart)?.join()
                 val brain = assertNotNull(runtime.uiState.value.ask.brain)
                 assertEquals(ServerStatus.READY, brain.server)
-                assertTrue(brain.attached)
+                assertFalse(brain.attached)
+                assertEquals(1, srv.launches)
+                val key = assertNotNull(srv.requiredKey)
+                assertEquals(64, key.length, "32-byte hex API key per launch")
 
                 // 1) Auto-commit: item + reminder, reply shown, undoable.
                 handler.handle(AskIntent.InputChanged("remind me tomorrow at 5pm to call the plumber"))
@@ -121,6 +124,7 @@ class BrainE2ETest {
                 assertTrue(firstPrompt.contains("2026-01-05T10:00"))
                 assertFalse(firstPrompt.contains(evil) || firstPrompt.contains("Pasted email"))
                 assertTrue(srv.bodies.first().containsKey("grammar"))
+                assertTrue(srv.authHeaders.isNotEmpty() && srv.authHeaders.all { it == "Bearer $key" }, "every request carries the per-launch key")
 
                 // 2) MUTATE → approval card → approve (saga) → due changed → undo saga → restored.
                 handler.handle(AskIntent.InputChanged("push the passport renewal to friday"))

@@ -86,8 +86,8 @@ class NightMindE2ETest {
                     modelPath = modelFile.path, modelId = "test-model", port = srv.port,
                 )
                 val manifest = ModelManifest(listOf(ModelManifestEntry("test-model", "test.gguf", modelBytes.size.toLong(), modelSha, "v1")))
-                val control = DeskBrainControl(settings, manifest, brainQueries = { db.brainQueries })
-                val backup = DeskBackupService(dir, File(dir, "vaultflow.db"), { db })
+                val control = DeskBrainControl(settings, manifest, brainQueries = { db.brainQueries }, launchEnv = srv.launchEnv())
+                val backup = DeskBackupService(dir, File(dir, "vaultflow.db"), { db }, identityWrapper = FakeBlobWrapper())
                 val embedder = FakeEmbedder()
                 val runtime = VaultFlowRuntime(
                     nodeId = "desk_e2e", ioDispatcher = Dispatchers.IO, clockNowMs = { now }, openDatabase = { db },
@@ -171,7 +171,10 @@ class NightMindE2ETest {
                 assertTrue(file.isFile && file.length() > 0)
                 assertTrue(file.readBytes().copyOf(21).decodeToString() == "age-encryption.org/v1")
                 assertEquals("ok", b.drillStatus, b.drillDetail)
-                assertTrue(File(dir, DeskBackupService.IDENTITY_FILE).isFile)
+                // H1: identity stored wrapped only; no plaintext identity file on disk.
+                assertTrue(backup.identity.wrappedFile.isFile)
+                assertFalse(File(dir, DeskBackupService.IDENTITY_FILE).exists())
+                assertFalse(backup.identity.wrappedFile.readText().contains("AGE-SECRET-KEY"))
                 assertTrue(File(dir, "backups").listFiles()!!.none { it.name.startsWith("drill-") }, "sandbox deleted")
                 assertTrue(File(dir, "backups/tmp").listFiles().orEmpty().isEmpty(), "VACUUM INTO temp deleted")
                 assertNotNull(runtime.uiState.value.night.recoveryRecipient).let { assertTrue(it.startsWith("age1")) }
@@ -202,6 +205,12 @@ class NightMindE2ETest {
                 assertTrue(db.vaultFlowQueries.selectActivePlanBlocksForDay("2026-12-26").executeAsList().isEmpty())
 
                 // Planner context after the night never contains the injected text.
+                // T19: the night stopped the server it launched for step D; the owner starts the brain again
+                // (never-attach: the executor sends nothing while no server of ours runs).
+                val launchesAfterNight = srv.launches
+                assertTrue(launchesAfterNight >= 1, "the night launched its own server")
+                handler.handle(AskIntent.BrainStart)?.join()
+                assertEquals(launchesAfterNight + 1, srv.launches)
                 handler.handle(AskIntent.InputChanged("what should I do first today"))
                 handler.handle(AskIntent.Submit)?.join()
                 val plannerPrompts = srv.bodies.map { it["prompt"]!!.jsonPrimitive.content }.filter { it.contains("REQUEST:") }

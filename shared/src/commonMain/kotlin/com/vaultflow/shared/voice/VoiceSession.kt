@@ -90,6 +90,8 @@ class VoiceSession(
     private val log: VoiceLog = VoiceLog { },
     /** Returns a content-free failure code when STT cannot run (e.g. files missing / hash mismatch). */
     private val preflight: suspend () -> String? = { null },
+    /** H1: true while the app lock is Locked/Unlocking. Nothing is recorded, transcribed or committed then. */
+    private val isLocked: () -> Boolean = { false },
 ) {
     private sealed interface Control {
         data class Start(val mode: VoiceMode) : Control
@@ -128,6 +130,11 @@ class VoiceSession(
     }
 
     fun start(mode: VoiceMode) { controls.trySend(Control.Start(mode)) }
+
+    /** H1: the app just locked. Any recording / transcription / pending confirmation is dropped (nothing saved). */
+    fun onLocked() {
+        cancel()
+    }
     fun toggle() { controls.trySend(Control.Toggle) }
     fun stopRecording() { controls.trySend(Control.StopRecording) }
     fun cancel() { controls.trySend(Control.Cancel) }
@@ -173,7 +180,7 @@ class VoiceSession(
             Control.Switch -> confirmSignal.value?.complete(Signal.SWITCH)
             Control.ConfirmNow -> confirmSignal.value?.complete(Signal.COMMIT)
             is Control.Say -> {
-                if (_state.value.isBusy) return
+                if (_state.value.isBusy || isLocked()) return
                 tts?.stop()
                 job?.cancel()
                 val id = ++runCounter
@@ -192,6 +199,16 @@ class VoiceSession(
         if (s is VoiceState.Preparing || s is VoiceState.Recording || s is VoiceState.Transcribing ||
             s is VoiceState.Running || committing.value
         ) {
+            return // a live run is dropped by [onLocked] when the lock engages
+        }
+        if (isLocked()) {
+            // Never touch the microphone while locked; a pending Confirming is dropped (nothing committed).
+            tts?.stop()
+            job?.cancel()
+            job = null
+            val id = ++runCounter
+            activeRun.value = id
+            fail(id, LOCKED)
             return
         }
         tts?.stop() // a new recording interrupts any reply being spoken
@@ -227,8 +244,18 @@ class VoiceSession(
                 report = report.copy(outcome = code)
                 return
             }
+            if (isLocked()) {
+                fail(id, LOCKED)
+                report = report.copy(outcome = LOCKED)
+                return
+            }
             set(id, VoiceState.Recording(mode, clockNowMs(), maxMs))
             val pcm = audio.record(Pcm.STT_SAMPLE_RATE, maxMs, stop)
+            if (isLocked()) {
+                fail(id, LOCKED)
+                report = report.copy(outcome = LOCKED)
+                return
+            }
             val audioMs = Pcm.durationMs(pcm.size, Pcm.STT_SAMPLE_RATE)
             report = report.copy(audioMs = audioMs)
             log.log("VF_VOICE run=$id recorded audio_ms=$audioMs")
@@ -239,6 +266,11 @@ class VoiceSession(
             }
             set(id, VoiceState.Transcribing(audioMs))
             val t0 = clockNowMs()
+            if (isLocked()) {
+                fail(id, LOCKED)
+                report = report.copy(outcome = LOCKED)
+                return
+            }
             val transcript = try {
                 stt.transcribe(pcm, Pcm.STT_SAMPLE_RATE)
             } catch (e: CancellationException) {
@@ -277,6 +309,11 @@ class VoiceSession(
             log.log("VF_VOICE run=$id route=$route reason=${decision.reason} switched=$switched")
             report = report.copy(route = route, reason = decision.reason, switched = switched)
 
+            if (isLocked()) {
+                fail(id, LOCKED)
+                report = report.copy(outcome = LOCKED)
+                return
+            }
             // Commit: atomic hand-over with Cancel (whoever flips the gate first wins). After this
             // point the commit is not cancellable half-way; Esc only stops speech.
             if (!gate.compareAndSet(GATE_OPEN, GATE_COMMITTING)) throw CancellationException("cancelled before commit")
@@ -353,8 +390,12 @@ class VoiceSession(
         private const val GATE_CANCELLED = 2
         private const val GATE_DONE = 3
 
+        /** H1: voice refused because the app is locked. */
+        const val LOCKED = "locked"
+
         /** User-facing text per failure code (no content). */
         fun messageFor(code: String): String = when {
+            code == LOCKED -> "VaultFlow is locked. Unlock it to use voice."
             code == "too_short" -> "Too short. Hold to talk, or click the mic and speak."
             code == "no_speech" -> "Didn't catch that. Try again."
             code == "stt_timeout" -> "Speech recognition took too long and was stopped."

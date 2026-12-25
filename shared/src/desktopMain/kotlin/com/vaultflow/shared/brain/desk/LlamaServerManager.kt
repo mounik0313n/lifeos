@@ -1,42 +1,90 @@
 package com.vaultflow.shared.brain.desk
 
 import java.io.File
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.security.SecureRandom
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.delay
 
 sealed interface ServerStart {
-    /** We launched llama-server and it reports healthy. */
+    /** We launched llama-server (pinned binaries, per-launch API key) and it reports healthy. */
     data class Started(val pid: Long, val loadMs: Long) : ServerStart
-
-    /** A healthy server was already listening on our loopback port; we did not launch it. */
-    data object Attached : ServerStart
 
     data class Failed(val code: String) : ServerStart
 }
 
 /**
- * Launches / attaches to / stops the local `llama-server` child process (Desk only).
- * Always binds `--host 127.0.0.1`. Only a process WE started is ever stopped (by its handle).
- * The child's stdout/stderr are discarded so no prompt text can land in a log file.
+ * The OS / filesystem boundary of [LlamaServerManager] (faked in tests, real in production):
+ * - [launcher] starts the child with argv + EXTRA environment (the API key travels in the environment,
+ *   never in argv, so it does not show up in process listings / command-line logs);
+ * - [portInUse] is a loopback TCP connect probe;
+ * - [verifyBinaries] is the T21 SHA-256 pin check of `llama-server.exe` and its DLLs.
+ */
+class LlamaLaunchEnv(
+    val launcher: (List<String>, Map<String, String>) -> Process = ::launchDiscardingOutput,
+    val portInUse: (Int) -> Boolean = ::loopbackPortInUse,
+    val verifyBinaries: (File) -> LlamaBinaryStatus = { LlamaBinaryVerifier.shared.verify(it) },
+) {
+    companion object {
+        fun launchDiscardingOutput(cmd: List<String>, env: Map<String, String>): Process {
+            val pb = ProcessBuilder(cmd)
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                .redirectError(ProcessBuilder.Redirect.DISCARD)
+            pb.environment().putAll(env)
+            return pb.start()
+        }
+
+        /** True when something already accepts TCP on 127.0.0.1:[port] (a squatter or a stale server). */
+        fun loopbackPortInUse(port: Int): Boolean = try {
+            Socket().use { it.connect(InetSocketAddress(InetAddress.getLoopbackAddress(), port), 300) }
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+}
+
+/**
+ * Launches / stops the local `llama-server` child process (Desk only). Always binds `--host 127.0.0.1`.
+ *
+ * Hardening (THREAT_MODEL T19/T20/T21):
+ * - **Never attaches** to a server it did not start: if the port already accepts connections before launch,
+ *   start fails with `port_in_use_by_foreign_server` (the owner frees the port or changes it in settings).
+ * - Every launch gets a fresh random 32-byte hex API key (`LLAMA_API_KEY` env, in memory only); clients send
+ *   it as `Authorization: Bearer` and get [apiKey] only while OUR process is alive. `/slots` and the web UI
+ *   are disabled.
+ * - The binaries are SHA-256-verified against the pinned manifest before every launch; a mismatch refuses
+ *   with `llama_binary_untrusted:<state>` and nothing is executed.
+ * Only a process WE started is ever stopped (by its handle). The child's stdout/stderr are discarded.
  */
 class LlamaServerManager(
     private val settings: BrainSettings,
     private val health: suspend () -> Boolean,
     private val nowMs: () -> Long = System::currentTimeMillis,
-    private val launcher: (List<String>) -> Process = { cmd ->
-        ProcessBuilder(cmd)
-            .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-            .redirectError(ProcessBuilder.Redirect.DISCARD)
-            .start()
-    },
+    private val env: LlamaLaunchEnv = LlamaLaunchEnv(),
+    private val random: SecureRandom = SecureRandom(),
 ) {
     @Volatile
     private var process: Process? = null
+
+    @Volatile
+    private var key: String? = null
+
+    /** Last binary check (null = not checked yet); content-free, for status lines / selftest. */
+    @Volatile
+    var binaryStatus: LlamaBinaryStatus? = null
+        private set
 
     val ownedPid: Long? get() = process?.takeIf { it.isAlive }?.pid()
 
     val isOwnedAlive: Boolean get() = process?.isAlive == true
 
+    /** The per-launch API key, only while the process we launched is alive (null otherwise: clients refuse). */
+    fun apiKey(): String? = key?.takeIf { isOwnedAlive }
+
+    /** argv (no secrets: the key is passed in [launchEnvironment]). */
     fun command(): List<String> = listOf(
         settings.llamaServerPath,
         "--host", "127.0.0.1",
@@ -45,23 +93,33 @@ class LlamaServerManager(
         "-ngl", settings.gpuLayers.toString(),
         "-c", settings.contextSize.toString(),
         "-np", "1",
-    ) + settings.extraArgs
+        "--no-slots",
+        "--no-webui",
+    ) + settings.extraArgs.filterNot { it.startsWith("--api-key") }
+
+    fun launchEnvironment(apiKey: String): Map<String, String> = mapOf(API_KEY_ENV to apiKey)
 
     suspend fun start(): ServerStart {
-        if (health()) return if (isOwnedAlive) ServerStart.Started(ownedPid ?: -1L, 0L) else ServerStart.Attached
-        if (!File(settings.llamaServerPath).isFile) return ServerStart.Failed("server_exe_missing")
+        if (isOwnedAlive && health()) return ServerStart.Started(ownedPid ?: -1L, 0L)
+        val bins = env.verifyBinaries(File(settings.llamaServerPath))
+        binaryStatus = bins
+        if (!bins.ok) return ServerStart.Failed(bins.code)
         if (!File(settings.modelPath).isFile) return ServerStart.Failed("model_file_missing")
+        if (env.portInUse(settings.port)) return ServerStart.Failed(PORT_IN_USE)
         val t0 = nowMs()
+        val newKey = newApiKey()
         val p = try {
-            launcher(command())
+            env.launcher(command(), launchEnvironment(newKey))
         } catch (e: Exception) {
             return ServerStart.Failed("launch_failed:${e::class.simpleName}")
         }
         process = p
+        key = newKey
         val deadline = t0 + settings.startupTimeoutSec * 1000L
         while (nowMs() < deadline) {
             if (!p.isAlive) {
                 process = null
+                key = null
                 return ServerStart.Failed("process_exited:${p.exitValue()}")
             }
             if (health()) return ServerStart.Started(p.pid(), nowMs() - t0)
@@ -75,6 +133,7 @@ class LlamaServerManager(
     fun stop(): Boolean {
         val p = process ?: return false
         process = null
+        key = null
         if (!p.isAlive) return true
         p.destroy()
         if (!p.waitFor(5, TimeUnit.SECONDS)) {
@@ -84,7 +143,26 @@ class LlamaServerManager(
         return true
     }
 
+    private fun newApiKey(): String {
+        val b = ByteArray(32).also(random::nextBytes)
+        return b.joinToString("") { "%02x".format(it) }.also { b.fill(0) }
+    }
+
     companion object {
         const val POLL_MS = 500L
+        const val API_KEY_ENV = "LLAMA_API_KEY"
+        const val PORT_IN_USE = "port_in_use_by_foreign_server"
+
+        /** `"<code>: <user text>"`: machine-readable prefix for tests/Guardian, readable text for the status line. */
+        fun describe(code: String): String = "$code: ${messageFor(code)}"
+
+        /** User-facing text for a start failure code (no content). */
+        fun messageFor(code: String): String = when {
+            code.startsWith("llama_binary_untrusted") ->
+                "llama-server binaries do not match the pinned SHA-256 (${code.substringAfter(':')}); refusing to start."
+            code == PORT_IN_USE -> "Another program is already listening on the llama-server port; VaultFlow will not use it."
+            code == "model_file_missing" -> "Model file missing."
+            else -> "llama-server failed to start ($code)."
+        }
     }
 }

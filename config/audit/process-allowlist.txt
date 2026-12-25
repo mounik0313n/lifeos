@@ -4,7 +4,7 @@
 #                                                                  a literal argv[0] that is a shell still fails)
 #   shell-literal:<repo-relative path> # <1-line justification>  (file may contain shell-name literals, e.g. a deny-list)
 # Runtime.exec is never allowed.
-process:shared/src/desktopMain/kotlin/com/vaultflow/shared/brain/desk/LlamaServerManager.kt # llama-server child: argv[0] = configured exe path, fixed flags, --host 127.0.0.1, no shell
+process:shared/src/desktopMain/kotlin/com/vaultflow/shared/brain/desk/LlamaServerManager.kt # llama-server child: argv[0] = configured exe path SHA-256-pinned (T21), fixed flags, --host 127.0.0.1, per-launch API key via env only, no shell
 process:desk/src/main/kotlin/com/vaultflow/desk/BrainSelfTest.kt # selftest diagnostics only: fixed argv nvidia-smi / tasklist (VRAM + RSS), no shell, no user input
 process:shared/src/desktopMain/kotlin/com/vaultflow/shared/voice/desk/WhisperCppStt.kt # Slice 10 Desk voice: argv = pinned whisper-cli path + fixed flags + temp WAV path, no shell, no user text in argv
 process:shared/src/desktopMain/kotlin/com/vaultflow/shared/voice/desk/PiperTts.kt # Slice 10 optional Piper TTS: argv = pinned piper path + voice model + numeric flags; text goes via stdin, no shell

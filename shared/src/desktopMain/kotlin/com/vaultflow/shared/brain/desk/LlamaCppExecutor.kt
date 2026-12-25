@@ -59,6 +59,8 @@ object Qwen3ChatMl : PromptTemplate {
  *   `localhost` is refused too (hosts-file remapping), and no proxy / no redirects are used.
  * - POST `/completion` with the raw templated prompt plus `grammar` (GBNF) or `json_schema`.
  * - Never logs prompt or response content: [log] receives request ids, codes and timings only.
+ * - T19/T20: when [apiKey] is supplied (Desk composition), every request carries `Authorization: Bearer <key>`
+ *   and NO request is sent while it returns null (no server of ours is running: never talk to a squatter).
  */
 class LlamaCppExecutor(
     baseUrl: String,
@@ -67,6 +69,7 @@ class LlamaCppExecutor(
     private val onResult: (LlmResult) -> Unit = {},
     private val log: (String) -> Unit = {},
     private val nanoTime: () -> Long = System::nanoTime,
+    private val apiKey: (() -> String?)? = null,
 ) : LlmExecutor {
     private val base: URI = requireLoopback(baseUrl)
     private val client: HttpClient = HttpClient.newBuilder()
@@ -81,13 +84,27 @@ class LlamaCppExecutor(
 
     /** `GET /health` → true only on HTTP 200 (`503` while the model is loading). */
     suspend fun health(timeoutMs: Long = 2_000L): Boolean = try {
-        val req = HttpRequest.newBuilder(base.resolve("/health")).timeout(Duration.ofMillis(timeoutMs)).GET().build()
-        client.sendAsync(req, HttpResponse.BodyHandlers.discarding()).await().statusCode() == 200
+        val auth = authHeader()
+        if (auth == NOT_OWNED) {
+            false
+        } else {
+            val req = HttpRequest.newBuilder(base.resolve("/health")).timeout(Duration.ofMillis(timeoutMs)).GET().withAuth(auth).build()
+            client.sendAsync(req, HttpResponse.BodyHandlers.discarding()).await().statusCode() == 200
+        }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
         false
     }
+
+    /** null = no auth configured; [NOT_OWNED] = auth required but no server of ours is running. */
+    private fun authHeader(): String? {
+        val supplier = apiKey ?: return null
+        return supplier()?.let { "Bearer $it" } ?: NOT_OWNED
+    }
+
+    private fun HttpRequest.Builder.withAuth(auth: String?): HttpRequest.Builder =
+        if (auth != null && auth != NOT_OWNED) header("Authorization", auth) else this
 
     override suspend fun generate(request: LlmRequest): LlmResult {
         val start = nanoTime()
@@ -139,15 +156,19 @@ class LlamaCppExecutor(
     }
 
     private suspend fun send(request: LlmRequest, start: Long): LlmResult {
+        val auth = authHeader()
+        if (auth == NOT_OWNED) return LlmResult.Failure(LlmError.Unavailable(SERVER_NOT_OWNED), elapsed(start))
         val http = HttpRequest.newBuilder(base.resolve("/completion"))
             .timeout(Duration.ofMillis(request.timeoutMs))
             .header("Content-Type", "application/json")
+            .withAuth(auth)
             .POST(HttpRequest.BodyPublishers.ofString(buildBody(request)))
             .build()
         val resp = client.sendAsync(http, HttpResponse.BodyHandlers.ofString()).await()
         val ms = elapsed(start)
         return when (resp.statusCode()) {
             200 -> parse(resp.body(), ms)
+            401, 403 -> LlmResult.Failure(LlmError.Unavailable("unauthorized"), ms)
             503 -> LlmResult.Failure(LlmError.Unavailable("loading"), ms)
             else -> LlmResult.Failure(LlmError.BadOutput("http_${resp.statusCode()}"), ms)
         }
@@ -172,6 +193,10 @@ class LlamaCppExecutor(
 
     companion object {
         const val SEED = 42
+
+        /** Failure code when the Desk composition has no server of its own running (never sent anywhere). */
+        const val SERVER_NOT_OWNED = "server_not_owned"
+        internal const val NOT_OWNED = "\u0000not-owned"
 
         /** Throws [IllegalArgumentException] unless [url] is `http://127.0.0.1[:port]` or `http://[::1][:port]`. */
         fun requireLoopback(url: String): URI {

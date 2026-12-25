@@ -83,7 +83,7 @@ class BrainToolsE2ETest {
                 val settings = BrainSettings(llamaServerPath = File(dir, "absent.exe").path, modelPath = modelFile.path, modelId = "test-model", port = srv.port)
                 val manifest = ModelManifest(listOf(ModelManifestEntry("test-model", "test.gguf", modelBytes.size.toLong(), modelSha, "v1")))
                 val db = createTestDatabase()
-                val control = DeskBrainControl(settings, manifest, brainQueries = { db.brainQueries })
+                val control = DeskBrainControl(settings, manifest, brainQueries = { db.brainQueries }, launchEnv = srv.launchEnv())
                 val runtime = VaultFlowRuntime(
                     nodeId = "desk_tools",
                     ioDispatcher = Dispatchers.IO,

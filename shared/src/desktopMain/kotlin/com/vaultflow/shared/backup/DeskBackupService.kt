@@ -44,8 +44,9 @@ private data class BackupSettings(val recipient: String)
  * age v1 X25519 ([AgeV1]) → `<profile>/backups/vaultflow-<day>-<ms>.age` → temp deleted → row in device-local
  * `local_backups`. Retention keeps the newest backup per day (7), ISO week (4) and month (6).
  *
- * Keys: an age X25519 identity is generated on first use into `<profile>/backup-identity.txt`
- * (age-keygen format; NOT wrapped until hardening H1 — PARTIAL) and its recipient into `backup.json`.
+ * Keys: an age X25519 identity is generated on first use (age-keygen format) and stored through
+ * [BackupIdentityStore]: H1 = DPAPI-wrapped `<profile>/keys/backup-identity.dpapi` (a legacy plaintext
+ * `backup-identity.txt` is migrated once, crash-safely); its recipient goes into `backup.json`.
  * Restore drill: decrypt into a sandbox dir, open it, compare per-table row counts + per-node hash-chain
  * heads with the manifest, `PRAGMA integrity_check`, check every head still exists in the live log, delete.
  */
@@ -57,25 +58,31 @@ class DeskBackupService(
     private val random: SecureRandom = SecureRandom(),
     /** H1: the live DB's key (Desk passes the DPAPI-wrapped raw key); default = [passphrase]. */
     private val dbKey: () -> DbKey = { DbKey.Passphrase(passphrase) },
+    /** H1: wraps the age identity at rest (Desk: DPAPI). null = legacy plaintext file (non-Windows only). */
+    identityWrapper: BackupSecretWrapper?,
 ) : NightBackup {
     val backupDir = File(profileDir, "backups")
-    val identityFile = File(profileDir, IDENTITY_FILE)
+    val identity = BackupIdentityStore(profileDir, identityWrapper)
+    val identityFile: File get() = identity.location
+
+    init {
+        // One-time plaintext -> wrapped migration at composition; failures surface again on first use.
+        runCatching { identity.migrate() }
+    }
     private val settingsFile = File(profileDir, SETTINGS_FILE)
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = false }
 
     @Synchronized
     fun ensureKeys(nowMs: Long): AgeRecipient {
+        identity.migrate()
         if (settingsFile.exists()) {
             runCatching { json.decodeFromString(BackupSettings.serializer(), settingsFile.readText()) }.getOrNull()
                 ?.let { return AgeRecipient.parse(it.recipient) }
         }
-        val id = if (identityFile.exists()) {
-            AgeIdentity.parseFile(identityFile.readText()).first()
+        val id = if (identity.exists()) {
+            AgeIdentity.parseFile(identity.read()).first()
         } else {
-            AgeIdentity.generate(random).also {
-                identityFile.parentFile?.mkdirs()
-                identityFile.writeText(it.toIdentityFile(Instant.ofEpochMilli(nowMs).toString()))
-            }
+            AgeIdentity.generate(random).also { identity.create(it.toIdentityFile(Instant.ofEpochMilli(nowMs).toString())) }
         }
         settingsFile.writeText(json.encodeToString(BackupSettings.serializer(), BackupSettings(id.recipient.encode())))
         return id.recipient
@@ -129,8 +136,8 @@ class DeskBackupService(
     private fun drillInto(id: String, file: File, expectedSha: String, manifestJson: String, sandbox: File): DrillReport {
         if (!file.exists()) return DrillReport(id, false, "backup file missing")
         if (sha256(file) != expectedSha) return DrillReport(id, false, "sha256 mismatch")
-        if (!identityFile.exists()) return DrillReport(id, false, "identity file missing")
-        val identities = AgeIdentity.parseFile(identityFile.readText())
+        if (!identity.exists()) return DrillReport(id, false, "identity file missing")
+        val identities = AgeIdentity.parseFile(identity.read())
         val restored = File(sandbox, "restore.db")
         file.inputStream().buffered().use { input ->
             restored.outputStream().buffered().use { output -> AgeV1.decrypt(identities, input, output) }
@@ -167,7 +174,7 @@ class DeskBackupService(
 
     override fun revealIdentity(): String {
         ensureKeys(System.currentTimeMillis())
-        return AgeIdentity.parseFile(identityFile.readText()).first().encode()
+        return AgeIdentity.parseFile(identity.read()).first().encode()
     }
 
     /** GFS: keep the newest backup of each of the newest 7 days, 4 ISO weeks and 6 months. */
@@ -248,7 +255,8 @@ class DeskBackupService(
         }, 0).value
 
     companion object {
-        const val IDENTITY_FILE = "backup-identity.txt"
+        /** Legacy plaintext identity file (pre-H1); migrated into [BackupIdentityStore.WRAPPED_FILE]. */
+        const val IDENTITY_FILE = BackupIdentityStore.PLAIN_FILE
         const val SETTINGS_FILE = "backup.json"
         const val KEEP_DAILY = 7
         const val KEEP_WEEKLY = 4

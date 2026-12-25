@@ -2,6 +2,7 @@ package com.vaultflow.desk.security
 
 import com.sun.jna.platform.win32.Crypt32Util
 import com.sun.jna.platform.win32.WinCrypt
+import com.vaultflow.shared.backup.BackupSecretWrapper
 import com.vaultflow.shared.store.DbKey
 import com.vaultflow.shared.store.DbKeyProvider
 import com.vaultflow.shared.store.DbKeyUnavailableException
@@ -30,6 +31,23 @@ internal object WindowsDpapi : SecretWrapper {
         Crypt32Util.cryptUnprotectData(blob, ENTROPY, WinCrypt.CRYPTPROTECT_UI_FORBIDDEN, null)
 
     val available: Boolean get() = System.getProperty("os.name").orEmpty().lowercase().contains("win")
+}
+
+/**
+ * H1: DPAPI (CurrentUser, UI forbidden) for the age backup identity, with its OWN entropy so a DB-key blob
+ * can never be unwrapped as an identity (or the reverse). Null on non-Windows (legacy plaintext file).
+ */
+internal object BackupIdentityDpapi : BackupSecretWrapper {
+    override val name: String = "Windows DPAPI (CurrentUser)"
+    private val ENTROPY = "VaultFlow/H1/backup-identity/v1".toByteArray(Charsets.UTF_8)
+
+    override fun wrap(plain: ByteArray): ByteArray =
+        Crypt32Util.cryptProtectData(plain, ENTROPY, WinCrypt.CRYPTPROTECT_UI_FORBIDDEN, "VaultFlow backup identity", null)
+
+    override fun unwrap(blob: ByteArray): ByteArray =
+        Crypt32Util.cryptUnprotectData(blob, ENTROPY, WinCrypt.CRYPTPROTECT_UI_FORBIDDEN, null)
+
+    fun orNull(): BackupSecretWrapper? = if (WindowsDpapi.available) this else null
 }
 
 /**

@@ -122,7 +122,7 @@ fun main(args: Array<String>) {
         appScope.launch { embedderControl.initialize() }
     }
     // Slice 10: offline voice (whisper.cpp subprocess + Windows SAPI; <profile>/voice.json). H2 safe mode: off.
-    val voice = if (safeMode) null else DeskVoice(profileDir, runtime, appScope, clock).also { it.start() }
+    val voice = if (safeMode) null else DeskVoice(profileDir, runtime, appScope, clock, lockState = security.lock.state).also { it.start() } // H1: no voice while locked
     val controller = DeskController(
         runtime = runtime,
         reminders = reminders,

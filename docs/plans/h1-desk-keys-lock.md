@@ -124,8 +124,8 @@ If you sign in only with a PIN or Windows Hello, choose "More choices → passwo
 ## Gaps (honest)
 - **Android Keystore / StrongBox wrapping and the Android biometric/device-credential lock are not built.** The phone still uses the dev passphrase (in git history). This needs a device; next H1-Android step.
 - **macOS Keychain:** not built. On non-Windows, Desk falls back to the dev passphrase and turns off the lock (no credential prompt exists there).
-- **Backup identity wrapping (age X25519, §2.4) is PARTIAL / not built.** 9b's `<profile>/backup-identity.txt` is still plaintext age-keygen format. DPAPI-wrapping it needs an injectable wrapper in `DeskBackupService` (shared has no JNA). It was deferred under the owner's time limit.
-- **Voice (Slice 10) is not gated by the lock.** Push-to-talk and SAPI spoken replies still work while Desk is locked: the main window, command bar, tray and overlay are redacted, but the voice path is not. This is PARTIAL. The next step is to make `DeskVoice` refuse to record or speak while `security.lock.isLocked`.
+- ~~**Backup identity wrapping (age X25519, §2.4) is PARTIAL / not built.**~~ DONE in `docs/plans/security-residuals.md` (2026-12-25): `BackupIdentityStore` + `BackupIdentityDpapi`, one-time crash-safe migration of `backup-identity.txt`. (Original note: 9b's `<profile>/backup-identity.txt` was plaintext age-keygen format.)
+- ~~**Voice (Slice 10) is not gated by the lock.**~~ DONE in `docs/plans/security-residuals.md` (2026-12-25): `VoiceSession(isLocked)` refuses to record / transcribe / commit / speak while locked, and `DeskVoice` drops any live run the moment `AppLock.state` leaves Unlocked; the hotkey push-to-talk thread is not started while locked.
 - **9b interaction (fixed during the merge with main @908a4fa):** `DeskBackupService` opened the live DB with the dev passphrase in the URL, so after the H1 rekey the nightly backup would have failed.
   - It now takes `dbKey: () -> DbKey` (default: the dev passphrase, so 9b's tests are unchanged) and uses `SqlCipherKeys`, so the key is not in the URL.
   - `deskNightWiring(..., dbKey = security::databaseKey)` is wired in `Main.kt`.

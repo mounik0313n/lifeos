@@ -308,7 +308,7 @@ class DbKeyMigrationTest {
         val driver = DesktopDbFactory(dir).createDriver("vaultflow.db", out.key)
         try {
             val db = VaultFlowDatabase(driver)
-            val backup = com.vaultflow.shared.backup.DeskBackupService(dir, dbFile, { db }, dbKey = { out.key })
+            val backup = com.vaultflow.shared.backup.DeskBackupService(dir, dbFile, { db }, dbKey = { out.key }, identityWrapper = FakeBlobWrapper())
             val info = backup.backup("2026-12-25", 1_766_565_300_000L)
             assertTrue(File(dir, "backups/${info.file}").length() > 0)
             val drill = backup.restoreDrill(info.id, 1_766_565_301_000L)

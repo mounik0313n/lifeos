@@ -2,6 +2,7 @@ package com.vaultflow.desk
 
 import com.sun.jna.Platform
 import com.sun.jna.platform.win32.User32
+import com.vaultflow.shared.security.LockState
 import com.vaultflow.shared.store.VaultFlowRuntime
 import com.vaultflow.shared.voice.AudioSource
 import com.vaultflow.shared.voice.SpeechToText
@@ -42,7 +43,11 @@ internal class DeskVoice(
     ttsOverride: TextToSpeech? = null,
     private val keyHeld: (Int) -> Boolean = ::asyncKeyDown,
     private val log: VoiceLog = VoiceLog { println(it) },
+    /** H1: app lock state; while not Unlocked push-to-talk / the voice tab never record or run. */
+    private val lockState: StateFlow<LockState>? = null,
 ) {
+    private val isLocked: () -> Boolean = { lockState?.value?.let { it !is LockState.Unlocked } ?: false }
+
     private val _settings = MutableStateFlow(VoiceSettingsStore.loadOrCreate(profileDir))
     val settings: StateFlow<VoiceSettings> = _settings.asStateFlow()
 
@@ -83,6 +88,7 @@ internal class DeskVoice(
         config = { _settings.value.config() },
         log = log,
         preflight = if (sttOverride != null) ({ null }) else ({ verifyFiles().takeUnless { it.ok }?.code }),
+        isLocked = isLocked,
     )
 
     val state: StateFlow<VoiceState> get() = session.state
@@ -92,6 +98,12 @@ internal class DeskVoice(
         val swept = WhisperCppStt.sweep(tmpDir)
         if (swept > 0) log.log("VF_VOICE swept_tmp=$swept")
         scope.launch { verifyFiles() }
+        // H1: the moment the app (auto-)locks, any recording / transcription / pending confirmation is dropped.
+        lockState?.let { flow ->
+            scope.launch {
+                flow.collect { if (it !is LockState.Unlocked) session.onLocked() }
+            }
+        }
     }
 
     suspend fun verifyFiles(): VoiceFilesStatus = verifier.ensure().also {
@@ -112,6 +124,10 @@ internal class DeskVoice(
 
     /** Mic button: hold-to-talk or toggle depending on settings. */
     fun micPressed() {
+        if (isLocked()) {
+            session.start(VoiceMode.PUSH_TO_TALK) // refused by the session: shows "VaultFlow is locked"
+            return
+        }
         if (_settings.value.micMode == VoiceSettings.MODE_PUSH) session.start(VoiceMode.PUSH_TO_TALK) else session.toggle()
     }
 
@@ -133,7 +149,7 @@ internal class DeskVoice(
      * opens the bar, as before. Runs on its own daemon thread (never on the hotkey pump).
      */
     fun onHotkeyPressed(virtualKey: Int) {
-        if (!Platform.isWindows()) return
+        if (!Platform.isWindows() || isLocked()) return
         val holdMs = _settings.value.holdToTalkMs
         Thread({
             val t0 = System.nanoTime()
