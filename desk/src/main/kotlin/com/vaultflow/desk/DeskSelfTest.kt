@@ -53,6 +53,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  * `guide` next-best-action, Ask routing (EN/TE/HI), overload fix queued, morning routine card + draft (GuideSelfTest.kt) ·
  * `rules` drift → SignalBus → rules engine: nudge + card, cooldown, budget, quiet hours, OTP drop (Slice 10, RulesSelfTest.kt) ·
  * `mcp` Local MCP server (direct + relay path) and the skill map on the real encrypted file DB (mcp/McpSelfTest.kt) ·
+ * `export` readable export to a temp folder: row counts, sensitive data out by default, no local_* (ExportSelfTest.kt) ·
+ * `money` synthetic UPI → ledger → Money summary, category fix + payee rule + undo, consent gate (ExportSelfTest.kt) ·
  */
 internal object DeskSelfTest {
     fun run(args: Array<String>): Int {
@@ -109,6 +111,8 @@ internal object DeskSelfTest {
                 PHASE_EVALS -> runEvalSelfTest(profileDir, db, args) // Slice 9c (EvalSelfTest.kt)
                 PHASE_GUARDIAN -> runGuardianSelfTest(profileDir, db, nodeId) // H2 (GuardianSelfTest.kt)
                 PHASE_GUIDE -> runGuideSelfTest(db, nodeId) // GUIDE (GuideSelfTest.kt)
+                PHASE_EXPORT -> runExportSelfTest(profileDir, db, nodeId) // Readable export (ExportSelfTest.kt)
+                PHASE_MONEY -> runMoneySelfTest(db, nodeId) // Money view (ExportSelfTest.kt)
                 8 -> runBlocking { deskPhase8(profileDir, nodeId) }
                 9 -> runBlocking { deskPhase9(db, nodeId) }
                 else -> {
@@ -138,6 +142,8 @@ internal object DeskSelfTest {
     private const val PHASE_LIFE = 111 // 108-110 already taken
     private const val PHASE_MCP = 112 // Local MCP + skill map (2026-12-26, mcp/McpSelfTest.kt)
     private const val PHASE_GUIDE = 113
+    private const val PHASE_EXPORT = 115
+    private const val PHASE_MONEY = 116
 
     /** Exit code for an unknown `--phase` name (distinct from a test FAIL = 1). */
     const val EXIT_UNKNOWN_PHASE = 2
@@ -157,6 +163,8 @@ internal object DeskSelfTest {
         "life" to PHASE_LIFE, // Life areas + Coach (LifeSelfTest.kt)
         "mcp" to PHASE_MCP, // Local MCP + skill map (2026-12-26)
         "guide" to PHASE_GUIDE, // GUIDE (GuideSelfTest.kt)
+        "export" to PHASE_EXPORT, // Readable export (ExportSelfTest.kt)
+        "money" to PHASE_MONEY, // Money view (ExportSelfTest.kt)
     )
 
     /** Every accepted non-numeric `--phase` value. */

@@ -97,6 +97,8 @@ class EventCodecTest {
         com.vaultflow.shared.events.HealthRecordUpdatedPayload(mapOf("label" to FieldChange(kotlinx.serialization.json.JsonPrimitive("a"), kotlinx.serialization.json.JsonPrimitive("b")))),
         // Slice 10
         com.vaultflow.shared.events.LedgerEntryRecordedPayload(1_798_000_000_000L, 25_000L, "debit", "Demo Shop", source = "upi.gpay", rawRef = "sig-1"),
+        com.vaultflow.shared.events.LedgerCategorizedPayload(before = null, after = "Food"), // Money view
+        com.vaultflow.shared.events.MoneySettingSetPayload(key = "budget:Food", before = null, after = "500000"), // Money view
         // Slice 9a
         com.vaultflow.shared.events.ClarifyRequestedPayload("item-1", "area", "Which area is this?", listOf("work", "home", "money")),
         com.vaultflow.shared.events.ClarifyResolvedPayload("item-1", "area", "work"),

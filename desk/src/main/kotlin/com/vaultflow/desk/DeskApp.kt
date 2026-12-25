@@ -26,6 +26,10 @@ import com.vaultflow.desk.security.SecurityPanel
 import com.vaultflow.desk.sync.DeskSyncService
 import com.vaultflow.desk.sync.SyncPanel
 import com.vaultflow.desk.sync.syncDestination
+import com.vaultflow.shared.export.ExportService
+import com.vaultflow.shared.money.MoneyController
+import com.vaultflow.shared.money.MoneyService
+import com.vaultflow.shared.money.moneyDestination
 import com.vaultflow.shared.security.LockState
 import com.vaultflow.shared.store.VaultFlowRuntime
 import com.vaultflow.shared.ui.LocalSensitiveOpenGate
@@ -74,6 +78,7 @@ internal fun ApplicationScope.DeskApp(
     security: DeskSecurity,
     profileDir: java.io.File,
     skills: com.vaultflow.shared.ui.SkillsController,
+    export: ExportService? = null,
     onQuit: () -> Unit,
 ) {
     var mainVisible by remember { mutableStateOf(true) }
@@ -131,6 +136,7 @@ internal fun ApplicationScope.DeskApp(
             add(takeoutDestination(TakeoutDeskModel(runtime, appScope, java.io.File(controller.state.value.settingsPath).absoluteFile.parentFile, notices))) // Offline Google bridge
             add(com.vaultflow.shared.ui.skillsDestination(skills)) // Skill map + guide (2026-12-26)
             add(com.vaultflow.desk.mcp.mcpDestination { com.vaultflow.desk.mcp.McpPanel(profileDir) }) // Local MCP (2026-12-26)
+            add(moneyDestination(MoneyController(runtime, { System.currentTimeMillis() }) { db, store -> MoneyService(db, store) })) // Money view
             add(
                 ExtraDestination(
                     nav = NavItem(DESK_RULES_ID, "Rules", VfIcons.Flag, group = "Desk"),
@@ -148,6 +154,7 @@ internal fun ApplicationScope.DeskApp(
                     subtitle = "App lock, sensitive re-auth and the encrypted database key",
                 ) { SecurityPanel(security) }, // H1
             )
+            if (export != null) add(exportDestination(export, security)) // Readable export
             if (voice != null) {
                 add(
                     ExtraDestination(

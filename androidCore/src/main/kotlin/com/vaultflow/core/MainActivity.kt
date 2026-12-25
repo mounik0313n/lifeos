@@ -51,6 +51,9 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    // Money view: More → Money (shared screen; reads the ledger the UPI SignalListener fills).
+    private val money by lazy { com.vaultflow.shared.money.MoneyController(runtime, { System.currentTimeMillis() }) { db, store -> com.vaultflow.shared.money.MoneyService(db, store) } }
+
     // Connectors: registers the calendar / Health Connect permission launchers (before STARTED).
     private val connectorPermissions = ConnectorPermissions(this) { app.connectorHub }
 
@@ -78,7 +81,7 @@ class MainActivity : ComponentActivity() {
             }
             VaultFlowApp(
                 state = state,
-                extraDestinations = listOf(dashboardDestination("phone-dash", null, "phone-life") { life }, lifeDestination("phone-life", null) { life }, com.vaultflow.shared.ui.skillsDestination(skills), healthDestination { HealthPanel(health) }), // More: Dashboard, Life, Skills, My health
+                extraDestinations = listOf(dashboardDestination("phone-dash", null, "phone-life") { life }, lifeDestination("phone-life", null) { life }, com.vaultflow.shared.ui.skillsDestination(skills), healthDestination { HealthPanel(health) }, com.vaultflow.shared.money.moneyDestination(money)), // More: Dashboard, Life, Skills, My health, Money
                 onIntent = { uiIntent -> intentHandler.handle(uiIntent) },
                 onInputFocused = {
                     val startNs = pendingTapStartNs

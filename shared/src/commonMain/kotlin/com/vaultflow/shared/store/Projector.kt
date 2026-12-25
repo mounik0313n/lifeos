@@ -42,6 +42,7 @@ import com.vaultflow.shared.events.PlanProposedPayload
 import com.vaultflow.shared.events.ReminderCancelledPayload
 import com.vaultflow.shared.events.ReminderFiredPayload
 import com.vaultflow.shared.events.ReminderScheduledPayload
+import com.vaultflow.shared.events.LedgerCategorizedPayload
 import com.vaultflow.shared.events.LedgerEntryRecordedPayload
 import com.vaultflow.shared.events.CoachCardDismissedPayload
 import com.vaultflow.shared.events.CoachCardIssuedPayload
@@ -61,8 +62,10 @@ import com.vaultflow.shared.events.MedicationUpdatedPayload
 import com.vaultflow.shared.events.WellbeingLimitSetPayload
 import com.vaultflow.shared.events.PersonCreatedPayload
 import com.vaultflow.shared.events.PersonDeletedPayload
+import com.vaultflow.shared.events.MoneySettingSetPayload
 import com.vaultflow.shared.events.SignalRecordedPayload
 import com.vaultflow.shared.events.SyncAckedPayload
+import com.vaultflow.shared.events.UndoablePayload
 import com.vaultflow.shared.events.ExternalRunRecordedPayload
 import com.vaultflow.shared.events.PlanDraftProposedPayload
 import com.vaultflow.shared.events.PlanDraftStatusPayload
@@ -100,6 +103,7 @@ class Projector(
     lifeQueries: LifeQueries, // Life areas + Coach (2026-12-25)
     peopleQueries: PeopleQueries, // Takeout bridge
     healthQueries: HealthQueries, // Health profile + companion
+    moneyQueries: MoneyQueries, // Money view
 ) {
     private val plan = PlanProjector(queries)
     private val goals = GoalsProjector(goalsQueries) // Slice 5a
@@ -113,6 +117,7 @@ class Projector(
     private val life = LifeProjector(lifeQueries) // Life areas + Coach
     private val people = PeopleProjector(peopleQueries) // Takeout bridge
     private val health = com.vaultflow.shared.health.HealthProjector(healthQueries) // Health profile + companion
+    private val money = com.vaultflow.shared.money.MoneyProjector(moneyQueries) // Money view
 
     fun apply(event: Event) {
         when (val payload = event.payload) {
@@ -194,6 +199,8 @@ class Projector(
             is LedgerEntryRecordedPayload -> ledger.apply(event.entityId.value, event.hlc, event.caps, payload) // Slice 10
             is PersonCreatedPayload -> people.applyCreated(event.entityId.value, event.hlc, event.caps, payload, isUndo = event.undoOf != null) // Takeout bridge
             is PersonDeletedPayload -> people.applyDeleted(event.entityId.value, event.hlc) // Takeout bridge
+            is LedgerCategorizedPayload -> money.applyCategorized(event.entityId.value, event.hlc, payload) // Money view
+            is MoneySettingSetPayload -> money.applySetting(event.hlc, payload) // Money view
             // Slice 5a goals / projects / habits / habit check-ins / block progress.
             is GoalCreatedPayload, is GoalDeletedPayload, is GoalUpdatedPayload,
             is ProjectCreatedPayload, is ProjectDeletedPayload, is ProjectUpdatedPayload,
@@ -239,6 +246,7 @@ class Projector(
         life.clear() // Life areas + Coach
         people.clear() // Takeout bridge
         health.clear() // Health profile + companion
+        money.clear() // Money view
         goals.clear()
         memory.clear() // Slice 9b
         queries.deleteAllCards()
@@ -272,6 +280,13 @@ class Projector(
 
     fun getHealthFieldValue(payload: com.vaultflow.shared.events.HealthEventPayload, entityId: String, field: String): JsonElement? =
         health.currentFieldValue(payload, entityId, field)
+
+    /** Money view: current override / setting value for the undo-conflict check. */
+    fun getMoneyFieldValue(payload: UndoablePayload, entityId: String): JsonElement? = when (payload) {
+        is LedgerCategorizedPayload -> money.currentCategory(entityId)
+        is MoneySettingSetPayload -> money.currentSetting(payload.key)
+        else -> null
+    }
 
     fun getMemoryArchived(target: String, entityId: String): Boolean = memory.currentArchived(target, entityId)
 

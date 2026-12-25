@@ -1,0 +1,46 @@
+-- Money view (product review pick #4): user corrections + settings over the synced `ledger` read model.
+-- Both tables are event-sourced (synced, rebuildable), LWW by HLC (fixed-width text, lexical == HLC order).
+
+-- Per-entry category chosen by the user (`ledger.categorized`). category NULL = override removed (undo).
+CREATE TABLE ledger_category_override (
+    ledger_id TEXT PRIMARY KEY NOT NULL,
+    category TEXT,
+    hlc TEXT NOT NULL
+);
+
+-- Money settings (`money.setting.set`): payee:<norm> -> category, budget:<Category> -> paise, planner_consent -> yes.
+-- value NULL = unset.
+CREATE TABLE money_settings (
+    key TEXT PRIMARY KEY NOT NULL,
+    value TEXT,
+    hlc TEXT NOT NULL
+);
+
+-- QUERIES (written only by MoneyProjector)
+upsertCategoryOverrideLww:
+INSERT INTO ledger_category_override(ledger_id, category, hlc) VALUES (?, ?, ?)
+ON CONFLICT(ledger_id) DO UPDATE SET category = excluded.category, hlc = excluded.hlc
+WHERE excluded.hlc > ledger_category_override.hlc;
+
+upsertMoneySettingLww:
+INSERT INTO money_settings(key, value, hlc) VALUES (?, ?, ?)
+ON CONFLICT(key) DO UPDATE SET value = excluded.value, hlc = excluded.hlc
+WHERE excluded.hlc > money_settings.hlc;
+
+selectCategoryOverride:
+SELECT category FROM ledger_category_override WHERE ledger_id = ?;
+
+selectAllCategoryOverrides:
+SELECT * FROM ledger_category_override WHERE category IS NOT NULL ORDER BY ledger_id ASC;
+
+selectMoneySetting:
+SELECT value FROM money_settings WHERE key = ?;
+
+selectAllMoneySettings:
+SELECT * FROM money_settings WHERE value IS NOT NULL ORDER BY key ASC;
+
+deleteAllCategoryOverrides:
+DELETE FROM ledger_category_override;
+
+deleteAllMoneySettings:
+DELETE FROM money_settings;

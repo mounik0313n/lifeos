@@ -21,6 +21,8 @@ import com.vaultflow.shared.guardian.ProbeRunner
 import com.vaultflow.shared.guardian.ServiceWatch
 import com.vaultflow.shared.guardian.WatchedBrainControl
 import com.vaultflow.shared.guardian.WatchedEmbedderControl
+import java.io.File
+import com.vaultflow.shared.export.ExportService
 import com.vaultflow.shared.store.DesktopDbFactory
 import com.vaultflow.shared.store.VaultFlowDatabase
 import com.vaultflow.shared.store.VaultFlowRuntime
@@ -202,7 +204,7 @@ fun main(args: Array<String>) {
     // ---- end H2 ----
 
     application {
-        DeskApp(runtime, controller, notices, voice, sync, appScope, security, profileDir, skills, onQuit = {
+        DeskApp(runtime, controller, notices, voice, sync, appScope, security, profileDir, skills, export = ExportService.forProfile(profileDir, File(profileDir, DESK_DB_FILE), security::databaseKey), onQuit = {
             sync.shutdown()
             voice?.shutdown()
             controller.shutdown()

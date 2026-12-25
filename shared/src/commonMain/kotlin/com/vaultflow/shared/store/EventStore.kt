@@ -13,6 +13,8 @@ import com.vaultflow.shared.events.EventHasher
 import com.vaultflow.shared.events.EventPayload
 import com.vaultflow.shared.events.FieldChange
 import com.vaultflow.shared.events.FieldUpdatePayload
+import com.vaultflow.shared.events.LedgerCategorizedPayload
+import com.vaultflow.shared.events.MoneySettingSetPayload
 import com.vaultflow.shared.events.HabitCheckinSetPayload
 import com.vaultflow.shared.events.FixedEventCreatedPayload
 import com.vaultflow.shared.events.FixedEventDeletedPayload
@@ -100,6 +102,7 @@ class EventStore(
         database.lifeQueries, // Life areas + Coach
         database.peopleQueries,
         database.healthQueries,
+        database.moneyQueries, // Money view
     )
     private val writerMutex = Mutex()
     private var clockJumpWarned = false
@@ -584,6 +587,7 @@ class EventStore(
             is RecordLedgerEntryCommand -> writeEvent(nowMs, ENTITY_LEDGER, cmd.entryId, actor, cmd.caps, null, sagaId, cmd.payload) // Slice 10
             is PeopleCommand -> writeEvent(nowMs, PeopleCommand.ENTITY_PERSON, cmd.entityId, actor, cmd.caps, null, sagaId, cmd.payload()) // Takeout bridge
             // Slice 5a: goals / projects / habits / habit check-ins / block progress.
+            is MoneyCommand -> writeEvent(nowMs, cmd.entity, cmd.entityId, actor, cmd.caps, null, sagaId, cmd.payload()) // Money view
             is GoalsCommand -> writeEvent(nowMs, cmd.entity, cmd.entityId, actor, cmd.caps, null, sagaId, cmd.payload())
             is LifeCommand -> writeEvent(nowMs, cmd.entity, cmd.entityId, actor, cmd.caps, null, sagaId, cmd.payload()) // Life areas + Coach
             is HealthCommand -> writeEvent(nowMs, cmd.entity, cmd.entityId, actor, cmd.caps, null, sagaId, cmd.payload()) // Health profile
@@ -632,6 +636,9 @@ class EventStore(
             is PlanDraftStatusPayload -> mapOf("status" to FieldChange(JsonPrimitive(payload.before), JsonPrimitive(payload.after)))
             is PlanDraftProposedPayload -> mapOf("status" to FieldChange(null, JsonPrimitive(PlanDraftProjector.STATUS_DRAFT)))
             is PlanDraftWithdrawnPayload -> mapOf("status" to FieldChange(null, JsonPrimitive(PlanDraftProjector.STATUS_WITHDRAWN)))
+            // Money view: undone only while the override / setting still holds this event's value.
+            is LedgerCategorizedPayload -> mapOf("category" to FieldChange(payload.before?.let(::JsonPrimitive), payload.after?.let(::JsonPrimitive)))
+            is MoneySettingSetPayload -> mapOf("value" to FieldChange(payload.before?.let(::JsonPrimitive), payload.after?.let(::JsonPrimitive)))
             else -> null
         }
         if (fieldChanges != null) {
@@ -643,6 +650,7 @@ class EventStore(
                     is HabitCheckinSetPayload -> JsonPrimitive(projector.getHabitCheckinDone(targetEvent.entityId.value))
                     is MemoryArchiveSetPayload -> JsonPrimitive(projector.getMemoryArchived(payload.target, targetEvent.entityId.value))
                     is WellbeingLimitSetPayload -> projector.getWellbeingLimit(payload.category)?.let(::JsonPrimitive) // Life areas
+                    is LedgerCategorizedPayload, is MoneySettingSetPayload -> projector.getMoneyFieldValue(payload, targetEvent.entityId.value) // Money view
                     is PlanDraftStatusPayload, is PlanDraftProposedPayload, is PlanDraftWithdrawnPayload ->
                         projector.getPlanDraftStatus(targetEvent.entityId.value)?.let(::JsonPrimitive)
                     else -> projector.getItemFieldValue(targetEvent.entityId.value, field)

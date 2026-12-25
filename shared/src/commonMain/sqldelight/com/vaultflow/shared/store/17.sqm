@@ -1,0 +1,12 @@
+-- Money view (schema v17 -> v18): synced `ledger_category_override` + `money_settings` read models. Additive only.
+CREATE TABLE IF NOT EXISTS ledger_category_override (
+    ledger_id TEXT PRIMARY KEY NOT NULL,
+    category TEXT,
+    hlc TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS money_settings (
+    key TEXT PRIMARY KEY NOT NULL,
+    value TEXT,
+    hlc TEXT NOT NULL
+);
