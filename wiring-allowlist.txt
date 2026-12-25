@@ -5,4 +5,3 @@
 #
 # Format: <ClassName> # <one-line justification>
 FakePlanner # Test-only LLM boundary fake (commonTest + Slice 6 tests); app roots use LlmPlanner or UnconfiguredPlanner, never FakePlanner.
-ConnectorService # Slice 10 phone connector ingest (UPI notification ? signal + ledger); its only producers are Android NotificationListener/pulls, deferred while the phone is disconnected (owner re-scope 2026-12-25). Tested in ConnectorsFlowE2ETest.

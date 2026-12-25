@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Long-press the CORE icon → "Pair with Desk" (own, non-exported PairActivity; started as this package). -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="pair_desk"
+        android:enabled="true"
+        android:icon="@drawable/ic_launcher"
+        android:shortcutShortLabel="@string/pair_short"
+        android:shortcutLongLabel="@string/pair_label">
+        <intent
+            android:action="com.vaultflow.core.action.PAIR"
+            android:targetPackage="com.vaultflow.core"
+            android:targetClass="com.vaultflow.core.PairActivity" />
+    </shortcut>
+</shortcuts>

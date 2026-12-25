@@ -50,6 +50,9 @@ No full `check --no-daemon --rerun-tasks` result is recorded for `6bd1266` (para
 
 ## Pending merge (lead will update)
 Not on `main` yet. Do not mark anything here DONE until it merges and the lead records the evidence.
+- **Phone completion** (`docs/plans/phone-completion.md`): shared §9 initiator + phone sync over LINK (host contract
+  test vs the real Desk responder PASS), LINK PipeService, QR pairing, UPI NotificationListener → rules, phone Guardian
+  + safe mode, Keystore-wrapped DB key with in-place rekey, harness section. Everything on the device is DEVICE-PENDING.
 - **UI redesign** (QA top-10 items 7–9: Plan opens at now + now line + capped Not-today, jargon removed, "+N more in Inbox", card height; possibly a `--phase ui` selftest).
 - **Security residuals:** llama-server binary hash pin + per-launch API key / no attach to foreign servers (T19/T20/T21); sync connection cap (T16); backup identity DPAPI wrapping; voice refuses to record/speak while locked.
 - **Night Mind F/H** (judge + eval gates wired into the DAG) **+ Desk installer** (MSI/packaging).

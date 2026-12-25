@@ -27,3 +27,9 @@ exported-component:com.vaultflow.core.DebugInspectReceiver
 
 # Glance widget tap callback launching internal MainActivity with EXTRA_OPEN_CAPTURE=true (no capture text):
 call:src/main/kotlin/com/vaultflow/core/CaptureWidget.kt:context.startActivity(intent)
+
+# Phone sync: package visibility for binding LINK's signature-protected PipeService (no <intent>/<provider> queries):
+queries-package:com.vaultflow.link
+
+# Debug-only sync / connector / guardian / key harness receiver for scripts/phone-test.ps1 (android.permission.DUMP; never in release):
+exported-component:com.vaultflow.core.DebugPhoneReceiver

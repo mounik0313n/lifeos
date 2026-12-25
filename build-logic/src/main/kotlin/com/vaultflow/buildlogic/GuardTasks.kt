@@ -117,8 +117,23 @@ abstract class VerifyNoOutboundIntentsTask : DefaultTask() {
         val manifestText = manifestFile.readText(Charsets.UTF_8)
         val androidNs = "http://schemas.android.com/apk/res/android"
 
+        // <queries> is forbidden except <package> entries explicitly allowlisted as `queries-package:<pkg>`
+        // (phone sync: CORE must see com.vaultflow.link to bind its signature-protected PipeService).
+        // Any <intent> / <provider> query (outbound-intent discovery) is always a violation.
         if (manifestText.contains("<queries")) {
-            violations.add("manifest: contains forbidden <queries> block")
+            val qdoc = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+                .newDocumentBuilder().parse(manifestFile)
+            val queries = qdoc.getElementsByTagName("queries")
+            for (i in 0 until queries.length) {
+                val children = queries.item(i).childNodes
+                for (j in 0 until children.length) {
+                    val child = children.item(j) as? Element ?: continue
+                    val pkg = child.getAttributeNS(androidNs, "name")
+                    if (child.tagName != "package" || "queries-package:$pkg" !in allowlist) {
+                        violations.add("manifest: contains forbidden <queries> entry <${child.tagName}> '$pkg'")
+                    }
+                }
+            }
         }
         if (manifestText.contains("android.intent.action.SENDTO")) {
             violations.add("manifest: contains forbidden android.intent.action.SENDTO")

@@ -9,4 +9,5 @@ android.permission.WAKE_LOCK # merged from androidx.work via Glance 1.2.0 (docum
 android.permission.ACCESS_NETWORK_STATE # merged from androidx.work via Glance 1.2.0; read-only connectivity state, useless without INTERNET
 android.permission.FOREGROUND_SERVICE # merged from androidx.work via Glance 1.2.0 (SystemForegroundService)
 ${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION # androidx.core signature-level permission for non-exported dynamic receivers
-android.permission.CAMERA # spec-approved for Slice 7 QR pairing via ZXing core (REVIEW_CHECKLIST Slice 7 traps); not yet declared on main
+android.permission.CAMERA # spec-approved for Slice 7 QR pairing via ZXing core (REVIEW_CHECKLIST Slice 7 traps); declared for phone pairing (PairActivity)
+com.vaultflow.link.permission.PIPE # phone sync: bind LINK's signature-only byte pipe (CORE itself stays without INTERNET)

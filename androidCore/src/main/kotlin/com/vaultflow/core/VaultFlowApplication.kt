@@ -35,6 +35,7 @@ open class VaultFlowApplication : Application() {
         private set
 
     private val engineDeferred = CompletableDeferred<ReminderEngine>()
+    private val compositionDeferred = CompletableDeferred<PhoneComposition>()
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Volatile
@@ -52,13 +53,14 @@ open class VaultFlowApplication : Application() {
         if (!um.isUserUnlocked) return false
         unlockedInitDone = true
 
+        val safeMode = PhoneStartGuard(this).beginStart() // H2: 2 unfinished starts in a row → safe mode
         val nodeId = loadOrCreateNodeId()
         val dbFactory = AndroidDbFactory(this)
         runtime = VaultFlowRuntime(
             nodeId = nodeId,
             ioDispatcher = Dispatchers.IO,
             clockNowMs = { System.currentTimeMillis() },
-            openDatabase = { VaultFlowDatabase(dbFactory.createDriver("vaultflow.db")) },
+            openDatabase = { VaultFlowDatabase(dbFactory.createDriver(DB_NAME, openKey().passphrase)) },
             appLabel = "CORE",
             deviceAffinity = "phone",
             onReminderScheduled = { reminderId, fireAtMs ->
@@ -86,6 +88,9 @@ open class VaultFlowApplication : Application() {
             reminderEngine = engine
             engineDeferred.complete(engine)
             reconcileAndRearm()
+            val composition = PhoneComposition(this@VaultFlowApplication, runtime, nodeId, engine, appScope, safeMode)
+            runCatching { composition.start() }
+            compositionDeferred.complete(composition)
         }
         return true
     }
@@ -116,6 +121,18 @@ open class VaultFlowApplication : Application() {
         return engineDeferred.await()
     }
 
+    /** Sync / connectors / rules / Guardian (built after the runtime and reminders are ready). */
+    suspend fun awaitComposition(): PhoneComposition {
+        ensureUnlockedInit()
+        return compositionDeferred.await()
+    }
+
+    private val dbKey = PhoneDbKey(this)
+
+    private fun openKey() = dbKey.open(DB_NAME)
+
+    fun keyStatusLine(): String = dbKey.statusLine()
+
     private fun loadOrCreateNodeId(): String {
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val existing = prefs.getString(KEY_NODE_ID, null)?.trim().orEmpty()
@@ -128,5 +145,6 @@ open class VaultFlowApplication : Application() {
     companion object {
         private const val PREFS_NAME = "vaultflow_device_local"
         private const val KEY_NODE_ID = "node_id"
+        private const val DB_NAME = "vaultflow.db"
     }
 }

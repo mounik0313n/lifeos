@@ -2,4 +2,9 @@
 <resources>
     <string name="capture_widget_label">VaultFlow Capture</string>
     <string name="capture_tile_label">Capture</string>
+    <string name="pair_label">Pair with Desk</string>
+    <string name="pair_short">Pair Desk</string>
+    <string name="sync_starting">Starting sync…</string>
+    <string name="pair_paste_hint">…or paste the Desk pairing code</string>
+    <string name="signal_listener_label">VaultFlow money tracker (UPI notifications)</string>
 </resources>

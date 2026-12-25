@@ -4,6 +4,19 @@
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Phone sync: Desk pairing QR scan (Camera2 + ZXing core only; frames never stored). -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <!-- Phone sync: bind LINK's byte pipe. Declared here too (same signing key) so install order never matters. -->
+    <permission
+        android:name="com.vaultflow.link.permission.PIPE"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="com.vaultflow.link.permission.PIPE" />
+
+    <!-- Package visibility for binding LINK's PipeService (only this package; guard-allowlisted). -->
+    <queries>
+        <package android:name="com.vaultflow.link" />
+    </queries>
 
     <application
         android:name=".VaultFlowApplication"
@@ -23,7 +36,26 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
+
+        <activity
+            android:name=".PairActivity"
+            android:exported="false"
+            android:label="@string/pair_label" />
+
+        <!-- §10 notifications connector (UPI). System-bound; the owner grants Notification access. -->
+        <service
+            android:name=".SignalListener"
+            android:exported="true"
+            android:label="@string/signal_listener_label"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
 
         <receiver
             android:name=".CaptureWidgetReceiver"
@@ -50,6 +82,10 @@
         <receiver
             android:name=".ReminderReceiver"
             android:directBootAware="true"
+            android:exported="false" />
+
+        <receiver
+            android:name=".GuardianWorker"
             android:exported="false" />
 
         <receiver

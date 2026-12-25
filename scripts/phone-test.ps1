@@ -8,6 +8,10 @@
 #>
 param(
     [switch]$SkipReboot,
+    # Phone completion (sync / connectors / Guardian / keys). DeskPairCode = the Desk Sync tab's text code
+    # (JSON) or a path to a file holding it; without it the pairing checks are MANUAL.
+    [string]$DeskPairCode = "",
+    [switch]$SkipPhoneCompletion,
     [string]$ResultsDir = "",
     [string]$JsonOut = ""
 )
@@ -524,6 +528,90 @@ try {
         foreach ($l in $leftover) { Write-Host "  LEFTOVER: id=$($l.Id) reqCode=$($l.ReqCode) ist=$($l.Ist)" -ForegroundColor Red }
     }
     Add-Result "Test reminder cleanup" ($(if ($leftover.Count -eq 0 -and $leftCodes.Count -eq 0) { "PASS" } else { "FAIL" })) "active_left=$($leftover.Count) alarm_codes_left=$($leftCodes.Count)"
+}
+
+# ======================================================================================
+# Phone completion checks (sync over LINK, UPI connector, Guardian, Keystore key).
+# Separate section on purpose (the UI agent appends widget checks elsewhere). Debug-only
+# receiver DebugPhoneReceiver (android.permission.DUMP); logs ids/counts/result kinds only.
+# ======================================================================================
+function Invoke-PhoneDebug($Action, $Extra, $Tag, $Pattern, $TimeoutSec = 25) {
+    adb logcat -c | Out-Null
+    $cmd = "am broadcast -a com.vaultflow.core.debug.$Action -p $Pkg $Extra"
+    adb shell $cmd | Out-Null
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    while ((Get-Date) -lt $deadline) {
+        $hit = (adb logcat -d -s "${Tag}:I" "${Tag}:W") | Select-String -Pattern $Pattern | Select-Object -Last 1
+        if ($hit) { return $hit.ToString() }
+        Start-Sleep -Milliseconds 700
+    }
+    return $null
+}
+
+if (-not $SkipPhoneCompletion) {
+    adb shell am start -n $MainActivity | Out-Null
+    Start-Sleep -Seconds 3
+
+    # K1. DB key is Keystore-wrapped (dev passphrase rekeyed in place, data kept).
+    $k1 = Invoke-PhoneDebug "KEY_STATUS" "" "VF_SECURITY" "KEY_STATUS"
+    $k1Ok = $k1 -match "status=(MIGRATED|ALREADY_MIGRATED|FRESH_RAW_KEY|RECOVERED_FROM_BACKUP)"
+    $evBefore = if ($k1 -match "events=(\d+)") { [int]$Matches[1] } else { -1 }
+    Add-Result "H1 Keystore DB key" ($(if ($k1Ok) { "PASS" } else { "FAIL" })) ($(if ($k1) { ($k1 -replace '.*KEY_STATUS ', '') } else { "no KEY_STATUS line" }))
+
+    # K2. Survives a process restart: second open must be ALREADY_MIGRATED with >= the same event count.
+    adb shell am force-stop $Pkg | Out-Null
+    adb shell am start -n $MainActivity | Out-Null
+    Start-Sleep -Seconds 4
+    $k2 = Invoke-PhoneDebug "KEY_STATUS" "" "VF_SECURITY" "KEY_STATUS"
+    $evAfter = if ($k2 -match "events=(\d+)") { [int]$Matches[1] } else { -1 }
+    $k2Ok = ($k2 -match "status=ALREADY_MIGRATED") -and ($evAfter -ge $evBefore) -and ($evAfter -ge 0)
+    Add-Result "H1 key survives restart (data kept)" ($(if ($k2Ok) { "PASS" } else { "FAIL" })) "events before=$evBefore after=$evAfter"
+
+    # G1. Guardian cycle on the phone (shared GuardianEngine, alarm-registry invariant + re-arm playbook).
+    $g1 = Invoke-PhoneDebug "GUARDIAN_RUN" "" "VF_GUARDIAN" "GUARDIAN_CYCLE"
+    $g1Ok = $g1 -and ($g1 -notmatch "=RED") -and ($g1 -notmatch "=FAIL")
+    Add-Result "H2 Guardian cycle (no RED)" ($(if ($g1Ok) { "PASS" } else { "FAIL" })) ($(if ($g1) { ($g1 -replace '.*GUARDIAN_CYCLE ', '') } else { "no GUARDIAN_CYCLE line" }))
+    $alarm = (adb shell dumpsys alarm | Select-String "com.vaultflow.core" | Select-String "GuardianWorker|ELAPSED") -join " "
+    Add-Result "H2 15-min Guardian alarm registered" ($(if ($alarm) { "PASS" } else { "MANUAL" })) ($(if ($alarm) { "inexact repeating alarm present" } else { "check: adb shell dumpsys alarm | findstr vaultflow" }))
+
+    # U1. Synthetic UPI debit (GPay package, synthetic text) -> ledger; U2. OTP dropped before storage.
+    $u1 = Invoke-PhoneDebug "UPI_INJECT" "--es pkg com.google.android.apps.nbu.paisa.user --es title 'Payment successful' --es text 'You paid Rs.1234.00 to SYNTHETIC SHOP'" "VF_CONNECTOR" "UPI_INJECT"
+    Add-Result "Slice 10 UPI debit -> ledger" ($(if ($u1 -match "result=Transaction") { "PASS" } else { "FAIL" })) ($(if ($u1) { ($u1 -replace '.*UPI_INJECT ', '') } else { "no UPI_INJECT line" }))
+    $u2 = Invoke-PhoneDebug "UPI_INJECT" "--es pkg com.google.android.apps.nbu.paisa.user --es title 'GPay' --es text '482913 is your OTP. Do not share it'" "VF_CONNECTOR" "UPI_INJECT"
+    Add-Result "Slice 10 OTP dropped before storage" ($(if ($u2 -match "result=DroppedSensitive") { "PASS" } else { "FAIL" })) ($(if ($u2) { ($u2 -replace '.*UPI_INJECT ', '') } else { "no UPI_INJECT line" }))
+    $u3 = Invoke-PhoneDebug "CONNECTOR_STATUS" "" "VF_CONNECTOR" "CONNECTOR_STATUS"
+    $u3Ok = ($u3 -match "upiSignals=([1-9]\d*)") -and ($u3 -match "droppedSensitive=([1-9]\d*)")
+    Add-Result "Slice 10 connector counters" ($(if ($u3Ok) { "PASS" } else { "FAIL" })) ($(if ($u3) { ($u3 -replace '.*CONNECTOR_STATUS ', '') } else { "no CONNECTOR_STATUS line" }))
+
+    # U4. Real NotificationListener path: grant access (debug device only), post from the shell package.
+    # The shell is NOT a payments app, so the expected result is IgnoredPackage (proves the listener is bound).
+    adb shell cmd notification allow_listener "$Pkg/$Pkg.SignalListener" | Out-Null
+    Start-Sleep -Seconds 2
+    adb logcat -c | Out-Null
+    adb shell "cmd notification post -S bigtext -t 'VF harness' vf_harness 'SYNTHETIC listener check'" | Out-Null
+    Start-Sleep -Seconds 4
+    $u4 = (adb logcat -d -s "VF_CONNECTOR:I") | Select-String "NOTIF result=" | Select-Object -Last 1
+    Add-Result "Slice 10 NotificationListener bound" ($(if ($u4 -match "IgnoredPackage") { "PASS" } else { "FAIL" })) ($(if ($u4) { $u4.ToString() -replace '.*NOTIF ', '' } else { "no NOTIF line (is Notification access granted?)" }))
+    adb shell cmd notification cancel vf_harness 2>$null | Out-Null
+
+    # S1. LINK installed with the same key + sync service up.
+    $s1 = Invoke-PhoneDebug "SYNC_STATUS" "" "VF_SYNC" "SYNC_STATUS"
+    Add-Result "Sync: LINK installed + service up" ($(if ($s1 -match "link=true") { "PASS" } else { "FAIL" })) ($(if ($s1) { ($s1 -replace '.*SYNC_STATUS ', '') } else { "no SYNC_STATUS line (install androidLink debug too)" }))
+
+    # S2/S3. Pair with Desk (owner: Desk Sync tab -> Sync on -> Pair, copy the text code) + round trip.
+    $code = $DeskPairCode
+    if ($code -and (Test-Path $code)) { $code = (Get-Content $code -Raw).Trim() }
+    if ($code) {
+        $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($code))
+        $s2 = Invoke-PhoneDebug "SYNC_PAIR" "--es code_b64 $b64" "VF_SYNC" "SYNC_PAIR=" 40
+        Add-Result "Sync: pair with Desk over LINK" ($(if ($s2 -match "SYNC_PAIR=PASS") { "PASS" } else { "FAIL" })) ($(if ($s2) { ($s2 -replace '.*SYNC_PAIR=', '') } else { "no SYNC_PAIR line" }))
+    } else {
+        Add-Result "Sync: pair with Desk over LINK" "MANUAL" "Desk: Sync tab -> on -> Pair. Phone: long-press CORE icon -> Pair with Desk -> scan QR. Or rerun with -DeskPairCode <code or file>"
+    }
+    $s3 = Invoke-PhoneDebug "SYNC_NOW" "" "VF_SYNC" "SYNC_NOW=" 60
+    $s3Ok = $s3 -match "SYNC_NOW=PASS sessions=[1-9]"
+    Add-Result "Sync: round trip phone <-> Desk" ($(if ($s3Ok) { "PASS" } elseif ($code) { "FAIL" } else { "MANUAL" })) ($(if ($s3) { ($s3 -replace '.*SYNC_NOW=', '') } else { "no SYNC_NOW line" }))
+    Add-Result "Sync: phone item visible on Desk" "MANUAL" "capture 'SYNTHETIC sync check' on the phone, Sync now, confirm it appears in the Desk Inbox (and a Desk capture on the phone)"
 }
 
 if ($JsonOut) {

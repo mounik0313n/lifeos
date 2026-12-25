@@ -1,0 +1,97 @@
+package com.vaultflow.core
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.util.Base64
+import android.util.Log
+import com.vaultflow.shared.connectors.ConnectorIds
+import com.vaultflow.shared.connectors.RawNotification
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
+
+/**
+ * DEBUG-ONLY harness hooks for `scripts/phone-test.ps1` (phone completion). Protected by
+ * `android.permission.DUMP` (adb shell only); lives in `src/debug`, so release never has it.
+ * Logs ONLY node ids, counts, result kinds and error classes: never codes, PSKs, keys or notification text.
+ *
+ *   SYNC_PAIR --es code_b64 <Base64(Desk pairing JSON)>   VF_SYNC SYNC_PAIR=PASS|FAIL
+ *   SYNC_NOW / SYNC_STATUS / SYNC_UNPAIR_ALL              VF_SYNC ...
+ *   UPI_INJECT --es pkg <pkg> --es title <t> --es text <x>  VF_CONNECTOR UPI_INJECT result=<kind> (synthetic text only)
+ *   CONNECTOR_STATUS                                       VF_CONNECTOR counters + ledger/signal counts
+ *   GUARDIAN_RUN                                           VF_GUARDIAN GUARDIAN_CYCLE ...
+ *   KEY_STATUS                                             VF_SECURITY KEY_STATUS ...
+ */
+class DebugPhoneReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val app = context.applicationContext as VaultFlowApplication
+        val action = intent.action?.substringAfterLast('.') ?: return
+        val pending = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                if (!app.ensureUnlockedInit()) {
+                    Log.w(TAG_SYNC, "$action=SKIPPED_LOCKED")
+                    return@launch
+                }
+                val c = withTimeout(20_000) { app.awaitComposition() }
+                when (action) {
+                    "SYNC_PAIR" -> {
+                        val code = intent.getStringExtra("code_b64")?.let { runCatching { String(Base64.decode(it, Base64.DEFAULT), Charsets.UTF_8) }.getOrNull() }
+                        if (code == null) {
+                            Log.i(TAG_SYNC, "SYNC_PAIR=FAIL reason=missing_or_bad_code_b64")
+                        } else {
+                            val r = c.sync.pairWithCode(code)
+                            Log.i(TAG_SYNC, if (r.isSuccess) "SYNC_PAIR=PASS peer=${r.getOrNull()}" else "SYNC_PAIR=FAIL reason=${r.exceptionOrNull()?.let { it::class.simpleName }}")
+                        }
+                    }
+                    "SYNC_NOW" -> {
+                        val rep = c.sync.syncNow("debug")
+                        val err = rep.note ?: rep.sessions.firstNotNullOfOrNull { it.error }
+                        Log.i(TAG_SYNC, "SYNC_NOW=${if (rep.ok) "PASS" else "FAIL"} sessions=${rep.sessions.size} sent=${rep.sessions.sumOf { it.sent }} received=${rep.sessions.sumOf { it.received }} err=${err?.substringBefore(':') ?: "-"}")
+                    }
+                    "SYNC_STATUS" -> {
+                        c.sync.start()
+                        Log.i(TAG_SYNC, "SYNC_STATUS ${c.sync.statusLine()} link=${c.pipes.linkInstalled()}")
+                    }
+                    "SYNC_UNPAIR_ALL" -> {
+                        c.sync.start()
+                        c.sync.unpairAll()
+                        Log.i(TAG_SYNC, "SYNC_UNPAIR_ALL=PASS ${c.sync.statusLine()}")
+                    }
+                    "UPI_INJECT" -> {
+                        val raw = RawNotification(
+                            pkg = intent.getStringExtra("pkg").orEmpty(),
+                            title = intent.getStringExtra("title"),
+                            text = intent.getStringExtra("text"),
+                            postedAt = System.currentTimeMillis(),
+                            key = "debug-" + System.nanoTime(),
+                        )
+                        val r = c.connectors.onNotification(raw)
+                        Log.i(TAG_CONN, "UPI_INJECT result=${r::class.simpleName}")
+                    }
+                    "CONNECTOR_STATUS" -> {
+                        val n = c.connectors.counters(ConnectorIds.NOTIFICATIONS)
+                        val db = c.runtime.awaitReady().database
+                        val upi = db.connectorsQueries.countSignalsOfKind("money.upi").executeAsOne()
+                        val ledger = db.connectorsQueries.sumLedgerBetween("debit", 0L, Long.MAX_VALUE).executeAsOne().n
+                        Log.i(TAG_CONN, "CONNECTOR_STATUS recorded=${n.recorded} droppedSensitive=${n.droppedSensitive} ignoredPackage=${n.ignoredPackage} notTransaction=${n.notTransaction} upiSignals=$upi ledgerDebits=$ledger")
+                    }
+                    "GUARDIAN_RUN" -> GuardianWorker.logReport(c.periodic("debug"))
+                    "KEY_STATUS" -> Log.i(TAG_SEC, "KEY_STATUS ${app.keyStatusLine()}")
+                }
+            } catch (e: Exception) {
+                Log.w(TAG_SYNC, "$action=FAIL reason=${e::class.simpleName}")
+            } finally {
+                pending.finish()
+            }
+        }
+    }
+
+    private companion object {
+        const val TAG_SYNC = "VF_SYNC"
+        const val TAG_CONN = "VF_CONNECTOR"
+        const val TAG_SEC = "VF_SECURITY"
+    }
+}

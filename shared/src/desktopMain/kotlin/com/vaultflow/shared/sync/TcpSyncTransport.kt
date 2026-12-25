@@ -24,18 +24,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import org.kotlincrypto.random.CryptoRand
 
-// encodeDefaults: the `kind` discriminators of PAIR / PAIR_OK / BUSY frames must be on the wire.
-private val syncJson = Json {
-    ignoreUnknownKeys = true
-    encodeDefaults = true
-}
+private val syncJson = syncWireJson
 
 /** Per-socket read timeout: a silent or stalled peer can never block sync (audit finding #18). */
 internal const val SYNC_SOCKET_TIMEOUT_MS = 30_000
@@ -94,40 +86,7 @@ class HandshakeBackoff(private val limits: SyncServerLimits, private val nowMs: 
     fun failures(ip: String): Int = byIp[ip]?.failures ?: 0
 }
 
-private val PROLOGUE = "vf-sync-v1".encodeToByteArray()
-
-/** First encrypted frame of a pairing session (initiator -> responder). Carries the new session PSK. */
-@Serializable
-data class SyncPairWire(
-    val kind: String = KIND,
-    val node: String,
-    val sessionPskHex: String,
-    val lanHint: String,
-) {
-    override fun toString(): String = "SyncPairWire(node=$node, lanHint=$lanHint)"
-
-    companion object {
-        const val KIND = "pair"
-    }
-}
-
-@Serializable
-data class SyncPairOkWire(val kind: String = KIND, val node: String) {
-    companion object {
-        const val KIND = "pair_ok"
-    }
-}
-
-/** Sent instead of HELLO when a session with this peer is already in flight. */
-@Serializable
-data class SyncBusyWire(val kind: String = KIND, val node: String) {
-    companion object {
-        const val KIND = "busy"
-    }
-}
-
-private fun isBusyFrame(text: String): Boolean =
-    runCatching { syncJson.parseToJsonElement(text).jsonObject["kind"]?.jsonPrimitive?.content == SyncBusyWire.KIND }.getOrDefault(false)
+private val PROLOGUE = SYNC_PROLOGUE
 
 /** What the responder decided to use for an initiator's static key. */
 sealed interface ResponderPsk {
@@ -426,9 +385,6 @@ class DesktopTcpSyncServer(
     }
 }
 
-/** Result of one client round: both ACKs + batch sizes. */
-data class TcpSyncRound(val peerAck: SyncMessage.Ack, val myAck: SyncMessage.Ack, val sent: Int, val received: Int)
-
 /** Slice 7 client with a fixed PSK (protocol tests). */
 class DesktopTcpSyncClient(
     private val localNode: String,
@@ -465,38 +421,32 @@ class TcpSyncPeerConnector(
 object TcpSyncPairing {
     suspend fun pair(localNode: String, keyring: SyncKeyring, payload: PairingQrPayload, myLanHint: String): String =
         withContext(Dispatchers.IO) {
-            require(payload.nodeId != localNode) { "this is this device's own pairing code" }
-            require(NodeId.isValid(payload.nodeId)) { "bad node id in pairing code" }
-            if (keyring.isPaired(payload.nodeId)) throw IllegalStateException("already paired with ${payload.nodeId}; unpair first")
+            SyncInitiator.checkPairable(localNode, keyring, payload)
             val (host, port) = parseLanHint(payload.lanHint)
-            val sessionPsk = SyncKeyring.randomPsk()
             Socket().use { socket ->
                 socket.connect(InetSocketAddress(host, port), SYNC_SOCKET_TIMEOUT_MS)
                 socket.soTimeout = SYNC_SOCKET_TIMEOUT_MS
-                val inp = DataInputStream(socket.getInputStream())
-                val out = DataOutputStream(socket.getOutputStream())
-                val t = initiatorHandshake(inp, out, keyring.staticKey(), SyncSession.hexToBytes(payload.pskHex))
-                val peerPubHex = SyncSession.bytesToHex(t.remoteStaticPublicKey)
-                if (!peerPubHex.equals(payload.pubkeyHex, ignoreCase = true)) throw SecurityException("peer key differs from pairing code")
-                send(t, out, syncJson.encodeToString(SyncPairWire(node = localNode, sessionPskHex = SyncSession.bytesToHex(sessionPsk), lanHint = myLanHint)))
-                val ok = syncJson.decodeFromString<SyncPairOkWire>(recv(t, inp))
-                if (ok.kind != SyncPairOkWire.KIND || ok.node != payload.nodeId) throw SecurityException("pairing not confirmed")
+                asJavaSecurity { SyncInitiator.pair(SocketFrameChannel(socket), localNode, keyring, payload, myLanHint) }
             }
-            keyring.storePairedPeer(payload.nodeId, payload.pubkeyHex, sessionPsk, payload.lanHint)
-            payload.nodeId
         }
 }
 
-/** "a.b.c.d:port" (IPv4 literal only, never a hostname: no DNS). */
-fun parseLanHint(lanHint: String): Pair<String, Int> {
-    val host = lanHint.substringBeforeLast(':', "")
-    val port = lanHint.substringAfterLast(':', "").toIntOrNull()
-    require(host.isNotEmpty() && port != null && port in 1..65535) { "bad lan_hint" }
-    require(IPV4.matches(host)) { "lan_hint must be an IPv4 address" }
-    return host to port
+/** [SyncFrameChannel] over a blocking TCP socket (same framing the responder reads). */
+class SocketFrameChannel(socket: Socket) : SyncFrameChannel {
+    private val inp = DataInputStream(socket.getInputStream())
+    private val out = DataOutputStream(socket.getOutputStream())
+
+    override suspend fun writeFrame(data: ByteArray) = writeFrame(out, data)
+
+    override suspend fun readFrame(maxLen: Int): ByteArray = readFrame(inp, maxLen)
 }
 
-private val IPV4 = Regex("""^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$""")
+/** Keeps the Desk's public contract: pinning / auth failures surface as java.lang.SecurityException. */
+private inline fun <T> asJavaSecurity(block: () -> T): T = try {
+    block()
+} catch (e: SyncSecurityException) {
+    throw SecurityException(e.message, e)
+}
 
 private suspend fun tcpSyncRound(
     host: String,
@@ -509,52 +459,8 @@ private suspend fun tcpSyncRound(
     Socket().use { socket ->
         socket.connect(InetSocketAddress(host, port), SYNC_SOCKET_TIMEOUT_MS)
         socket.soTimeout = SYNC_SOCKET_TIMEOUT_MS
-        val inp = DataInputStream(socket.getInputStream())
-        val out = DataOutputStream(socket.getOutputStream())
-        val t = initiatorHandshake(inp, out, staticKey, psk)
-        val peerPubHex = SyncSession.bytesToHex(t.remoteStaticPublicKey)
-        if (!session.isPinned(peerNode, peerPubHex)) {
-            throw SecurityException("Pinned peer public key mismatch!")
-        }
-
-        // Real peer cursor (was "pending", which made the peer resend from seq 0 forever).
-        val myHello = session.createHello(peerNode)
-        send(t, out, syncJson.encodeToString(SyncHelloWire(myHello.node, myHello.lastAckHlc, myHello.lastAckSeq)))
-        val helloText = recv(t, inp)
-        if (isBusyFrame(helloText)) throw SyncPeerBusyException()
-        val peerHello = syncJson.decodeFromString<SyncHelloWire>(helloText)
-        if (peerHello.node != peerNode) throw SecurityException("Peer node differs from pinned node")
-        val myPush = session.buildPush(SyncMessage.Hello(peerHello.node, peerHello.lastAckHlc, peerHello.lastAckSeq))
-        send(t, out, syncJson.encodeToString(myPush.toWire()))
-        val peerAck = syncJson.decodeFromString<SyncAckWire>(recv(t, inp))
-        val peerPush = syncJson.decodeFromString<SyncPushWire>(recv(t, inp)).toDomain()
-        if (peerPush.fromNode != peerNode) throw SecurityException("PUSH node differs from pinned node")
-        val myAck = session.receivePush(peerPush, peerPubkey = peerPubHex)
-        send(t, out, syncJson.encodeToString(SyncAckWire(myAck.fromNode, myAck.forNode, myAck.maxHlcApplied, myAck.maxSeqApplied, myAck.heldCount, myAck.quarantined)))
-        return TcpSyncRound(
-            peerAck = SyncMessage.Ack(peerAck.fromNode, peerAck.forNode, peerAck.maxHlcApplied, peerAck.maxSeqApplied, peerAck.heldCount, peerAck.quarantined),
-            myAck = myAck,
-            sent = myPush.events.size,
-            received = peerPush.events.size,
-        )
+        return asJavaSecurity { SyncInitiator.syncRound(SocketFrameChannel(socket), peerNode, staticKey, psk, session) }
     }
-}
-
-private fun initiatorHandshake(inp: DataInputStream, out: DataOutputStream, staticKey: NoiseKeyPair, psk: ByteArray): NoiseTransport {
-    val crypto = platformNoiseCrypto()
-    val ePriv = ByteArray(32).also { CryptoRand.nextBytes(it) }
-    val init = NoiseXXpsk3Handshake(
-        crypto = crypto,
-        initiator = true,
-        prologue = PROLOGUE,
-        localStatic = staticKey,
-        localEphemeral = NoiseKeyPair(ePriv, crypto.x25519PublicKey(ePriv)),
-        psk = psk,
-    )
-    writeFrame(out, init.writeMessage(ByteArray(0)))
-    init.readMessage(readFrame(inp))
-    writeFrame(out, init.writeMessage(ByteArray(0)))
-    return init.split()
 }
 
 private fun send(t: NoiseTransport, out: DataOutputStream, text: String) =
@@ -569,10 +475,7 @@ private fun writeFrame(out: DataOutputStream, data: ByteArray) {
     out.flush()
 }
 
-/** Largest pre-handshake frame the responder accepts (Noise XXpsk3 messages 1 and 3 are < 200 bytes). */
-internal const val MAX_HANDSHAKE_FRAME = 4_096
-
-private fun readFrame(inp: DataInputStream, maxLen: Int = 16_777_216): ByteArray {
+private fun readFrame(inp: DataInputStream, maxLen: Int = MAX_SYNC_FRAME): ByteArray {
     val len = inp.readInt()
     require(len in 0..maxLen) { "Invalid sync frame length: $len" }
     val buf = ByteArray(len)

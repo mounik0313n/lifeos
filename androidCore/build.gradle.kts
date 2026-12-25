@@ -20,4 +20,6 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.glance.appwidget)
+    // Phone sync: QR decode for Desk pairing (ZXing core only: pure Java, no ML Kit / Play services; pinned since 7b).
+    implementation(libs.zxing.core)
 }

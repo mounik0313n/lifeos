@@ -3,10 +3,17 @@
 
     <!-- ONLY androidLink holds INTERNET permission; androidCore remains air-gapped. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Android 17 (targetSdk 37) local network protection: LAN sockets may need this runtime permission (DEVICE-PENDING). -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
 
     <permission
         android:name="com.vaultflow.link.permission.PIPE"
         android:protectionLevel="signature" />
+
+    <!-- Package visibility (Android 11+): verify the calling CORE package's signing certificate on every call. -->
+    <queries>
+        <package android:name="com.vaultflow.core" />
+    </queries>
 
     <application
         android:allowBackup="false"

@@ -13,8 +13,11 @@ class AndroidDbFactory(
         System.loadLibrary("sqlcipher")
     }
 
-    override fun createDriver(dbName: String, passphrase: String): SqlDriver {
-        val factory = SupportOpenHelperFactory(passphrase.encodeToByteArray())
+    override fun createDriver(dbName: String, passphrase: String): SqlDriver = createDriver(dbName, passphrase.encodeToByteArray())
+
+    /** H1: [passphraseBytes] is the dev passphrase or the raw-key form `x'<hex>'` from [AndroidDbKeyMigration]. */
+    fun createDriver(dbName: String, passphraseBytes: ByteArray): SqlDriver {
+        val factory = SupportOpenHelperFactory(passphraseBytes)
         // AndroidSqliteDriver delegates schema versioning to SupportSQLiteOpenHelper
         // using VaultFlowDatabase.Schema.version (PRAGMA user_version):
         // onCreate runs only when version == 0; onUpgrade runs when oldVersion < newVersion.
