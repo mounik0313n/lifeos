@@ -12,6 +12,20 @@ import com.vaultflow.shared.events.FieldChange
 import com.vaultflow.shared.events.FixedEventCreatedPayload
 import com.vaultflow.shared.events.FixedEventDeletedPayload
 import com.vaultflow.shared.events.FixedEventSnapshot
+import com.vaultflow.shared.events.GoalCreatedPayload
+import com.vaultflow.shared.events.GoalDeletedPayload
+import com.vaultflow.shared.events.GoalSnapshot
+import com.vaultflow.shared.events.GoalUpdatedPayload
+import com.vaultflow.shared.events.HabitCheckinSetPayload
+import com.vaultflow.shared.events.HabitCreatedPayload
+import com.vaultflow.shared.events.HabitDeletedPayload
+import com.vaultflow.shared.events.HabitSnapshot
+import com.vaultflow.shared.events.HabitUpdatedPayload
+import com.vaultflow.shared.events.PlanBlockProgressPayload
+import com.vaultflow.shared.events.ProjectCreatedPayload
+import com.vaultflow.shared.events.ProjectDeletedPayload
+import com.vaultflow.shared.events.ProjectSnapshot
+import com.vaultflow.shared.events.ProjectUpdatedPayload
 import com.vaultflow.shared.events.ItemCreatedPayload
 import com.vaultflow.shared.events.ItemDeletedPayload
 import com.vaultflow.shared.events.ItemSnapshot
@@ -59,6 +73,18 @@ class EventCodecTest {
         FixedEventCreatedPayload(FixedEventSnapshot("Standup", 1_798_000_000_000L, 1_798_000_900_000L)),
         FixedEventDeletedPayload(FixedEventSnapshot("Standup", 1_798_000_000_000L, 1_798_000_900_000L)),
         CheckinRecordedPayload(kind = "energy", value = 4, at = 1_798_000_000_000L),
+        // Slice 5a
+        GoalCreatedPayload(GoalSnapshot("Ship v1", area = "work", metric = "slices", target = "10", period = "Q1")),
+        GoalDeletedPayload(GoalSnapshot("Ship v1")),
+        GoalUpdatedPayload(mapOf("status" to FieldChange(JsonPrimitive("active"), JsonPrimitive("archived")))),
+        ProjectCreatedPayload(ProjectSnapshot("Planner", goalId = "g-1", area = "work", deadline = 1_798_000_000_000L)),
+        ProjectDeletedPayload(ProjectSnapshot("Planner")),
+        ProjectUpdatedPayload(mapOf("goalId" to FieldChange(null, JsonPrimitive("g-1")))),
+        HabitCreatedPayload(HabitSnapshot("Read", schedule = "mon,wed,fri", target = "20 pages", durationMin = 20)),
+        HabitDeletedPayload(HabitSnapshot("Read")),
+        HabitUpdatedPayload(mapOf("durationMin" to FieldChange(JsonPrimitive(20L), JsonPrimitive(30L)))),
+        HabitCheckinSetPayload(habitId = "h-1", day = "2026-12-25", before = false, after = true),
+        PlanBlockProgressPayload(mapOf("status" to FieldChange(JsonPrimitive("planned"), JsonPrimitive("started")))),
     )
 
     @Test

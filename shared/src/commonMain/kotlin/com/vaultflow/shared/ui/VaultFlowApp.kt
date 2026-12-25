@@ -102,6 +102,8 @@ fun VaultFlowApp(
                 val displayed = if (state.selectedTab == VaultFlowTab.NOW) state.nowItems else state.inboxItems
                 if (state.selectedTab == VaultFlowTab.PLAN) {
                     PlanTab(state.plan, onIntent)
+                } else if (state.selectedTab == VaultFlowTab.GOALS) {
+                    GoalsTab(state.goals, onIntent) // Slice 5a
                 } else if (displayed.isEmpty()) {
                     Text(
                         text = if (state.selectedTab == VaultFlowTab.NOW) {
@@ -113,12 +115,18 @@ fun VaultFlowApp(
                         modifier = Modifier.padding(top = 16.dp),
                     )
                 } else {
+                    state.goals.message?.let { msg ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
+                            TextButton(onClick = { onIntent(GoalsIntent.DismissGoalsMessage) }) { Text("OK") }
+                        }
+                    }
                     LazyColumn(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
                         items(displayed, key = { it.id }) { item ->
-                            ItemCard(item)
+                            TaskItemCard(item, state.goals.projects, onIntent) // Slice 5a: done / edit
                         }
                     }
                 }
@@ -162,6 +170,12 @@ private fun HeaderRow(state: VaultFlowUiState, onIntent: (VaultFlowIntent) -> Un
                 Text(
                     text = "Inbox (${state.inboxItems.size})",
                     fontWeight = if (state.selectedTab == VaultFlowTab.INBOX) FontWeight.Bold else FontWeight.Normal,
+                )
+            }
+            TextButton(onClick = { onIntent(VaultFlowIntent.SelectTab(VaultFlowTab.GOALS)) }) {
+                Text(
+                    text = "Goals",
+                    fontWeight = if (state.selectedTab == VaultFlowTab.GOALS) FontWeight.Bold else FontWeight.Normal,
                 )
             }
         }
@@ -234,42 +248,6 @@ private fun CardsStrip(cards: List<CardUiModel>, onDismiss: (String) -> Unit) {
                     TextButton(onClick = { onDismiss(c.id) }) {
                         Text("Dismiss")
                     }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ItemCard(item: ItemUiModel) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Text(
-                text = item.title,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-            )
-            Spacer(Modifier.height(4.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = item.kind.uppercase(),
-                    style = MaterialTheme.typography.labelSmall,
-                )
-                Text(
-                    text = "caps:${item.caps.joinToString(",") { it.tag }}",
-                    style = MaterialTheme.typography.labelSmall,
-                )
-                item.dueAt?.let { due ->
-                    Text(
-                        text = if (item.hasReminder) "\uD83D\uDD14 ${IstFormatter.formatShort(due)}" else IstFormatter.formatShort(due),
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                }
-                if (item.isPending) {
-                    Text(
-                        text = "QUEUED",
-                        style = MaterialTheme.typography.labelSmall,
-                    )
                 }
             }
         }

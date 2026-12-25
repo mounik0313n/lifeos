@@ -70,7 +70,7 @@ class VaultFlowIntentHandler(
             }
             is VaultFlowIntent.DeleteFixedEvent -> scope.launch { runtime.deleteFixedEvent(intent.fixedEventId) }
             is VaultFlowIntent.LogEnergy -> scope.launch { runtime.logEnergy(intent.value) }
-            is VaultFlowIntent.UndoPlanChange -> scope.launch { runtime.undoPlanChange(intent.prompt.eventId) }
+            is VaultFlowIntent.UndoPlanChange -> scope.launch { runtime.undoPlanPrompt(intent.prompt) }
             VaultFlowIntent.DismissPlanUndo -> {
                 runtime.updateUi { it.copy(plan = it.plan.copy(undo = null)) }
                 null
@@ -79,6 +79,7 @@ class VaultFlowIntentHandler(
                 runtime.showPlanMessage(null)
                 null
             }
+            is GoalsIntent -> handleGoalsIntent(runtime, scope, intent) // Slice 5a
         }
     }
 

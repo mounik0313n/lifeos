@@ -4,7 +4,8 @@
     1. .\gradlew.bat check --no-daemon --rerun-tasks (host tests, guards, lint)
     2. scripts/phone-test.ps1 (phone harness, QS tile, 3 battery modes, widget, screenshots)
     3. Desk --selftest against a temp profile (phase 1 write + quit, phase 2 relaunch + verify,
-       phase 3 plan + lock, phase 4 relaunch + verify locked block)
+       phase 3 plan + lock, phase 4 relaunch + verify locked block,
+       phase 5 goal -> project -> linked task + habit -> plan, phase 6 relaunch + verify)
     4. Two-device LAN sync test hook (SKIP until Slice 7)
 
 .USAGE
@@ -48,6 +49,11 @@ try {
     .\gradlew.bat :desk:run --no-daemon --args="--selftest --profile `"$tmpProfile`" --phase 4"
     $p4Ok = ($LASTEXITCODE -eq 0)
     Add-Row "Desk" "selftest plan: capture -> plan -> lock -> reopen" ($(if ($p3Ok -and $p4Ok) { "PASS" } else { "FAIL" })) "p3=$p3Ok p4=$p4Ok"
+    .\gradlew.bat :desk:run --no-daemon --args="--selftest --profile `"$tmpProfile`" --phase 5"
+    $p5Ok = ($LASTEXITCODE -eq 0)
+    .\gradlew.bat :desk:run --no-daemon --args="--selftest --profile `"$tmpProfile`" --phase 6"
+    $p6Ok = ($LASTEXITCODE -eq 0)
+    Add-Row "Desk" "selftest goals: goal -> project -> linked task + habit -> plan -> reopen" ($(if ($p5Ok -and $p6Ok) { "PASS" } else { "FAIL" })) "p5=$p5Ok p6=$p6Ok"
     $dbExists = Test-Path (Join-Path $tmpProfile "vaultflow.db")
     $repoDbs = Get-ChildItem -Recurse -Filter "*.db" -File | Where-Object { $_.FullName -notmatch '\\build\\' }
     $noRepoWrites = ($repoDbs.Count -eq 0)

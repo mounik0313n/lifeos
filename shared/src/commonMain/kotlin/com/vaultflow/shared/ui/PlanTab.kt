@@ -92,7 +92,7 @@ fun PlanTab(plan: PlanUiState, onIntent: (VaultFlowIntent) -> Unit) {
             Text("Everything open fits today.", style = MaterialTheme.typography.bodySmall)
         } else {
             for (n in plan.notToday) {
-                Text("• ${n.title.ifEmpty { n.itemId }}: ${PlanMessages.notTodayReason(n.reason)}", style = MaterialTheme.typography.bodySmall)
+                    Text("• ${n.title.ifEmpty { n.itemId }}: ${PlanMessages.notTodayReason(n.reason)}", style = MaterialTheme.typography.bodySmall)
             }
         }
         Spacer(Modifier.height(24.dp))
@@ -153,9 +153,16 @@ private fun SelectedBlockBar(block: PlanBlockUiModel, onIntent: (VaultFlowIntent
     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         Text(
             "${block.title} · ${IstFormatter.formatTime(block.startAt)}–${IstFormatter.formatTime(block.endAt)}" +
-                if (block.locked) " · locked" else "",
+                (if (block.locked) " · locked" else "") + blockTags(block),
             style = MaterialTheme.typography.bodyMedium,
         )
+        // Slice 5a: Start / Done / Skip (re-plans on > 50 % overrun or a second skip).
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val open = block.status == "planned" || block.status == "started"
+            if (block.status == "planned") OutlinedButton(onClick = { onIntent(GoalsIntent.StartBlock(block.id)) }) { Text("Start") }
+            if (open) Button(onClick = { onIntent(GoalsIntent.DoneBlock(block.id)) }) { Text("Done") }
+            if (open) OutlinedButton(onClick = { onIntent(GoalsIntent.SkipBlock(block.id)) }) { Text("Skip") }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { onIntent(VaultFlowIntent.NudgeBlock(block.id, -PlanTimelineMath.GRID_MIN)) }) { Text("−15") }
             OutlinedButton(onClick = { onIntent(VaultFlowIntent.NudgeBlock(block.id, PlanTimelineMath.GRID_MIN)) }) { Text("+15") }
@@ -219,7 +226,7 @@ private fun Timeline(
                         .padding(start = LABEL_WIDTH_DP.dp)
                         .fillMaxWidth()
                         .height((dur * DP_PER_MIN).dp)
-                        .background(MaterialTheme.colorScheme.primaryContainer)
+                        .background(blockColor(b))
                         .border(if (selected) 2.dp else 1.dp, MaterialTheme.colorScheme.primary)
                         .clickable { onSelectBlock(b.id) }
                         .pointerInput(b.id, b.startAt) {
@@ -241,11 +248,31 @@ private fun Timeline(
                 ) {
                     Text(
                         text = (if (b.locked) "\uD83D\uDD12 " else "") + b.title.ifEmpty { "(untitled)" } +
-                            " · ${IstFormatter.formatTime(b.startAt)}–${IstFormatter.formatTime(b.endAt)}",
+                            " · ${IstFormatter.formatTime(b.startAt)}–${IstFormatter.formatTime(b.endAt)}" + blockTags(b),
                         style = MaterialTheme.typography.labelMedium,
                     )
                 }
             }
         }
     }
+}
+
+/** Slice 5a labels: habit, overdue, progress, skip count. */
+internal fun blockTags(b: PlanBlockUiModel): String = buildString {
+    if (b.kind == "habit") append(" · habit")
+    if (b.overdue) append(" · OVERDUE")
+    when (b.status) {
+        "started" -> append(" · ▶ started")
+        "done" -> append(" · ✓ done")
+        "skipped" -> append(" · skipped")
+    }
+    if (b.skips > 0 && b.status != "skipped") append(" · skipped ${b.skips}×")
+}
+
+@Composable
+private fun blockColor(b: PlanBlockUiModel) = when {
+    b.status == "done" || b.status == "skipped" -> MaterialTheme.colorScheme.surfaceVariant
+    b.overdue -> MaterialTheme.colorScheme.errorContainer
+    b.kind == "habit" -> MaterialTheme.colorScheme.secondaryContainer
+    else -> MaterialTheme.colorScheme.primaryContainer
 }

@@ -17,6 +17,13 @@ object PlanMessages {
         "energy_out_of_range" -> "Energy must be 1 to 5."
         "undo_conflict" -> "Can't undo: that block was changed again since."
         "undo_refused" -> "That change can't be undone."
+        // Slice 5a block Start / Done / Skip.
+        "block_already_started" -> "That block is already started."
+        "block_already_done" -> "That block is already done."
+        "block_already_skipped" -> "That block is already skipped. Re-plan to place it again."
+        "conflict" -> "Couldn't save: that changed on another device. Try again."
+        "replanned_overrun" -> "You ran more than 50% over, so the rest of today was re-planned."
+        "replanned_skipped_twice" -> "Skipped twice: moved to Not today and the rest of today was re-planned."
         else -> "Couldn't do that ($code)."
     }
 
@@ -24,6 +31,7 @@ object PlanMessages {
         "no_capacity" -> "no free time left today"
         "energy_mismatch" -> "needs more energy than you have in the free slots"
         "deadline_missed" -> "can't finish before its deadline"
+        "skipped_twice" -> "skipped twice today"
         else -> reason
     }
 }
