@@ -227,14 +227,29 @@ SELECT * FROM reminders ORDER BY id ASC;
 selectActiveReminders:
 SELECT * FROM reminders WHERE cancelled = 0 ORDER BY id ASC;
 
--- Excludes placeholder reminders (created by ReminderFired before ReminderScheduled:
--- fire_at = 0 and no "fireAt" key in field_hlc), cancelled rows, past rows, and wrong device.
+-- Future reminders eligible for OS alarm arming on this device.
+-- Excludes placeholder rows (created by ReminderFired before ReminderScheduled:
+-- fire_at = 0 and no "fireAt" key in field_hlc), cancelled rows, past/missed rows
+-- (handled by selectMissedReminders during rearmAll), and wrong device_affinity.
 selectArmableReminders:
 SELECT * FROM reminders
 WHERE cancelled = 0
   AND device_affinity = ?
   AND fire_at > ?
   AND field_hlc LIKE '%"fireAt"%'
+ORDER BY fire_at ASC, id ASC;
+
+-- Missed reminders whose scheduled fire_at passed while not fired and not cancelled.
+-- Handled once on rearmAll (boot, app start, time/tz change): post missed notification,
+-- record ReminderFired, and advance recurring series to first occurrence > now.
+selectMissedReminders:
+SELECT * FROM reminders
+WHERE cancelled = 0
+  AND device_affinity = ?
+  AND fire_at > 0
+  AND fire_at <= ?
+  AND field_hlc LIKE '%"fireAt"%'
+  AND (last_fired IS NULL OR last_fired < fire_at)
 ORDER BY fire_at ASC, id ASC;
 
 upsertReminder:

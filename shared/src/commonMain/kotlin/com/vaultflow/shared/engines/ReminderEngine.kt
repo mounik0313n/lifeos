@@ -24,9 +24,10 @@ data class ReminderInvariantResult(
 /**
  * Device-affinity-aware reminder engine (ARCHITECTURE §7).
  * - Never arms placeholder reminders (`selectArmableReminders`).
+ * - Handles missed reminders once on `rearmAll()` (`selectMissedReminders`).
+ * - Advances recurring series from the **scheduled `fire_at` anchor**, never from `firedAt`.
+ * - Snooze creates a separate one-shot reminder so the recurring series never drifts.
  * - Falls back to inexact alarms + writes `local_warnings` row if `canScheduleExactAlarms()` is false.
- * - Uses deterministic FNV-1a request codes so re-arming is idempotent.
- * - Armed state lives exclusively in device-local `local_alarm_registry`.
  */
 class ReminderEngine(
     private val database: VaultFlowDatabase,
@@ -34,6 +35,7 @@ class ReminderEngine(
     private val scheduler: PlatformAlarmScheduler,
     private val deviceAffinity: String = "phone",
     private val clockNowMs: () -> Long,
+    private val onMissedReminder: ((reminderId: String, scheduledFireAtMs: Long) -> Unit)? = null,
 ) {
     private val queries = database.vaultFlowQueries
 
@@ -74,11 +76,45 @@ class ReminderEngine(
         )
     }
 
-    fun rearmAll(nowMs: Long = clockNowMs()) {
+    suspend fun rearmAll(nowMs: Long = clockNowMs()) {
+        // 1. Process missed reminders whose fire_at passed while not fired & not cancelled.
+        val missed = queries.selectMissedReminders(deviceAffinity, nowMs).executeAsList()
+        for (rem in missed) {
+            val scheduledAnchor = rem.fire_at
+            eventStore.append(
+                commands = listOf(Command.RecordReminderFired(Id(rem.id), nowMs)),
+                actor = Actor.SYSTEM,
+            )
+            queries.deleteLocalAlarmById(rem.id)
+            onMissedReminder?.invoke(rem.id, scheduledAnchor)
+            val rrule = rem.rrule
+            if (rrule != null && rem.cancelled == 0L) {
+                val nextMs = Rrule.nextOccurrence(rrule, anchorMs = scheduledAnchor, nowMs = nowMs)
+                if (nextMs != null) {
+                    eventStore.append(
+                        commands = listOf(
+                            Command.ScheduleReminder(
+                                reminderId = Id(rem.id),
+                                snapshot = ReminderSnapshot(
+                                    itemId = rem.item_id,
+                                    fireAt = nextMs,
+                                    rrule = rrule,
+                                    channel = rem.channel,
+                                    deviceAffinity = rem.device_affinity,
+                                    lastFired = nowMs,
+                                ),
+                            ),
+                        ),
+                        actor = Actor.SYSTEM,
+                    )
+                }
+            }
+        }
+
+        // 2. Reconcile OS alarms with future armable reminders for this device's affinity.
         val armable = queries.selectArmableReminders(deviceAffinity, nowMs).executeAsList()
         val armableIds = armable.map { it.id }.toSet()
 
-        // Cancel stale OS alarms that are no longer armable.
         val existing = queries.selectAllLocalAlarms().executeAsList()
         for (row in existing) {
             if (row.reminder_id !in armableIds) {
@@ -87,7 +123,6 @@ class ReminderEngine(
             }
         }
 
-        // Arm all future valid reminders for this device's affinity.
         for (rem in armable) {
             armSingle(reminderId = rem.id, fireAtMs = rem.fire_at, alarmClock = true)
         }
@@ -104,15 +139,17 @@ class ReminderEngine(
     }
 
     suspend fun onFired(reminderId: String, firedAtMs: Long = clockNowMs()) {
+        val rem = queries.selectReminderById(reminderId).executeAsOneOrNull()
+        val scheduledAnchor = rem?.fire_at ?: firedAtMs
         eventStore.append(
             commands = listOf(Command.RecordReminderFired(Id(reminderId), firedAtMs)),
             actor = Actor.SYSTEM,
         )
         queries.deleteLocalAlarmById(reminderId)
-        val rem = queries.selectReminderById(reminderId).executeAsOneOrNull() ?: return
-        val rrule = rem.rrule
-        if (rrule != null && rem.cancelled == 0L) {
-            val nextMs = Rrule.nextOccurrence(rrule, firedAtMs)
+        val rrule = rem?.rrule
+        if (rem != null && rrule != null && rem.cancelled == 0L) {
+            // Compute next occurrence strictly from the SCHEDULED fire_at anchor, not firedAtMs.
+            val nextMs = Rrule.nextOccurrence(rrule, anchorMs = scheduledAnchor, nowMs = firedAtMs)
             if (nextMs != null) {
                 eventStore.append(
                     commands = listOf(
@@ -124,6 +161,7 @@ class ReminderEngine(
                                 rrule = rrule,
                                 channel = rem.channel,
                                 deviceAffinity = rem.device_affinity,
+                                lastFired = firedAtMs,
                             ),
                         ),
                     ),
@@ -158,8 +196,35 @@ class ReminderEngine(
         queries.deleteLocalAlarmById(reminderId)
     }
 
-    suspend fun snooze10m(reminderId: String, nowMs: Long = clockNowMs()) {
-        reschedule(reminderId, nowMs + 10L * 60L * 1000L)
+    /**
+     * Snoozes by creating a **separate one-shot reminder** at `nowMs + 10m` so any
+     * recurring series remains anchored to its scheduled `fire_at`.
+     * Returns the new one-shot reminder ID.
+     */
+    suspend fun snooze10m(reminderId: String, nowMs: Long = clockNowMs()): String {
+        val rem = queries.selectReminderById(reminderId).executeAsOneOrNull()
+        val snoozeId = Id.uuidv7(nowMs)
+        val fireAt = nowMs + 10L * 60L * 1000L
+        val affinity = rem?.device_affinity ?: deviceAffinity
+        eventStore.append(
+            commands = listOf(
+                Command.ScheduleReminder(
+                    reminderId = snoozeId,
+                    snapshot = ReminderSnapshot(
+                        itemId = rem?.item_id,
+                        fireAt = fireAt,
+                        rrule = null, // one-shot
+                        channel = rem?.channel ?: "notification",
+                        deviceAffinity = affinity,
+                    ),
+                ),
+            ),
+            actor = Actor.USER,
+        )
+        if (affinity == deviceAffinity) {
+            armSingle(snoozeId.value, fireAt)
+        }
+        return snoozeId.value
     }
 
     suspend fun reschedule(reminderId: String, newFireAtMs: Long) {

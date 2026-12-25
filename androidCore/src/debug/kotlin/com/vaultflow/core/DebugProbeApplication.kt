@@ -1,5 +1,6 @@
 package com.vaultflow.core
 
+import android.os.StrictMode
 import android.util.Log
 import app.cash.sqldelight.db.SqlDriver
 import com.vaultflow.shared.store.AndroidDbFactory
@@ -14,6 +15,13 @@ import kotlinx.coroutines.runBlocking
  */
 class DebugProbeApplication : VaultFlowApplication() {
     override fun onCreate() {
+        StrictMode.setThreadPolicy(
+            StrictMode.ThreadPolicy.Builder()
+                .detectDiskReads()
+                .detectDiskWrites()
+                .penaltyLog()
+                .build(),
+        )
         super.onCreate()
         Thread({ runProbe() }, "vf-db-probe").apply {
             isDaemon = true

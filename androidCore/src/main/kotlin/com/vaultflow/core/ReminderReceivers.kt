@@ -76,6 +76,34 @@ class ReminderReceiver : BroadcastReceiver() {
         const val ACTION_FIRE = "com.vaultflow.core.REMINDER_FIRE"
         const val EXTRA_REMINDER_ID = "reminder_id"
         const val CHANNEL_ID = "vaultflow_reminders"
+
+        fun postMissedNotification(context: Context, reminderId: String, scheduledFireAtMs: Long) {
+            val mgr = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "VaultFlow Reminders",
+                NotificationManager.IMPORTANCE_HIGH,
+            )
+            mgr.createNotificationChannel(channel)
+
+            val code = ReminderEngine.stableRequestCode(reminderId)
+            val openPi = PendingIntent.getActivity(
+                context,
+                code,
+                Intent(context, MainActivity::class.java),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val timeLabel = com.vaultflow.shared.ui.IstFormatter.formatShort(scheduledFireAtMs)
+            val notif = NotificationCompat.Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_launcher)
+                .setContentTitle("Missed VaultFlow reminder")
+                .setContentText("Was due $timeLabel")
+                .setContentIntent(openPi)
+                .setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .build()
+            mgr.notify(code, notif)
+        }
     }
 }
 

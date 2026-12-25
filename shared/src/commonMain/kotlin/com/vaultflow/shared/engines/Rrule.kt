@@ -1,23 +1,27 @@
 package com.vaultflow.shared.engines
 
 import com.vaultflow.shared.model.IstTime
-import kotlin.time.Instant
 import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.DayOfWeek
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.UtcOffset
 import kotlinx.datetime.plus
 import kotlinx.datetime.toInstant
-import kotlinx.datetime.toLocalDateTime
 
 /**
- * Minimal deterministic RRULE calculator in `Asia/Kolkata`.
- * Supports `FREQ=DAILY`, `FREQ=WEEKLY`, and `FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR`.
+ * Deterministic RRULE calculator in `Asia/Kolkata`.
+ * Always computes the next occurrence from the **scheduled `anchorMs` (series anchor)**
+ * — never from `firedAt` — and skips forward to the first occurrence strictly `> nowMs`.
  */
 object Rrule {
     val IST: UtcOffset = IstTime.OFFSET
 
-    fun nextOccurrence(rrule: String, fromMs: Long, offset: UtcOffset = IST): Long? {
+    fun nextOccurrence(
+        rrule: String,
+        anchorMs: Long,
+        nowMs: Long,
+        offset: UtcOffset = IST,
+    ): Long? {
         val parts = rrule.uppercase()
             .split(";")
             .mapNotNull { seg ->
@@ -27,31 +31,46 @@ object Rrule {
             .toMap()
 
         val freq = parts["FREQ"] ?: return null
-        val local = IstTime.toLocalDateTime(fromMs)
+        val anchorLocal = IstTime.toLocalDateTime(anchorMs)
         val byDay = parts["BYDAY"]
             ?.split(",")
             ?.mapNotNull { tokenToDayOfWeek(it.trim()) }
             ?.toSet()
             .orEmpty()
 
+        var candidateDate = anchorLocal.date
+        val anchorTime = anchorLocal.time
+
         return when (freq) {
-            "DAILY" -> LocalDateTime(local.date.plus(DatePeriod(days = 1)), local.time)
-                .toInstant(offset)
-                .toEpochMilliseconds()
+            "DAILY" -> {
+                var safety = 0
+                while (safety < 4000) {
+                    candidateDate = candidateDate.plus(DatePeriod(days = 1))
+                    val ms = LocalDateTime(candidateDate, anchorTime).toInstant(offset).toEpochMilliseconds()
+                    if (ms > nowMs) return ms
+                    safety++
+                }
+                null
+            }
             "WEEKLY" -> {
                 if (byDay.isEmpty()) {
-                    LocalDateTime(local.date.plus(DatePeriod(days = 7)), local.time)
-                        .toInstant(offset)
-                        .toEpochMilliseconds()
+                    var safety = 0
+                    while (safety < 600) {
+                        candidateDate = candidateDate.plus(DatePeriod(days = 7))
+                        val ms = LocalDateTime(candidateDate, anchorTime).toInstant(offset).toEpochMilliseconds()
+                        if (ms > nowMs) return ms
+                        safety++
+                    }
+                    null
                 } else {
-                    var candidate = local.date
-                    repeat(8) {
-                        candidate = candidate.plus(DatePeriod(days = 1))
-                        if (candidate.dayOfWeek in byDay) {
-                            return LocalDateTime(candidate, local.time)
-                                .toInstant(offset)
-                                .toEpochMilliseconds()
+                    var safety = 0
+                    while (safety < 4000) {
+                        candidateDate = candidateDate.plus(DatePeriod(days = 1))
+                        if (candidateDate.dayOfWeek in byDay) {
+                            val ms = LocalDateTime(candidateDate, anchorTime).toInstant(offset).toEpochMilliseconds()
+                            if (ms > nowMs) return ms
                         }
+                        safety++
                     }
                     null
                 }

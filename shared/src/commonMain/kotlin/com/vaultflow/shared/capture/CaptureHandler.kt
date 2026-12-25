@@ -1,6 +1,7 @@
 package com.vaultflow.shared.capture
 
 import com.vaultflow.shared.events.ItemSnapshot
+import com.vaultflow.shared.events.ReminderSnapshot
 import com.vaultflow.shared.model.Actor
 import com.vaultflow.shared.model.CapSource
 import com.vaultflow.shared.model.Id
@@ -16,16 +17,23 @@ data class CaptureResult(
     val kind: String,
     val dueAt: Long?,
     val hasExplicitTime: Boolean,
+    val scheduledReminderId: Id? = null,
+    val scheduledFireAt: Long? = null,
 )
 
 /**
  * Deterministic rule-based capture handler (never waits on any AI).
- * Emits `RecordCapture` (irreversible) + `CreateItem` (undoable) in one atomic transaction.
+ * Emits `RecordCapture` (irreversible) + `CreateItem` (undoable) — and when `hasExplicitTime`
+ * is true with a future `dueAt` (or date-only if configured), also `ScheduleReminder` in the
+ * SAME atomic `EventStore.append()` batch (ARCHITECTURE §4 step 6).
  */
 class CaptureHandler(
     private val eventStore: EventStore,
     private val dateParser: DateParser = DateParser(),
     private val clockNowMs: () -> Long,
+    private val deviceAffinity: String = "phone",
+    private val autoCreateReminderForExplicitTime: Boolean = true,
+    private val autoCreateReminderForDateOnly: Boolean = false,
 ) {
     suspend fun capture(
         raw: String,
@@ -37,49 +45,70 @@ class CaptureHandler(
     ): CaptureResult {
         val nowMs = clockNowMs()
         val (cleanTitle, parsed) = dateParser.parseAndStrip(raw, nowMs)
-        val kind = classifyKind(raw, parsed != null)
+        val dueAt = parsed?.epochMs
+        val hasExplicitTime = parsed?.hasExplicitTime ?: false
+        val shouldScheduleReminder = dueAt != null && dueAt > nowMs && (
+            (hasExplicitTime && autoCreateReminderForExplicitTime) ||
+                (!hasExplicitTime && autoCreateReminderForDateOnly)
+            )
+        val reminderId = if (shouldScheduleReminder) Id.uuidv7(nowMs) else null
+        val kind = classifyKind(raw, shouldScheduleReminder)
+
         val snapshot = ItemSnapshot(
             kind = kind,
             title = cleanTitle,
             body = if (cleanTitle != raw.trim()) raw.trim() else "",
-            dueAt = parsed?.epochMs,
+            dueAt = dueAt,
         )
 
-        val outcomes = eventStore.append(
-            commands = listOf(
-                Command.RecordCapture(
-                    captureId = captureId,
-                    raw = raw,
-                    source = source,
-                    caps = caps,
-                ),
-                Command.CreateItem(
-                    itemId = itemId,
-                    snapshot = snapshot,
-                    caps = caps,
-                ),
+        val commands = mutableListOf<Command>(
+            Command.RecordCapture(
+                captureId = captureId,
+                raw = raw,
+                source = source,
+                caps = caps,
             ),
-            actor = actor,
+            Command.CreateItem(
+                itemId = itemId,
+                snapshot = snapshot,
+                caps = caps,
+            ),
         )
+        if (reminderId != null && dueAt != null) {
+            commands.add(
+                Command.ScheduleReminder(
+                    reminderId = reminderId,
+                    snapshot = ReminderSnapshot(
+                        itemId = itemId.value,
+                        fireAt = dueAt,
+                        deviceAffinity = deviceAffinity,
+                    ),
+                    caps = caps,
+                ),
+            )
+        }
 
-        val created = outcomes.last() as AppendOutcome.Applied
+        val outcomes = eventStore.append(commands = commands, actor = actor)
+        val created = outcomes[1] as AppendOutcome.Applied
         return CaptureResult(
             captureId = captureId,
             itemId = itemId,
             createdEventId = created.event.id,
             title = cleanTitle,
             kind = kind,
-            dueAt = parsed?.epochMs,
-            hasExplicitTime = parsed?.hasExplicitTime ?: false,
+            dueAt = dueAt,
+            hasExplicitTime = hasExplicitTime,
+            scheduledReminderId = reminderId,
+            scheduledFireAt = if (reminderId != null) dueAt else null,
         )
     }
 
-    private fun classifyKind(raw: String, hasDate: Boolean): String {
+    private fun classifyKind(raw: String, hasReminder: Boolean): String {
         val lower = raw.trim().lowercase()
         return when {
             lower.startsWith("note:") || lower.startsWith("idea:") -> "note"
             lower.startsWith("remind ") || lower.startsWith("reminder:") -> "reminder"
-            hasDate -> "task"
+            hasReminder -> "task"
             else -> "task"
         }
     }
@@ -98,7 +127,6 @@ object LaunchIntentSanitizer {
     fun shouldOpenCapture(
         action: String?,
         openCaptureFlag: Boolean,
-        @Suppress("UNUSED_PARAMETER") hasTextExtra: Boolean,
     ): Boolean {
         if (action == "android.intent.action.SEND" || action == "android.intent.action.SENDTO") {
             return false

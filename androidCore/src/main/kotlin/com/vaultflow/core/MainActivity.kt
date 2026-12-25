@@ -65,9 +65,8 @@ class MainActivity : ComponentActivity() {
     private fun handleLaunchIntent(intent: Intent?, mode: String) {
         if (intent == null) return
         val openFlag = intent.getBooleanExtra(LaunchIntentSanitizer.EXTRA_OPEN_CAPTURE, false)
-        val hasTextExtra = intent.hasExtra(Intent.EXTRA_TEXT)
         // Strict security gate: incoming text extras are ALWAYS ignored.
-        if (LaunchIntentSanitizer.shouldOpenCapture(intent.action, openFlag, hasTextExtra)) {
+        if (LaunchIntentSanitizer.shouldOpenCapture(intent.action, openFlag)) {
             val tapStart = intent.getLongExtra(LaunchIntentSanitizer.EXTRA_TAP_START_NS, 0L)
             pendingTapStartNs = if (tapStart > 0L) tapStart else SystemClock.elapsedRealtimeNanos()
             pendingTapSource = intent.getStringExtra(LaunchIntentSanitizer.EXTRA_SOURCE) ?: "shortcut"

@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 sealed interface DbState {
     data object Opening : DbState
@@ -36,6 +37,7 @@ data class PendingCapture(
     val title: String,
     val kind: String,
     val dueAt: Long?,
+    val hasExplicitTime: Boolean,
     val source: String,
     val caps: List<CapSource>,
     val capturedAtMs: Long,
@@ -51,8 +53,11 @@ data class CaptureHandle(
 
 /**
  * Owns the single encrypted DB connection (opened ONCE off the main thread on [ioDispatcher]),
- * the `EventStore`, and the non-blocking in-memory capture queue so capture never waits on DB open
- * or on any AI.
+ * the `EventStore`, and the thread-safe capture queue.
+ * - Single [stateMutex] guards ready check, enqueue, flush loop, `pendingQueue`,
+ *   `persistedEventIdsByItem`, `inFlightCaptures`, and `cancelled` flags.
+ * - Every DB read/write (`refreshState`, `dismissCard`, `capture`, `undo`) runs on [ioDispatcher].
+ * - Undo during flush awaits the in-flight persist deferred and appends `Command.Undo`.
  */
 class VaultFlowRuntime(
     private val nodeId: String,
@@ -61,14 +66,21 @@ class VaultFlowRuntime(
     private val openDatabase: suspend () -> VaultFlowDatabase,
     private val appLabel: String = "CORE",
     private val dateParser: DateParser = DateParser(),
+    private val deviceAffinity: String = "phone",
+    private val onReminderScheduled: ((reminderId: String, fireAtMs: Long) -> Unit)? = null,
     private val onItemEmitted: ((itemId: String, source: String) -> Unit)? = null,
+    private val beforePersistHook: (suspend () -> Unit)? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val readyDeferred = CompletableDeferred<DbState.Ready>()
-    private val queueMutex = Mutex()
+    private val stateMutex = Mutex()
     private val pendingQueue = mutableListOf<PendingCapture>()
     private val persistedEventIdsByItem = mutableMapOf<String, Id>()
+    private val inFlightCaptures = mutableMapOf<String, CompletableDeferred<Id?>>()
+    private var readyState: DbState.Ready? = null
+    private var captureHandler: CaptureHandler? = null
     private var started = false
+    private var flushing = false
 
     private val _dbState = MutableStateFlow<DbState>(DbState.Opening)
     val dbState: StateFlow<DbState> = _dbState.asStateFlow()
@@ -76,12 +88,15 @@ class VaultFlowRuntime(
     private val _uiState = MutableStateFlow(VaultFlowUiState(appLabel = appLabel))
     val uiState: StateFlow<VaultFlowUiState> = _uiState.asStateFlow()
 
-    private var captureHandler: CaptureHandler? = null
-
     fun start() {
-        if (started) return
-        started = true
         scope.launch {
+            val shouldStart = stateMutex.withLock {
+                if (started) false else {
+                    started = true
+                    true
+                }
+            }
+            if (!shouldStart) return@launch
             try {
                 val db = openDatabase()
                 val store = EventStore(
@@ -90,12 +105,21 @@ class VaultFlowRuntime(
                     clockNowMs = clockNowMs,
                     ioDispatcher = ioDispatcher,
                 )
-                captureHandler = CaptureHandler(store, dateParser, clockNowMs)
+                val handler = CaptureHandler(
+                    eventStore = store,
+                    dateParser = dateParser,
+                    clockNowMs = clockNowMs,
+                    deviceAffinity = deviceAffinity,
+                )
                 val ready = DbState.Ready(db, store)
+                stateMutex.withLock {
+                    readyState = ready
+                    captureHandler = handler
+                }
                 _dbState.value = ready
                 readyDeferred.complete(ready)
                 flushPending()
-                refreshState()
+                refreshStateAwait()
             } catch (t: Throwable) {
                 _dbState.value = DbState.Failed(t.message ?: t::class.simpleName ?: "DB open failed")
                 _uiState.update { it.copy(dbError = t.message ?: "DB open failed") }
@@ -105,14 +129,10 @@ class VaultFlowRuntime(
 
     suspend fun awaitReady(): DbState.Ready = readyDeferred.await()
 
-    fun pendingCount(): Int = pendingQueue.count { !it.cancelled }
+    suspend fun pendingCount(): Int = stateMutex.withLock { pendingQueue.count { !it.cancelled } }
 
     fun snapshotItems(): List<ItemUiModel> = _uiState.value.inboxItems
 
-    /**
-     * Submits a capture immediately without waiting for DB open or any AI.
-     * Assigns `itemId` at capture time so queued and persisted rows never duplicate.
-     */
     suspend fun submitCapture(
         raw: String,
         source: String = "app",
@@ -130,89 +150,167 @@ class VaultFlowRuntime(
             title = cleanTitle,
             kind = if (trimmed.lowercase().startsWith("note:")) "note" else "task",
             dueAt = parsed?.epochMs,
+            hasExplicitTime = parsed?.hasExplicitTime ?: false,
             source = source,
             caps = caps,
             capturedAtMs = nowMs,
         )
 
-        val currentReady = _dbState.value as? DbState.Ready
-        if (currentReady == null || captureHandler == null) {
-            queueMutex.withLock {
+        val handlerOrNull: CaptureHandler? = stateMutex.withLock {
+            val h = captureHandler
+            if (h == null || flushing || pendingQueue.isNotEmpty()) {
                 pendingQueue.add(pending)
+                null
+            } else {
+                h
             }
-            refreshState()
+        }
+
+        if (handlerOrNull == null) {
+            refreshStateAwait()
             onItemEmitted?.invoke(itemId.value, source)
+            // If DB became ready right before enqueue, kick off flush loop cleanly.
+            val canFlush = stateMutex.withLock { captureHandler != null && !flushing }
+            if (canFlush) {
+                scope.launch { flushPending() }
+            }
             return CaptureHandle(captureId = captureId, itemId = itemId, isQueued = true)
         }
 
-        val result = checkNotNull(captureHandler).capture(
-            raw = trimmed,
-            source = source,
-            captureId = captureId,
-            itemId = itemId,
-            caps = caps,
-        )
-        persistedEventIdsByItem[itemId.value] = result.createdEventId
-        refreshState()
-        onItemEmitted?.invoke(itemId.value, source)
-        return CaptureHandle(
-            captureId = captureId,
-            itemId = itemId,
-            createdEventId = result.createdEventId,
-            isQueued = false,
-        )
-    }
-
-    suspend fun flushPending() {
-        val handler = captureHandler ?: return
-        val toFlush = queueMutex.withLock {
-            val active = pendingQueue.filter { !it.cancelled }
-            pendingQueue.clear()
-            active
-        }
-        for (p in toFlush) {
-            val res = handler.capture(
-                raw = p.raw,
-                source = p.source,
-                captureId = p.captureId,
-                itemId = p.itemId,
-                caps = p.caps,
+        val deferred = CompletableDeferred<Id?>()
+        stateMutex.withLock { inFlightCaptures[itemId.value] = deferred }
+        return try {
+            beforePersistHook?.invoke()
+            val result = handlerOrNull.capture(
+                raw = trimmed,
+                source = source,
+                captureId = captureId,
+                itemId = itemId,
+                caps = caps,
             )
-            persistedEventIdsByItem[p.itemId.value] = res.createdEventId
+            stateMutex.withLock {
+                persistedEventIdsByItem[itemId.value] = result.createdEventId
+                inFlightCaptures.remove(itemId.value)
+            }
+            deferred.complete(result.createdEventId)
+            if (result.scheduledReminderId != null && result.scheduledFireAt != null) {
+                onReminderScheduled?.invoke(result.scheduledReminderId.value, result.scheduledFireAt)
+            }
+            refreshStateAwait()
+            onItemEmitted?.invoke(itemId.value, source)
+            CaptureHandle(
+                captureId = captureId,
+                itemId = itemId,
+                createdEventId = result.createdEventId,
+                isQueued = false,
+            )
+        } catch (t: Throwable) {
+            stateMutex.withLock { inFlightCaptures.remove(itemId.value) }
+            deferred.complete(null)
+            throw t
         }
-        refreshState()
     }
 
-    suspend fun undoCapture(handle: CaptureHandle): Boolean {
-        val removedFromQueue = queueMutex.withLock {
+    suspend fun flushPending() = withContext(ioDispatcher) {
+        val shouldEnter = stateMutex.withLock {
+            if (captureHandler == null || flushing) false else {
+                flushing = true
+                true
+            }
+        }
+        if (!shouldEnter) return@withContext
+
+        try {
+            while (true) {
+                val next: Pair<PendingCapture, CompletableDeferred<Id?>>? = stateMutex.withLock {
+                    while (pendingQueue.isNotEmpty() && pendingQueue.first().cancelled) {
+                        pendingQueue.removeAt(0)
+                    }
+                    if (pendingQueue.isEmpty()) {
+                        null
+                    } else {
+                        val p = pendingQueue.removeAt(0)
+                        val d = CompletableDeferred<Id?>()
+                        inFlightCaptures[p.itemId.value] = d
+                        p to d
+                    }
+                }
+                if (next == null) break
+                val (p, deferred) = next
+                val handler = stateMutex.withLock { captureHandler } ?: run {
+                    deferred.complete(null)
+                    break
+                }
+                try {
+                    beforePersistHook?.invoke()
+                    val res = handler.capture(
+                        raw = p.raw,
+                        source = p.source,
+                        captureId = p.captureId,
+                        itemId = p.itemId,
+                        caps = p.caps,
+                    )
+                    stateMutex.withLock {
+                        persistedEventIdsByItem[p.itemId.value] = res.createdEventId
+                        inFlightCaptures.remove(p.itemId.value)
+                    }
+                    deferred.complete(res.createdEventId)
+                    if (res.scheduledReminderId != null && res.scheduledFireAt != null) {
+                        onReminderScheduled?.invoke(res.scheduledReminderId.value, res.scheduledFireAt)
+                    }
+                } catch (t: Throwable) {
+                    stateMutex.withLock { inFlightCaptures.remove(p.itemId.value) }
+                    deferred.complete(null)
+                    throw t
+                }
+            }
+        } finally {
+            stateMutex.withLock { flushing = false }
+        }
+        refreshStateAwait()
+    }
+
+    suspend fun undoCapture(handle: CaptureHandle): Boolean = withContext(ioDispatcher) {
+        val queuedRemoved: Boolean
+        val inFlightDeferred: CompletableDeferred<Id?>?
+        val knownEventId: Id?
+
+        stateMutex.withLock {
             val match = pendingQueue.firstOrNull { it.itemId == handle.itemId && !it.cancelled }
             if (match != null) {
                 match.cancelled = true
                 pendingQueue.remove(match)
-                true
+                queuedRemoved = true
+                inFlightDeferred = null
+                knownEventId = null
             } else {
-                false
+                queuedRemoved = false
+                inFlightDeferred = inFlightCaptures[handle.itemId.value]
+                knownEventId = handle.createdEventId ?: persistedEventIdsByItem[handle.itemId.value]
             }
         }
-        if (removedFromQueue) {
-            refreshState()
-            return true
+
+        if (queuedRemoved) {
+            refreshStateAwait()
+            return@withContext true
         }
 
-        val eventId = handle.createdEventId ?: persistedEventIdsByItem[handle.itemId.value] ?: return false
-        val ready = _dbState.value as? DbState.Ready ?: return false
+        val eventId = knownEventId ?: inFlightDeferred?.await() ?: return@withContext false
+        val ready = stateMutex.withLock { readyState } ?: return@withContext false
         ready.eventStore.append(
             commands = listOf(Command.Undo(eventId)),
             actor = Actor.USER,
         )
-        refreshState()
-        return true
+        refreshStateAwait()
+        true
     }
 
     fun dismissCard(cardId: String) {
-        val ready = _dbState.value as? DbState.Ready ?: return
-        ready.database.vaultFlowQueries.dismissCardLocal(cardId, clockNowMs())
-        refreshState()
+        scope.launch {
+            val ready = stateMutex.withLock { readyState } ?: return@launch
+            ready.database.vaultFlowQueries.dismissCardLocal(cardId, clockNowMs())
+            refreshStateAwait()
+        }
     }
 
     fun updateUi(transform: (VaultFlowUiState) -> VaultFlowUiState) {
@@ -220,23 +318,35 @@ class VaultFlowRuntime(
     }
 
     fun refreshState() {
+        scope.launch { refreshStateAwait() }
+    }
+
+    suspend fun refreshStateAwait() = withContext(ioDispatcher) {
         val nowMs = clockNowMs()
-        val ready = _dbState.value as? DbState.Ready
-        val persistedItems = ready?.database?.vaultFlowQueries?.selectActiveItems()?.executeAsList().orEmpty()
-            .map { row ->
-                ItemUiModel(
-                    id = row.id,
-                    kind = row.kind,
-                    title = row.title,
-                    body = row.body,
-                    dueAt = row.due_at,
-                    updatedAt = row.updated_at,
-                    caps = EventCodec.decodeCaps(row.caps),
-                    isPending = false,
-                )
-            }
+        val (ready, pendingCopy) = stateMutex.withLock {
+            readyState to pendingQueue.filter { !it.cancelled }.toList()
+        }
+        val persistedItemsRaw = ready?.database?.vaultFlowQueries?.selectActiveItems()?.executeAsList().orEmpty()
+        val itemsWithReminders = ready?.database?.vaultFlowQueries?.selectActiveReminders()?.executeAsList().orEmpty()
+            .mapNotNull { it.item_id }
+            .toSet()
+
+        val persistedItems = persistedItemsRaw.map { row ->
+            ItemUiModel(
+                id = row.id,
+                kind = row.kind,
+                title = row.title,
+                body = row.body,
+                dueAt = row.due_at,
+                updatedAt = row.updated_at,
+                caps = EventCodec.decodeCaps(row.caps),
+                isPending = false,
+                hasReminder = row.id in itemsWithReminders,
+            )
+        }
         val persistedIds = persistedItems.map { it.id }.toSet()
-        val queuedItems = pendingQueue.filter { !it.cancelled && it.itemId.value !in persistedIds }
+        val queuedItems = pendingCopy
+            .filter { it.itemId.value !in persistedIds }
             .reversed()
             .map { p ->
                 ItemUiModel(
@@ -248,6 +358,7 @@ class VaultFlowRuntime(
                     updatedAt = p.capturedAtMs,
                     caps = p.caps,
                     isPending = true,
+                    hasReminder = p.hasExplicitTime && p.dueAt != null && p.dueAt > p.capturedAtMs,
                 )
             }
 
@@ -255,28 +366,10 @@ class VaultFlowRuntime(
         val nowItems = allItems.filter { item ->
             item.dueAt == null || IstFormatter.isSameLocalDay(item.dueAt, nowMs) || item.dueAt <= nowMs
         }
-
         val cards = ready?.database?.vaultFlowQueries?.selectActiveCards()?.executeAsList().orEmpty()
-            .map { c ->
-                CardUiModel(
-                    id = c.id,
-                    kind = c.kind,
-                    ref = c.ref,
-                    severity = c.severity,
-                    createdAt = c.created_at,
-                )
-            }
+            .map { c -> CardUiModel(c.id, c.kind, c.ref, c.severity, c.created_at) }
         val warnings = ready?.database?.vaultFlowQueries?.selectActiveWarnings()?.executeAsList().orEmpty()
-            .map { w ->
-                WarningUiModel(
-                    id = w.id,
-                    kind = w.kind,
-                    scope = w.scope,
-                    severity = w.severity,
-                    messageCode = w.message_code,
-                    createdAt = w.created_at,
-                )
-            }
+            .map { w -> WarningUiModel(w.id, w.kind, w.scope, w.severity, w.message_code, w.created_at) }
 
         _uiState.update { state ->
             state.copy(

@@ -19,6 +19,7 @@ data class ItemUiModel(
     val updatedAt: Long,
     val caps: List<CapSource>,
     val isPending: Boolean = false,
+    val hasReminder: Boolean = false,
 )
 
 data class CardUiModel(

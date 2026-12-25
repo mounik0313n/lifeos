@@ -285,3 +285,30 @@ Template:
 - Security checks: verifyNoInternet PASS · verifyNoOutboundIntents PASS · verifyBackupDisabled PASS · verifyNoPrereleaseDeps PASS · no telemetry deps · no state bypassing EventStore
 - Known issues / TODO: Raw capture text is permanent in `CaptureReceived` (plan redaction before real data). Owner can append non-personal phrases to `shared/src/commonTest/resources/date_phrases.txt`. iOS app shell **blocked: needs macOS**.
 - Next: Owner phone test session (`docs/PHONE_TESTS.md`, `docs/TESTING_REMINDERS.md`), then Slice 5a+5b (ask owner for day profile first).
+
+### Slice 3+4 code-review fix pass  ·  2026-12-25
+- Fixed all 9 review gaps (TDD failing-first):
+  1. Capture with explicit future time atomically appends `ScheduleReminder` (`device_affinity = "phone"`) in the same `EventStore.append()` batch; date-only creates no reminder (configurable); Android arms immediately via `onReminderScheduled`; UI shows bell icon (`🔔`).
+  2. `Rrule.nextOccurrence` computes next occurrence from scheduled `fire_at` (series anchor), never `firedAt`, skipping to first occurrence `> nowMs`. `snooze10m` creates a separate one-shot reminder so recurring series never drifts.
+  3. `selectMissedReminders` + `rearmAll` posts a `"Missed VaultFlow reminder"` notification once, records `ReminderFired`, and advances recurring series to first occurrence `> nowMs`. Updated `selectArmableReminders` docs.
+  4. `VaultFlowRuntime` single `stateMutex` protects ready check, enqueue, flush loop, `pendingQueue`, `persistedEventIdsByItem`, `inFlightCaptures`, and `cancelled`; added 1000-iteration concurrency race property test.
+  5. `refreshState()` and `dismissCard()` run on `ioDispatcher`; enabled `StrictMode` (`detectDiskReads`/`detectDiskWrites`/`penaltyLog`) in `DebugProbeApplication`.
+  6. Undo during flush awaits the in-flight persist deferred and appends `Command.Undo`.
+  7. `shared/src/commonTest/resources/date_phrases.txt` rewritten with fixed `now = 2026-12-25 10:00 IST (Friday)`, `# agent-written — owner to review`, and explicit `<phrase> | <YYYY-MM-DD HH:mm|none> | <explicit|dateonly|none>`; `DatePhrasesCoverageTest` asserts exact date-time and explicit/dateonly classification (`53/53`).
+  8. Removed `@Suppress("UNUSED_PARAMETER")` from `LaunchIntentSanitizer.shouldOpenCapture` (dropped unused parameter).
+  9. `docs/PHONE_TESTS.md` updated to use real UI captures (`"test alarm in 2 minutes"`), missed-reminder power-off/boot test, and `StrictMode` check.
+- Check output: `.\gradlew.bat check --no-daemon --rerun-tasks` → **`BUILD SUCCESSFUL in 59s`** (`138 actionable tasks: 138 executed`, configuration cache entry reused).
+- Test XML counts: `desktopTest`: **133 tests, 0 failures, 0 errors, 0 skipped**; `testAndroidHostTest`: **126 tests, 0 failures, 0 errors, 0 skipped**.
+- Hostile self-review table:
+| # | Review Item | Status | Evidence |
+|---|---|---|---|
+| 1 | Capture explicit time → item + armable reminder + bell icon | PASS | `CaptureHandlerTest.captureWithExplicitTimeCreatesItemAndArmableReminderAtomically`, `dateOnlyCaptureCreatesNoReminderByDefault` |
+| 2 | Rrule anchored to scheduled `fire_at`; snooze does not move series | PASS | `ReminderEngineTest.rruleDailyAnchoredToScheduledTimeNotFiredTime`, `snoozeTwiceDoesNotMoveRecurringSeries` |
+| 3 | Missed reminders on `rearmAll` (notif once + `ReminderFired` + advance recurring) | PASS | `ReminderEngineTest.missedRemindersPostNotificationRecordFiredAndAdvanceRecurring` |
+| 4 | `VaultFlowRuntime` single-mutex race fix + 1000-iter test | PASS | `VaultFlowRuntimeTest.raceStartAndSubmitCapture1000IterationsNoLossNoDup` |
+| 5 | `refreshState`/`dismissCard` on `ioDispatcher` + debug `StrictMode` | PASS | `VaultFlowRuntime.kt`, `DebugProbeApplication.kt`, `PHONE_TESTS.md` |
+| 6 | Undo during flush awaits persist and appends `Command.Undo` | PASS | `VaultFlowRuntimeTest.undoDuringFlushWaitsForPersistAndAppendsUndo` |
+| 7 | `date_phrases.txt` explicit IST expectations + exact assertions | PASS | `DatePhrasesCoverageTest.datePhrasesCorpusExactResults` (`53/53`) |
+| 8 | Remove `@Suppress("UNUSED_PARAMETER")` in `LaunchIntentSanitizer` | PASS | 0 grep hits in `commonMain`/`androidCore`/`desk` |
+| 9 | `PHONE_TESTS.md` real UI captures + missed reminder + StrictMode | PASS | `docs/PHONE_TESTS.md` |
+- Ignored PGP keys: **40** (+0). Manifests unchanged (all guards passed in `check --rerun-tasks`).

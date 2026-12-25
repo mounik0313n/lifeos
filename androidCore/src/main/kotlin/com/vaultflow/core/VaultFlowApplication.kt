@@ -15,7 +15,8 @@ import kotlinx.coroutines.launch
 
 /**
  * Opens the single encrypted SQLCipher DB ONCE off the main thread on `Dispatchers.IO`,
- * persists a stable per-install `node_id`, and arms reminders once ready.
+ * persists a stable per-install `node_id`, arms capture-created reminders immediately,
+ * and handles missed reminders on boot/app start/time change.
  */
 open class VaultFlowApplication : Application() {
     lateinit var runtime: VaultFlowRuntime
@@ -37,6 +38,10 @@ open class VaultFlowApplication : Application() {
             clockNowMs = { System.currentTimeMillis() },
             openDatabase = { VaultFlowDatabase(dbFactory.createDriver("vaultflow.db")) },
             appLabel = "CORE",
+            deviceAffinity = "phone",
+            onReminderScheduled = { reminderId, fireAtMs ->
+                reminderEngine?.armSingle(reminderId, fireAtMs, alarmClock = true)
+            },
         )
         runtime.start()
 
@@ -48,6 +53,9 @@ open class VaultFlowApplication : Application() {
                 scheduler = AndroidAlarmScheduler(this@VaultFlowApplication),
                 deviceAffinity = "phone",
                 clockNowMs = { System.currentTimeMillis() },
+                onMissedReminder = { reminderId, scheduledAtMs ->
+                    ReminderReceiver.postMissedNotification(this@VaultFlowApplication, reminderId, scheduledAtMs)
+                },
             )
             reminderEngine = engine
             engine.rearmAll()

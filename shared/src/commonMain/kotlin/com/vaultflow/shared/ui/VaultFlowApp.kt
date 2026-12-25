@@ -239,7 +239,7 @@ private fun ItemCard(item: ItemUiModel) {
                 )
                 item.dueAt?.let { due ->
                     Text(
-                        text = IstFormatter.formatShort(due),
+                        text = if (item.hasReminder) "\uD83D\uDD14 ${IstFormatter.formatShort(due)}" else IstFormatter.formatShort(due),
                         style = MaterialTheme.typography.labelSmall,
                     )
                 }
