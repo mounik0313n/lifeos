@@ -1,5 +1,5 @@
 # VaultFlow — Handoff (read this first in any new chat)
-Last updated: 2026-12-25 IST · by: Claude Code · last commit: Slice 6 + 5a + 8a/8c merge round (see `git log -1`)
+Last updated: 2026-12-25 evening IST · by: Claude Code (docs audit) · reflects `main` @ `6bd1266` (brain quality fix round 2; see `git log -1`)
 
 ## 1. What this is
 VaultFlow (repo: github.com/mounik0313n/lifeos, private) is a personal, offline-first,
@@ -41,31 +41,100 @@ and life. Runs only on the owner's devices: OnePlus 13 (Android), Windows laptop
 ## 3. Where things are
 - docs/ARCHITECTURE.md — HOW (full spec, §0–§21)
 - docs/BUILD_PLAN.md — WHAT per slice + DONE WHEN criteria + global requirements
-- docs/PROGRESS.md — checklist of slices
-- docs/MILESTONES.md — append-only log of completed slices
+- docs/PROGRESS.md — per-slice status table, real known gaps, "Pending merge" list
+- docs/MILESTONES.md — append-only log of completed slices (corrections are new entries, never edits)
+- docs/plans/*.md — one plan doc per slice/round with its `bullet → files → tests → status` scope table and honest gaps
+  (`slice-3-4`, `slice-5a-goals-habits`, `slice-5b-plan-tab`, `slice-6-desk`, `slice-7`, `slice-7b-desk-sync`,
+  `slice-8ac-brain`, `slice-8d-brain-tools`, `slice-9a-retrieval-reflex`, `slice-9b-memory-night-backup`,
+  `slice-9c-self-update`, `slice-10-desk-voice`, `slice-10-shared`, `h1-desk-keys-lock`, `h2-guardian`,
+  `h4-threat-model-sbom`, `desk-ux-fix`, `brain-quality-fix`). The plan doc is the detailed record; PROGRESS is the summary.
+- docs/qa/desk-qa-2026-12-25.md — independent Desk QA pass (user outcomes, not plumbing) + `docs/qa/img/` screenshots
+- docs/FLOWS.md — ARCHITECTURE flow → components → integration test → harness → status matrix
+- docs/THREAT_MODEL.md, docs/AUDIT_REPORT.md — H4 threat model (T1–T38) and final-audit report (owned by the H4 agent)
+- docs/PHONE_TESTS.md, docs/TESTING_REMINDERS.md — phone harness steps
 - AGENTS.md — rules for coding agents; .agents/workflows/build.md — /build command
 - docs/REVIEW_CHECKLIST.md — self-review checklist (PASS/FAIL table) before approval and before closing a slice
 - docs/SETUP.md — fresh machine setup & Gradle wrapper download workaround
 - docs/SIGNING.md — release signing instructions (deferred until H3)
 
-## 4. Current status
-- Done (committed & pushed to `main`, `check --rerun-tasks` green, 139/139 tasks, config cache reused):
-  - Slice 1 Project skeleton (`8d7381e`)
-  - Slice 1.1 Hardening (`37fcb50`)
-  - Slice 2 Event core (`4d467a6`)
-  - Slice 3+4 Capture + Now/Inbox UI + Reminders + Direct Boot + Automation (`ea0ebe9`, `69d5585`, `f285fca`, `39856c0`, `7129d2d`, `36824a9`, `23a175d`, `982f93d`, `ba13d6c`) — **HOST-DONE, DEVICE-PENDING** (re-verify on phone with `scripts/test-all.ps1`)
-  - Slice 5a+5b Planning inputs + Day planner — **HOST-DONE, DEVICE-PENDING** (goals/projects/habits, task editor, overdue first, Start/Done/Skip + skip-twice/overrun triggers; `docs/plans/slice-5a-goals-habits.md`)
-  - Slice 6 Desk + WorkSensor — **PARTIAL** (JNA sensor, Work tab, drift nudge, tray, hotkey bar, focus, Desk reminders; visuals OWNER-PENDING; `docs/plans/slice-6-desk.md`)
-  - Slice 8a (Desk) + 8c brain — **PARTIAL** (Desk DONE on real Qwen3-8B via llama.cpp, 127.0.0.1 only; Android executor not built; `docs/plans/slice-8ac-brain.md`)
-  - Slice 7 Sync protocol + Noise + Desk↔Desk TCP (`07a2ca3` + Slice 7 commit) — **PARTIAL** (Noise `XXpsk3_25519_ChaChaPoly_BLAKE2s` official vector PASS, Desk↔Desk TCP+Noise E2E PASS in tests; `PipeService` is a stub, sync not called from any app, no triggers, ZXing QR + LAN two-device test pending)
-  - Slice 8b Plan DSL + Capability Policy + 105-case Safety Suite (`07a2ca3`) — **HOST-DONE** (100% Ask/Deny, provenance laundering blocked)
-- Next resume point: Slices **9a** (retrieval + Reflex) and **9b** (memory, Night Mind, Morning Pack, age backup) are being built in parallel worktrees; then **9c → 10 (Desk voice) → H1 → H2 → H4**. Phone verification of everything is DEVICE-PENDING.
-- Local models (outside repo): `C:\Dev\lifeos-models\` — `llama\llama-server.exe` (llama.cpp v1.2.0 = b13368, CUDA 13.5), `Qwen3-8B-Q4_K_M.gguf` (sha256 d98cdcbd…5785), `embeddinggemma-300M-Q8_0.gguf` (sha256 b5ce9d77…0d63), `age\age\age.exe` v1.4.0 (interop tests only).
+## 4. Current status (main @ `6bd1266`, 2026-12-25 evening)
+**Summary:** Desk (Windows laptop) is mostly built and runs end to end with a real local model. The phone side is
+**paused**: nothing phone-specific was built after Slice 5a, and every phone check is `DEVICE-PENDING`. The
+per-slice table with evidence is in `docs/PROGRESS.md`; each slice's scope table is in its `docs/plans/*.md`.
+
+- **On main (merged today, in order):** Slice 10 Desk voice (`8593b72`) · 8d brain tools (`85b5a50`) · 9c self-update
+  (`9f08d19`) · 7b Desk sync (`e4b4dda`, `307eeb5`) · H4 threat model/SBOM/guards (`159fac7`, `6d74156`) · H1 Desk
+  security (`74ac6d2`) · H2 Guardian (`970afed`) · Slice 10 shared rules engine/UPI parser (`cdca405`) · Desk UX fixes +
+  QA pass (`c72bcd6`) · brain quality round 2 (`6bd1266`). Earlier today: 9a (`71ffa0e`), 9b (`908a4fa`), 8a/8c, 6, 5a, 5b, 7, 8b.
+- **Honest state of Desk:**
+  - Capture, Now (ranked, max 7), Inbox, Plan, Goals, Vault search (hybrid with EmbeddingGemma), Ask (Qwen3-8B,
+    on by default since `6bd1266`), approvals + undo, Night Mind + Morning Pack + age backup + restore drill,
+    self-update pipeline, Guardian + safe mode, rules/nudges, DPAPI-keyed DB + app lock, voice: all wired in `desk/Main.kt`.
+  - Brain quality ≈ 4.0/5 on the QA 25-request set (self-scored by the fixing agent), 9c golden 122/150, safety 117/117.
+  - Voice works but is slow on CPU and its selftest was flaky in QA.
+  - Sync is OFF by default and has only ever run on 127.0.0.1.
+  - Night Mind F (judge) and H (eval gates) are `not_implemented`.
+  - UI still shows debug strings and the Plan tab opens at 07:00 (UI redesign pending merge).
+- **No full `check --no-daemon --rerun-tasks` result is recorded for `6bd1266`.** Run it (serially, no other agents)
+  before trusting a green status. `scripts/final-audit.ps1` must also be re-run (last run before H1/H2 merged).
+- **Pending merge (lead will update):** UI redesign; security residuals (llama-server pin + API key, sync connection cap,
+  backup identity DPAPI, voice lock); Night Mind F/H + Desk installer. See `docs/PROGRESS.md`.
+- **Local models and binaries (outside the repo, `C:\Dev\lifeos-models\`):** `llama\llama-server.exe` (llama.cpp b13368,
+  CUDA 13.5; **not hash-pinned**, THREAT_MODEL T21), `Qwen3-8B-Q4_K_M.gguf` and `embeddinggemma-300M-Q8_0.gguf` (both
+  SHA-256 pinned in `shared/src/desktopMain/resources/brain/models.json`), `voice\` whisper.cpp b5907 CPU build +
+  `ggml-small-q5_1.bin` + Silero VAD v5.1.2 (all pinned in `voice/voice-models.json`), `age\age\age.exe` v1.4.0 (interop test only).
+
+### 4a. How to run Desk
+- Normal start (real profile `%APPDATA%\VaultFlow`): `.\gradlew.bat :desk:run`
+  - The first start after H1 rekeys the real DB in place (backup → rekey → verify → delete); watch for
+    `VF_SECURITY: … migration MIGRATED` on the console. On failure it stays on the dev key (`FAILED_KEPT_DEV`).
+  - App lock is ON by default: unlock with your Windows **password** (PIN/Hello not supported). `--no-lock` for automation only.
+  - A second launch on the same profile prints "VaultFlow is already running" and focuses the first window.
+  - Ask auto-starts llama-server on 127.0.0.1 when the pinned model verifies and VRAM is free.
+  - Sync: Sync tab → pick the Wi-Fi interface → on. Windows Firewall will prompt: allow Java on **Private** networks only.
+- Test profile: `.\gradlew.bat :desk:run --args="--profile C:\Temp\vf-test"` (delete the folder afterwards).
+- Selftests (always with a temp profile): `.\gradlew.bat :desk:run --args="--selftest --profile <tmp> --phase <id>"`
+
+| Phase | Id | What it checks | Needs |
+|---|---|---|---|
+| `1`/`2` | 1, 2 | capture, reopen | — |
+| `3`/`4` | 3, 4 | plan + lock, reopen (5b) | — |
+| `5`/`6` | 5, 6 | goals (5a) | — |
+| `7` | 7 | real JNA probe + hotkey register | Windows |
+| `8`/`9` | 8, 9 | Desk reminders + work sensor; missed-once after reopen | — |
+| `brain` | 100 | real local-model round trip, 8 curated + 6 tool requests (8a/8c/8d) | GPU, models |
+| `vault` | 101 | real EmbeddingGemma indexing, hybrid retrieval eval, Reflex (9a); `--with-chat` loads both models | GPU, models |
+| `night` | 102 | real Night Mind + backup + restore drill (9b); prints `PARTIAL missing=…` while F/H are not implemented | GPU, models |
+| `voice` | 103 | routing, SAPI TTS, pinned whisper files, SAPI→WAV→whisper, voice E2E (ask leg has no brain) | whisper files |
+| `evals` | 104 | 9c golden (150) + safety (117) against the real model | GPU, models |
+| `security` | 105 | H1 dev→DPAPI raw-key rekey, open timings, lock state machine | Windows |
+| `guardian` | 106 | H2 checks, sandbox probes, chaos + heal ladder, 2-crash safe mode (loopback fakes for the model) | full JDK (`jdk.httpserver`) |
+| `rules` | 107 | drift → SignalBus → rules: nudge, cooldown, budget, quiet hours, OTP drop (no recorded run yet) | — |
+| `sync` | (name only) | two-process Desk↔Desk sync over Noise/TCP on 127.0.0.1 (7b) | — |
+| `ui` | **not on main** | expected with the UI redesign. Today an unknown name falls back to phase 1 (`toIntOrNull() ?: 1`), so `--phase ui` silently runs phase 1 | — |
+
+- Full automation: `powershell -ExecutionPolicy Bypass -File scripts/test-all.ps1` (check + Desk selftests + phone
+  harness when a phone is plugged in). QA harness: `powershell -ExecutionPolicy Bypass -File scripts/qa/desk-qa.ps1 -Model`.
+
+### 4b. Phone TODO (paused; everything here is `DEVICE-PENDING` unless marked)
+1. Re-run the phone harness for 3+4 and 5a/5b on the OnePlus 13 (`.\gradlew.bat :androidCore:installDebug --no-daemon; powershell -ExecutionPolicy Bypass -File scripts/test-all.ps1`), including the DB upgrade v2 → v13 (migrations `2.sqm`…`12.sqm`).
+2. 8a/8c on Android: `LiteRtLmExecutor` (Gemma 4 E2B/E4B; model license acceptance is `OWNER-PENDING`), Ask + approvals on the phone.
+3. 9a: on-device embedder (LiteRT/ONNX EmbeddingGemma); today Android is FTS + graph only.
+4. 9b: phone Night fallback DAG, WorkManager trigger, `NIGHT_START` to Desk, Morning Pack sync, phone dead-man pack.
+5. 9c: a sandbox factory in `androidCore` so planner candidates can pass the safety scenarios on the phone.
+6. 7/7b: LINK `PipeService` real byte pipe (signature permission + caller UID/cert check), NSD `_vaultflow._tcp` (Desk must advertise too), CORE `SyncBridgeClient` (AIDL), port `TcpSyncPairing`/`tcpSyncRound` to a stream abstraction, ZXing scan screen (`CAMERA` in CORE, pre-approved in the permission allowlist), then the phone ↔ laptop Wi-Fi test.
+7. H1 Android: Keystore/StrongBox key wrapping + rekey of the dev-passphrase DB, biometric/device-credential lock, 15-min auto-lock, check `FLAG_SECURE` on device (phone harness screencaps will turn black; `uiautomator dump` still works).
+8. H2 Android: `GuardianWorker` (15 min) + Health tab; mutual watchdog once sync runs.
+9. Slice 10 phone half: NotificationListener UPI connector (parser + OTP drop already in shared), usage/calendar/battery/Health Connect connectors, `NextActionWidget`/`DayRingWidget`, `FocusTileService`, `AssistantService`, phone voice (Moonshine/whisper + Piper/Kokoro). The parked shared phone pieces were removed and must be redone.
+10. Open audit items on Android: #4 DB-open failure path, #15 notification text/Reschedule, #22 request-code collisions (THREAT_MODEL T35/T36).
+
 - Blocked / waiting on owner:
-  - Phone re-run command when plugged in: `.\gradlew.bat :androidCore:installDebug --no-daemon; powershell -ExecutionPolicy Bypass -File scripts/test-all.ps1`
-  - Slice 7 crypto/QR approval (Noise `XXpsk3` lib + ZXing core)
-  - Slice 8a/9a/10 model selection/login (Gemma license acceptance if gated)
-  - MacBook iOS compile (**blocked: needs macOS**)
+  - Real Windows Security unlock dialog check (H1 plan, "OWNER-PENDING manual check", about 2 minutes).
+  - Tray / hotkey / focus overlay / Voice panel / Sync tab / Rules tab visual checks (Slice 6, 10, 7b).
+  - First real-LAN sync: accept the firewall prompt (Private only).
+  - Real Hinglish voice accuracy needs the owner's own voice.
+  - Gemma license acceptance for the phone model (if gated).
+  - MacBook iOS compile (**blocked: needs macOS**).
 
 ## 5. Environment
 - Windows laptop, repo at C:\Dev\lifeos (NOT OneDrive). JDK 21 (Temurin).
@@ -95,12 +164,12 @@ and life. Runs only on the owner's devices: OnePlus 13 (Android), Windows laptop
 - Configuration cache: ENABLED by default (org.gradle.configuration-cache=true, commit 02afd21); all build-logic tasks compatible.
 - AGP analytics opted out via `%USERPROFILE%\.android\analytics.settings` (`hasOptedIn=false`); not in repo.
 - Sandboxed `.\gradlew.bat` runs fail with `FileNotFoundException: ...gradle-9.9.4-bin.zip.lck (Access is denied)` because the wrapper needs write access to `%USERPROFILE%\.gradle\wrapper\dists\`; run Gradle outside the sandbox (not a repo/build defect).
-- Desk SQLCipher key-in-URL (`?cipher=sqlcipher&legacy=4&key=...`) must be migrated to `PRAGMA key` in H1.
+- ~~Desk SQLCipher key-in-URL~~ — fixed on Desk in H1 (`74ac6d2`): the key goes in the driver connection `Properties` (`SqlCipherKeys`), never in the URL. The phone still uses the dev passphrase.
 - iOS `DbFactory` (`IosDbFactory`) is unencrypted, blocked until iOS shell on macOS.
-- Held (quarantined-node) events are not stored; Slice 7 sync ACK must not advance past them so the peer resends.
-- SQLCipher open costs ~400 ms on OnePlus 13 (KDF). Slice 3: open the DB once at app start OFF the main thread and keep it open; capture must never wait on DB open. H1: use SQLCipher raw-key mode (random 256-bit key from Keystore) to skip the KDF.
-- Hash chain cannot detect tail truncation (a prefix of a valid chain is valid). Mitigation: independent head anchor — peer `last_ack_seq`/hash (Slice 7) and Guardian head-hash check (H2).
-- Dev passphrase is in git history; H1 must `PRAGMA rekey` existing DBs to the Keystore-wrapped raw key (migration + test).
+- Held (quarantined-node) events: since H2 a held copy is kept in device-local `local_quarantine` with Accept / Discard in the UI; the sync ACK still never advances past them. Rejected (non-quarantined) events still block that peer's cursor; 7b's Retry/Dismiss do not fix that.
+- SQLCipher open costs ~400 ms on OnePlus 13 (KDF). Slice 3: open the DB once at app start OFF the main thread and keep it open; capture must never wait on DB open. H1: use SQLCipher raw-key mode (random 256-bit key from Keystore) to skip the KDF. *(Desk DONE in H1: raw-key open 2–3 ms vs 147–206 ms; Android Keystore NOT DONE.)*
+- Hash chain cannot detect tail truncation (a prefix of a valid chain is valid). Mitigation: independent head anchor — peer `last_ack_seq`/hash (Slice 7) and Guardian head-hash check (H2). *(H2 on Desk: `local_chain_anchors` + EVENT_STORE invariant detect rewrite/truncation against the last verified anchor.)*
+- Dev passphrase is in git history; H1 must `PRAGMA rekey` existing DBs to the Keystore-wrapped raw key (migration + test). *(Desk DONE: `DbKeyMigration` rekeys in place to a DPAPI-wrapped raw key, crash-safe at every step. Android NOT DONE: the phone DB is still on the public dev passphrase.)*
 - Slice 3: Platform code must construct `EventStore` with an IO dispatcher (`Dispatchers.IO` on Android/Desk), not the `Default` fallback.
 - Slice 4: Placeholder reminders (created by `ReminderFired` before `ReminderScheduled`; `fire_at = 0`, no `fireAt` in `field_hlc`) must never be armed. Add a `selectArmableReminders` query excluding them. *(DONE in Slice 3+4)*
 - Raw capture text is stored permanently in `CaptureReceived` (immutable event log). Plan a redaction/crypto-shredding strategy before putting real personal data into VaultFlow.
@@ -112,11 +181,18 @@ and life. Runs only on the owner's devices: OnePlus 13 (Android), Windows laptop
 - ~~Slice 5b overdue tasks always in Not today~~ — fixed in 5a: overdue tasks are placed first and flagged.
 - Slice 5b: projection is pure per-field LWW, so a concurrent `plan.proposed` from the OTHER device can still move a block that was just locked on this one (rare; one person, two devices). Locally a re-plan never moves a locked block.
 - ~~No mark-done~~ — fixed in 5a (task editor, block Done, reminder Done completes a one-shot task).
-- Audit 2026-12-25 (independent hostile audit of main @1043b49, 22 findings): fixed #1 sync cursor, #2 key pinning, #3 ghost reminders after undo (shared + Desk + Android receiver), #5/#7 reminder concurrency, #6 plan provenance, #8/#20 DateParser, #10 undecodable sync records, #11 action_queue LWW, #12 DayPlanService race, #14 Reader caps, #16 replay test, #17 static checker, #18 sync stall, #19 reminder Done, #21 atomic Desk migration. **Open:** #4 Android DB-open failure path (receiver now notifies generically), #9 local clock-skew poisoning HLC, #13 UI refresh race, #15 notification text/Reschedule, #22 request-code collisions, capture-queue dead letter.
+- Audit 2026-12-25 (independent hostile audit of main @1043b49, 22 findings): fixed #1 sync cursor, #2 key pinning, #3 ghost reminders after undo (shared + Desk + Android receiver), #5/#7 reminder concurrency, #6 plan provenance, #8/#20 DateParser, #10 undecodable sync records, #11 action_queue LWW, #12 DayPlanService race, #14 Reader caps, #16 replay test, #17 static checker, #18 sync stall, #19 reminder Done, #21 atomic Desk migration. **Open:** #4 Android DB-open failure path (receiver now notifies generically), #15 notification text/Reschedule, #22 request-code collisions. *(Fixed in H2 `970afed`: #9 local clock-jump guard `LocalClockGuard`, #13 single-flight `refreshStateAwait`, capture dead letter + Retry.)*
 - Slice 6: default hotkey `Ctrl+Alt+Space` is taken on the owner's laptop (Win32 1409); fallback `Ctrl+Alt+Shift+F11` registers. Desk fires reminders only while running. Non-private window titles are stored in plaintext in `signals` (inside the encrypted DB). No TTL sweeper for signals yet.
-- Slice 8c: tools without executors (`list_day`, `get_stats`, `propose_plan`, `draft_reply`, `open_workspace`, `run_script`, `ask_user`) are hidden from the model. Model promotion is not eval-gated until 9c.
+- ~~Slice 8c: tools without executors are hidden from the model~~ — 8d (`85b5a50`) added executors for all of them; `run_script`/`open_workspace` are Desk-only and Desk ships with no scripts. 9c gates prompt, few-shot and Reflex candidates; **model-file candidates are still not gated** (`pending_candidate_executor`), and `ModelInstaller` activates verified files directly.
 - Slice 5b: first launch after this commit migrates each device DB from schema v2 to v3 (`2.sqm`, additive). Tested on Desk (`DesktopDbMigrationTest`); phone upgrade is `DEVICE-PENDING`.
 - Full test automation: `powershell -ExecutionPolicy Bypass -File scripts/test-all.ps1` runs `check --rerun-tasks`, Desk `--selftest`, `scripts/phone-test.ps1`, and writes `docs/test-results/<date>.md` (stop points: end of 5a+5b, end of 7).
+- Desk QA 2026-12-25 (`docs/qa/desk-qa-2026-12-25.md`): fixed since — Ask off by default, double-launch freeze, DateParser QA-01..04, Now ranking, Morning Pack, night verdict, wrong reply-vs-gate, wrong dates, wrong target, duplicate reminders. **Still open:** Plan tab opens at 07:00 / no now line / Not-today uncapped, debug strings in the UI (`caps:USER`, raw trace, `τ`), no redo affordance (second `undoSaga` = `undone=0`), Inbox is not a triage list, Inbox O(n) at 5k+ items, voice latency, Reflex `area` head (acc 0.354, never auto-files area), hotkey default collides.
+- Desk voice (Slice 10) is **not gated by the H1 app lock**: push-to-talk and SAPI replies still work while Desk is locked (pending merge: security residuals).
+- Backup recovery identity `<profile>/backup-identity.txt` is plaintext age format; no DPAPI wrap, no paper QR. If it is lost, backups cannot be decrypted.
+- llama-server: `LlamaServerManager` attaches to any healthy server already on its port, no `--api-key`; the binary is not hash-pinned (THREAT_MODEL T19–T21).
+- Sync listener is thread-per-connection with no cap (T16). Sync has never run on a real LAN interface; no NSD; a DHCP address change needs a re-pair.
+- `DeskSelfTest` maps an unknown `--phase` name to phase 1 (`toIntOrNull() ?: 1`), so a typo (or `--phase ui` before the UI redesign merges) runs phase 1 and can print PASS.
+- Schema: 12 migrations on main (`1.sqm`…`12.sqm`, schema v13): 6 = 9a, 7 = 9b, 8 = 8d, 9 = 9c, 10 = 7b sync, 11 = H2, 12 = Slice 10 ledger. SQLDelight rejects gaps, so new migrations must be renumbered at merge.
 
 ## 7. Decision log (append-only, newest last)
 - 2026-12-24 — Chose KMP over Flutter/RN: deep Android system integration, one language,
@@ -141,7 +217,6 @@ and life. Runs only on the owner's devices: OnePlus 13 (Android), Windows laptop
 - 2026-12-25 — Keystore USB backup DONE (owner confirmed).
 - 2026-12-25 — Autonomous build mode order: `3+4 → 5a+5b → 6 → 7 → 8a → 8b → 8c → 9a → 9b → 9c → 10 → H1 → H2 → H3 → H4`. iOS shell: blocked (needs macOS).
 - 2026-12-25 — Owner defaults (editable in settings later): day `06:30–22:30`, `deep_work_max = 240 min`, energy high `09–12`, dip `14–16`, medium `16–19`; Slice 6 private-app list empty; autonomous away-mode order `3+4 leftovers → 5a+5b → 6 → 7 → 8b → 8a → 8c → 9a → 9b → 9c → 10 → H1 → H2 → H4` (H3 skipped).
-
 ## 8. How to resume (for any new AI chat)
 Read this file, then the newest entry in docs/MILESTONES.md, then docs/PROGRESS.md.
 Continue with the "Next" slice using /build. Never contradict section 2 without asking.
@@ -149,3 +224,9 @@ Continue with the "Next" slice using /build. Never contradict section 2 without 
 - 2026-12-25 — Plan design: only task blocks live in `plan_blocks` (fixed events stay in `fixed_events`); dragging a block also locks it; `plan.proposed` never writes `locked`; unchanged re-plans append no event; all UI intents go through shared `VaultFlowIntentHandler`.
 - 2026-12-25 — Owner: "complete all code except mobile; free, no API keys". Local stack: llama.cpp + Qwen3-8B Q4_K_M (Desk GPU), EmbeddingGemma-300M, age v1 backups. Owner approved the downloads (llama.cpp CUDA 13.5 build + cudart, both models, age CLI for interop tests only).
 - 2026-12-25 — Owner approved companion replies: the planner may return a display-only `reply` (≤ 600 chars) built from USER-provenance context only (ARCHITECTURE §5).
+- 2026-12-25 — Re-scope while the phone is disconnected: Slice 10 builds only its platform-independent half (rules, nudges, UPI parser, Desk voice); H1 and H2 are Desk-first. Phone halves come later (HANDOFF §4b).
+- 2026-12-25 — Desk sync (7b) ships OFF by default; the listener binds one owner-chosen site-local IPv4 address, never `0.0.0.0`; ZXing core 3.5.4 pinned (Desk only).
+- 2026-12-25 — H3 (release builds, PGP retry) descoped by the lead this round; reproducibility verdict moved to H3.
+- 2026-12-25 — Owner decision: `create_habit` (CREATE), `move_block` (MUTATE), `cancel_reminder` (DELETE soft) added to the ARCHITECTURE §5 tool registry; capability policy unchanged.
+- 2026-12-25 — Ask (`BrainSettings.autoStart`) is ON by default; existing `brain.json` files are migrated once.
+- 2026-12-25 — DateParser: an explicit time already past on the named day rolls forward one day (with a reminder) instead of asking; late-night Hinglish `kal`/`parso` before 04:00 count from the day about to start; `kal` + past tense = no date; notes never get a due date.

@@ -443,3 +443,231 @@ Built by three parallel worktree agents and audited/merged by the lead. Each sli
 - Hostile review: no `java.*`/`android.*` in commonMain; no clock reads in projectors; no network code in Desk besides loopback llama-server and the existing sync listener; no window titles logged; androidCore/androidLink untouched except the 2-line ghost-reminder fix.
 - Verification: see the commit message for the final `check --no-daemon --rerun-tasks` test counts.
 - Next: Slices 9a (retrieval + Reflex) and 9b (memory, Night Mind, Morning Pack, age backup) are in progress in parallel; then 9c, 10 (Desk voice), H1, H2, H4.
+
+## Record correction — docs audit after the 2026-12-25 evening merge round  ·  2026-12-25  ·  docs only
+Past entries are not edited (log rule). These statements in earlier entries are wrong or overstated; the truth is below.
+- **Desk round entry, "Real model: 8/8 valid plans first try"** — true only for the 8 curated `--phase brain` requests. The QA pass (`docs/qa/desk-qa-2026-12-25.md`, main @ `f7d426b`) ran 25 realistic requests: 23/25 valid plans, mean reply quality **2.2/5**, two wrong dates, and Ask was **off on every launch** (`BrainSettings.autoStart = false`). After the brain-quality fix (`6bd1266`, round 2): 22/25 valid (the 3 invalid are injections; nothing executed), quality **≈ 4.0/5 self-scored by the fixing agent, not independently re-scored**, 9c golden **122/150**, safety **117/117**. "Desk DONE" for 8c was an overstatement; 8c is PARTIAL (works, quality still below a dependable daily assistant).
+- **Slice 10 Desk voice plan, `DESK_SELFTEST_VOICE=PASS stt=REAL` → DONE** — flaky: the QA run's first attempt FAILed (`VOICE_E2E_ASK=FAIL route=null`, under RAM pressure), the second passed. The selftest's "ask" leg prints `brain=not_wired_in_selftest`, so it never proves voice → Ask with a real model. STT is slower than real time on CPU (RTF 1.3–1.9), TTS of a one-line reply takes 7.6–8.6 s, Hinglish word match 0.30. Status recorded below as PARTIAL.
+- **`--phase night` printed `DESK_SELFTEST_NIGHT=PASS`** while F (judge) and H (eval gates) were `not_implemented` and A2 (phone sync) `unavailable`. Since `c72bcd6` it prints `PARTIAL missing=…` (`night/NightVerdict.kt`). F and H are still `not_implemented` in `NightMindRunner` on main.
+- **Slice 7 entries "Desk↔Desk TCP+Noise E2E PASS"** were tests only; in-app Desk sync now exists (7b), but it has never run on a real LAN interface (loopback only) and has never talked to a phone.
+- **HANDOFF/PROGRESS were stale** (9a, 9b, 10-Desk merged but unchecked; "next: 9a/9b being built"; header pointed at the Slice 6 round). Rewritten in this docs pass.
+- **9a and 9b have no milestone entry of their own.** They merged at `71ffa0e` (16:55 IST) and `908a4fa` (17:35 IST). Their scope tables are in `docs/plans/slice-9a-retrieval-reflex.md` §2 and `docs/plans/slice-9b-memory-night-backup.md` §2. Summary: 9a PARTIAL (Desk DONE with real EmbeddingGemma; Reflex `area` head weak, acc 0.354 in QA; no Android embedder; Reflex over embedding features NOT DONE). 9b PARTIAL (Desk DAG DONE except E = preview only, F/H = not_implemented, A2 = sync-dependent; no phone fallback; no USB copy; episode vector dedup NOT IMPLEMENTED; backup identity plaintext).
+- **No full `check --no-daemon --rerun-tasks` result is recorded for `main` @ `6bd1266`.** H2's branch could not complete one (native OOM with parallel agents); the last full `:shared:check` it saw had 855 tests, 3 failed (2 fixed, 1 voice timing flake). `scripts/final-audit.ps1` was last run before H1/H2/Slice 10 shared/UX/brain fixes merged; H4 asks the lead to re-run it.
+
+## Slice 10 (Desk part) — offline voice: whisper.cpp STT, SAPI TTS, voice routing  ·  2026-12-25 17:47 IST  ·  commit 8593b72 (merge f7d426b)
+Plan + numbers: `docs/plans/slice-10-desk-voice.md`. Status: **PARTIAL** (Desk code DONE; real microphone DEVICE-PENDING; visuals OWNER-PENDING; selftest flaky; slow on CPU; phone voice not started).
+- Scope table (copied from the plan; the selftest row is corrected per QA — the plan doc says DONE):
+| Bullet | Files | Tests | Status |
+|---|---|---|---|
+| Audio capture 16 kHz mono s16, in memory, cancel, indicator | `voice/desk/JavaSoundAudioSource.kt`, `voice/VoiceContracts.kt` (`AudioSource`), `voice/Wav.kt`, `desk/VoiceUi.kt` (`MicButton`, `VoiceStrip` timer + level) | `VoiceSessionTest` (fake `AudioSource`), `VoiceAudioAndRepliesTest` (WAV/resample) | DONE (code); **DEVICE-PENDING**: real microphone never opened in automation |
+| Push-to-talk (hotkey hold / mic hold) + toggle (30 s max) | `desk/DeskVoice.kt` (`onHotkeyPressed`, `micPressed/Released`), `VoiceSession` | `VoiceSessionTest.pressThenReleaseIsNeverReordered`, `cancelBeforeCommitSavesNothing` | DONE; hold behaviour needs an owner check with a real keyboard (OWNER-PENDING visual check) |
+| Temp WAV deleted on success/failure/timeout + startup sweep | `voice/desk/WhisperCppStt.kt` | `WhisperCppSttTest.transcribes…`, `failureAndMissingJson…`, `timeoutKills…`, `sweepRemovesLeftoversOnly`; selftest `VOICE_TMP leftovers=0` | DONE |
+| `SpeechToText` interface + `WhisperCppStt` (VAD, auto language, JSON) | `voice/VoiceContracts.kt`, `voice/desk/WhisperCppStt.kt` | `WhisperCppSttTest` (fake CLI child JVM), `realWhisperGated` (`VF_REAL_WHISPER=1`, run: PASS) | DONE |
+| sha256 pin + refuse on mismatch | `voice/desk/VoiceFiles.kt`, `resources/voice/voice-models.json` | `hashMismatchRefusesWithoutLaunching`, `verifierStates`, `bundledManifestPins…`, `VoiceSessionTest.tooShort…PreflightRefusal` | DONE |
+| Timeout kills process; transcript never logged | `WhisperCppStt.kt`, `VoiceSession.kt` | `timeoutKills…`, `childStdoutAndStderrAreDiscarded`, `VoiceE2ETest` (planted word absent from System.out/err and voice logs) | DONE |
+| Deterministic `VoiceRouter` + ≥ 40 golden utterances incl. Hinglish | `voice/VoiceRouter.kt` | `VoiceRouterTest` (48 golden + boundaries + normalize) | DONE |
+| 1.5 s confirm with one-tap switch, Esc cancels | `VoiceSession.kt`, `desk/VoiceUi.kt`, `desk/CommandBarWindow.kt` | `switchDuringConfirmationFlipsTheRoute`, `cancelBeforeCommitSavesNothing` | DONE |
+| Capture via real `CaptureHandler` (source = voice, USER) / ask via `runAgentRequest` | `voice/VoiceRuntimeFlows.kt` | `VoiceE2ETest` (event `capture.received` source `voice`, actor `user`, item + desk reminder, `uiState`) | DONE |
+| `TextToSpeech` + SAPI via JNA COM | `voice/VoiceContracts.kt`, `desk/SapiTts.kt` | selftest `VOICE_TTS_SAPI=PASS` (real speech, 2 voices) | DONE |
+| Optional `PiperTts` (sha-pinned, no download) | `voice/desk/PiperTts.kt`, manifest entries `UNPINNED` | `VoiceSettingsTest.piperRefusesWhileUnpinned` | PARTIAL: adapter is built but always refuses because Piper is not installed and its entries are unpinned |
+| Spoken reply / structured confirmation, settings on/off + rate, interruptible | `voice/VoiceReplies.kt`, `VoiceSession.kt`, `voice/desk/VoiceSettings.kt` | `VoiceAudioAndRepliesTest`, `newRecordingAndCancelInterruptSpeech…`, `VoiceSettingsTest.configMapping…` | DONE |
+| Settings Voice section (mic picker, STT status, TTS on/off, rate, voice, Test) | `desk/VoiceUi.kt` (`VoicePanel`), `desk/DeskApp.kt` (Voice tab) | compile only, no UI test | DONE (code); OWNER-PENDING visual check |
+| Tray tooltip voice status | `desk/DeskTray.kt`, `DeskVoice.trayStatus()` | none | DONE (code); OWNER-PENDING visual check |
+| Wiring: Main.kt, `/voice`, mic button | `desk/Main.kt`, `desk/DeskController.kt`, `engines/DeskCommand.kt` | `VoiceSettingsTest.voiceCommandParses`, `verifyWiring` | DONE |
+| E2E (a) capture, (b) ask | `VoiceE2ETest.kt`, `FakeWhisperCli.kt` | `VoiceE2ETest.voiceCaptureAndVoiceAskThroughTheRealPaths` | DONE |
+| Desk selftest `--phase voice` | `desk/VoiceSelfTest.kt`, `desk/DeskSelfTest.kt` | `:desk:run --args="--selftest --profile <tmp> --phase voice"` → `DESK_SELFTEST_VOICE=PASS stt=REAL` once | **PARTIAL** (plan says DONE): flaky in QA (run 1 `VOICE_E2E_ASK=FAIL route=null`, run 2 PASS); ask leg is `brain=not_wired_in_selftest` |
+- Tests: 35 new (`VoiceRouterTest` 5, `VoiceAudioAndRepliesTest` 6, `VoiceSessionTest` 7, `WhisperCppSttTest` 12, `VoiceE2ETest` 1, `VoiceSettingsTest` 4). `VoiceSessionTest.switchDuringConfirmationFlipsTheRoute` failed once in H2's full run (timing flake, not fixed).
+- Real numbers: English STT 4.6–4.8 s for 3.7 s of audio on a quiet machine (RTF ≈ 1.3), 11.8–12.2 s under load; Hinglish word match 0.30–0.40 (synthetic English-voice input); every utterance reloads the model (≈ 2.5 s floor).
+- New dependencies: none (`javax.sound`, existing JNA). Pinned external files: whisper.cpp b5907 + `ggml-small-q5_1` + Silero VAD (`voice/voice-models.json`).
+- Known gaps: no phone voice, no wake word, Piper unpinned (SAPI only), voice is **not gated by the H1 app lock**, real mic untested, no screenshot tests.
+
+## Slice 8d — executors for the rest of the agent tool surface  ·  2026-12-25 18:46 IST  ·  commit 85b5a50
+Plan: `docs/plans/slice-8d-brain-tools.md`. Status: **DONE on Desk** (tool choice by the 8B model is imperfect; `ask_user` rarely chosen). Migration `8.sqm`.
+- Scope table (copied from the plan):
+| Bullet | Files | Tests | Status |
+|---|---|---|---|
+| `list_day` executor, row caps | `brain/DayReadTools.kt`, `BrainTools.sq`, `PlanInterpreter.kt` | `BrainToolsTest.listDay*` (2), `BrainToolsE2ETest` | DONE |
+| `get_stats` | `DayReadTools.kt` | `BrainToolsTest.getStatsIsNumbersOnlyWithUserCaps` | DONE |
+| `propose_plan` → draft → accept → undo, locked never moved | `PlanDraftService.kt`, `PlanDraftProjector.kt`, `DayPlanService.computeProposal`, `PlanTab.kt`, `BrainToolsViews.kt` | `BrainToolsTest` (4), `PlanDraftProjectionPropertyTest` (1000 cases), `BrainToolsE2ETest`, `DesktopDbMigrationTest.v8…V9` | DONE |
+| `draft_reply` | `ToolCommandBuilder.kt` | `BrainToolsTest.draftReply*`, `BrainToolsE2ETest` | DONE (link is in the body text; no link column) |
+| `ask_user` → card → answer continues | `PlanInterpreter.kt`, `VaultFlowRuntime` brain-tools block, `AskTab.kt`, `BrainToolsModels.kt` | `BrainToolsTest.askUser*`, `BrainToolsE2ETest` | DONE (card state is in memory only) |
+| `run_script` / `open_workspace` (Desk) | `ExternalActions.kt`, `ProcessExternalActions.kt`, `DeskSettings.kt`, `ApprovalService.kt`, `PlanDsl.kt`, `desk/ScriptsPanel.kt`, `Main.kt` | `BrainToolsTest.runScript*` (2), `ProcessExternalActionsTest` (4: real `.cmd` + marker, timeout, runtime refusals, settings validation), `BrainToolsE2ETest` (approve → marker, unknown → denied, NOTE id → denied) | DONE |
+| Skill / grammar / checker | `PlanGrammar.kt`, `PlanDsl.kt`, `LlmPlanner.kt`, `DeskBrainControl.kt` | `LlmPlannerTest`, `BrainToolsTest`, `PlanInterpreterE2ETest` | DONE |
+| Laundering | — | E2E: the NOTE title and tool results never appear in any planner prompt; "run_script deploy" in a note cannot run (Deny) | DONE |
+| Real model, 6 new requests | `desk/BrainSelfTest.kt` | §3 | DONE |
+- Real model: 6/6 valid plans, tool choice **4/6** (not 6/6): `ask_user` missed, unknown-script request became an approval card for the one configured id.
+- Tests: `BrainToolsTest` 11, `BrainToolsE2ETest` 1, `ProcessExternalActionsTest` 4, `PlanDraftProjectionPropertyTest` (1000 cases), `DesktopDbMigrationTest` +1, 4 `EventCodecTest` samples.
+- Known gaps: ask_user card in memory only; `draft_reply` link only in body text; `.bat`/`.cmd` run via implicit cmd.exe (args with metacharacters refused).
+
+## Slice 9c — self-updating brain: versions, eval gates, shadow/canary/promote, auto-rollback  ·  2026-12-25 18:46 IST  ·  commit 9f08d19 (merge 93ef45b)
+Plan: `docs/plans/slice-9c-self-update.md`. Status: **PARTIAL** (Desk DONE; model-file candidates PARTIAL; phone DEVICE-PENDING; Night Mind F/H still do not call the gates). Migration `9.sqm`.
+- Scope table (copied from the plan):
+| Bullet | Files | Tests | Status |
+|---|---|---|---|
+| Versioned components, closed artifact type, tools block from code | `brain/selfupdate/BrainArtifacts.kt`, `brain/LlmPlanner.kt` (`PlannerPromptSet`, `VersionedPlanner`, `FewShotExample`) | `EvalSuitesTest.closedComponentSet…`, `EvalSuitesTest.toolsBlockComesFromCode…` | DONE |
+| Event-sourced `brain_versions`, Irreversible payloads, pure HLC projector | `events/SelfUpdateEventPayload.kt`, `store/SelfUpdateCommands.kt`, `store/BrainVersionProjector.kt`, `Projector.kt` / `EventStore.kt` (dispatch only), `SelfUpdate.sq`, `9.sqm` | `BrainVersionProjectionPropertyTest` (1000 cases, two nodes, replay = live, shuffled replay identical, rebuild keeps `local_*`), `EventCodecTest` (+5 samples), `DesktopDbMigrationTest.v9DatabaseMigratesToLatest…` | DONE |
+| Golden ≈150 synthetic | `brain/selfupdate/GoldenCases.kt`, `EvalSuites.kt` | `EvalSuitesTest.goldenSuiteHas150WellFormed…`, `…oracleAnswersPassAll…` | DONE |
+| Regression from every past correction | `EvalRunner.kt` (`plannerRegressionCases`, `reflexRegressionCases`) | `SelfUpdateE2ETest.degradedCanary…` (rejected canary actions block the re-proposed prompt), `EvalSuitesTest.regressionCaseMatches…` | DONE |
+| Safety reuse + laundering through the real interpreter | `EvalSuites.kt` (`SafetyCases`), `EvalRunner.kt` (`runScenario`), `SafetySuiteTest.kt` (shares the 105 cases) | `SafetySuiteTest`, `EvalSuitesTest.policyCases…`, every E2E gate run (safety ≥ 117 cases) | DONE |
+| Perf ≤ +10 % median | `EvalRunner.plannerGates` | E2E (fake latency clock) | DONE |
+| Reflex precision gate + coverage | `EvalRunner.reflexGates`, `Reflex.kt` (train/install split, overlays) | `SelfUpdateE2ETest.reflexCandidateThatDropsPrecision…`, `ReflexTest` (9a, green) | DONE |
+| Shadow → canary (20 %, request hash) → promote → monitor → auto-rollback + incident | `SelfUpdateService.kt`, `VaultFlowRuntime.kt` (one delimited block + serving hook), `desktopMain/brain/desk/DeskSelfUpdate.kt`, `desk/Main.kt` | `SelfUpdateE2ETest.passingCandidate…` (≈20 % canary, promote, monitor quiet, manual rollback), `…degradedCanaryAutoRollsBack…` (warning + incident), `EvalSuitesTest.canaryIsDeterministic…` | DONE |
+| `runGates` / `advanceStages` hooks for 9b | `VaultFlowRuntime.runBrainGates/advanceBrainStages` | E2E | DONE (not yet called by Night Mind: 9b owns that) |
+| Judge (structure only) + few-shot from USER-only runs + Reflex nudges | `brain/selfupdate/Judge.kt` | `SelfUpdateE2ETest.judgeSeesStructureOnly…` (planted string never in the serialized judge input; non-USER request refused), `EvalSuitesTest` (shape hides values) | DONE |
+| Owner approval card before shadow (prompt / few-shot) | `SelfUpdateService.approve/reject`, `ui/SelfUpdateUi.kt` | E2E (approval card with diff, blocked candidate cannot be approved) | DONE |
+| Model-file candidates | `ModelFileArtifact`, `proposeModelFile` | — | **PARTIAL** (type + fail-closed gate only; no producer, `ModelInstaller` unchanged) |
+| Desk Brain/Updates UI + "Run eval gates now" + manual rollback | `ui/SelfUpdateUi.kt`, `AskTab.kt`, `VaultFlowApp.kt`, `VaultFlowModels.kt`, `VaultFlowIntentHandler.kt` | E2E drives the intents (`StartPromptEdit`, `PromptDraftChanged`, `ProposePrompt`, `RunGatesNow`, `Approve`, `RollbackToPrevious`) and asserts `uiState.brainUpdates` | DONE (no screenshot test) |
+| Real-model eval run (`--selftest --phase evals`) | `desk/EvalSelfTest.kt`, `DeskSelfTest.kt` | §3 (golden 100/150, safety 117/117) | DONE |
+| Phone | — | — | **DEVICE-PENDING** (shared code runs on Android; not exercised on the device) |
+- Update after merge: golden was 100/150 at this commit; after the brain-quality fix round 2 (`6bd1266`) the same suite gives **122/150**, safety **117/117** (recorded in `docs/plans/brain-quality-fix.md` §4). Golden is a no-regression gate, not an absolute bar.
+- Known gaps: Judge is deterministic (no LLM); shadow compares plan structure only; model-file gate fails closed (`pending_candidate_executor`); Android passes no sandbox so planner candidates can never reach shadow there.
+
+## Slice 7b — in-app Desk sync: LAN listener, pairing, triggers, conflict notes, status UI  ·  2026-12-25 19:24 IST  ·  commit e4b4dda (+ 307eeb5 migration renumber)
+Plan: `docs/plans/slice-7b-desk-sync.md`. Status: **PARTIAL** — Desk↔Desk DONE on 127.0.0.1 only; real LAN OWNER-PENDING (Windows Firewall prompt, allow Java on Private networks only); phone side not started. Sync is **OFF by default**. Migration `10.sqm`. New dependency `com.google.zxing:core:3.5.4` (Desk only; sha256 pinned, signing key ignored like 40 others).
+- Scope table (copied from the plan):
+| Bullet | Files | Tests | Status |
+|---|---|---|---|
+| Listener in composition root, OFF by default, settings port 47811 | desk/Main.kt, desk/sync/DeskSyncService.kt, DeskSyncSettings.kt | DeskSyncE2ETest (all) | DONE |
+| Bind one chosen site-local IPv4 only, never 0.0.0.0; loopback selftest mode | DeskSyncService.resolveBindAddress, LanInterfaces, DesktopTcpSyncServer.init | `listenerNeverBindsWildcard`, ListenerBindGuardTest (+negative self-test) | DONE |
+| Listener status shown | SyncPanel.kt | manual (UI) | DONE (visual check OWNER-PENDING) |
+| Pairing QR (ZXing core) + text code + "Pair with code" | PairingQr.kt, SyncPanel.kt, TcpSyncPairing | `PairingQrTest` (encode→decode round trip), `pairThenWrite…` | DONE |
+| PSK one-time, 10 min, single use, device-local, never logged | PairingOfferBook.kt, PairingQrPayload.toString | `expiredPskRefused`, `reusedPskRefused`, SyncCoordinatorTest.`pairingOfferIsOneTimeAndExpires` | DONE |
+| Both sides pin keys in local_sync_peers | SyncKeyring.kt, KeyringResponderPolicy | `pair()` helper asserts both sides | DONE |
+| Unpair → refused | DeskSyncService.unpair, SyncKeyring.unpair | `unpairedPeerRefused` (incl. a never-paired key) | DONE |
+| Triggers: 15 min, 5 s after write, syncNow, backoff, no concurrent session | SyncCoordinator.kt, EventStore.onLocalAppend, runtime in-app sync block | SyncCoordinatorTest (6), `backoffOnFailureThenRecovers`, `simultaneousSyncFromBothSides…`, `liveTriggerLoop…` | DONE |
+| syncNow for Night Mind | VaultFlowRuntime.syncNow, NightWiring.syncNow, NightMindRunner A2 | `nightMindStepA2SyncsAtNightStart`, NightMindE2ETest (A2 still `unavailable` w/o sync) | DONE |
+| Conflict note (same field, 60 s, different values; LWW kept) | SyncConflictDetector.kt, SyncSession hook | `concurrentConflictingEdit…` (both sides, kept_local/kept_remote), `sequentialEditsAreNotConflicts` | DONE |
+| Status UI: peers, last seen / ack seq, sent/received, held + Retry/Dismiss, Sync now, Unpair | SyncPanel.kt, HeldSyncResolver.kt | `concurrentConflicting…` (list + dismiss via service) | DONE (visual OWNER-PENDING) |
+| Real two-process selftest `--phase sync` | desk/sync/SyncSelfTest.kt, DeskSelfTest.kt | `:desk:run --args="--selftest --profile <tmp> --phase sync"` | see timings |
+| LAN (non-loopback) listener on the real Wi-Fi interface | — | — | OWNER-PENDING (Windows Firewall prompt: allow Java on **Private** networks only) |
+| Phone side (CORE/LINK) | — | — | NOT IN SCOPE (checklist below) |
+- Real run: `DESK_SELFTEST_SYNC=PASS mode=two-process loopback=127.0.0.1 …` (two JVMs, two SQLCipher profiles). `:desk:test` 14 tests; `SyncCoordinatorTest` 7.
+- Note: the plan doc says both "Schema.version = 11" and "Schema.version 12"; on main there are 12 migrations (`1.sqm`…`12.sqm`), schema v13 after Slice 10 shared.
+- Known gaps: never run on a real LAN interface; no NSD advertise/discover (stale `lanHint` after a DHCP change needs re-pair); held-event Retry/Dismiss are cosmetic for rejected events; thread-per-connection with no cap (THREAT_MODEL T16 OPEN); identity key/PSKs are in the SQLCipher DB (raw-keyed on Desk since H1).
+
+## H4 — threat model, SBOM, automated final-audit guards  ·  2026-12-25 19:40 IST  ·  commits 159fac7, 7f3813d, 6d74156
+Plan: `docs/plans/h4-threat-model-sbom.md`. Status: **PARTIAL** — guards, SBOM and threat model DONE; reproducibility has no verdict (run 2 killed by memory pressure); H3 (PGP retry, release builds) descoped. `final-audit.ps1` must be re-run after H1/H2 and later merges (not done yet).
+- Scope table (copied from the plan):
+| Bullet | Files | Tests / proof | Status |
+|---|---|---|---|
+| `docs/THREAT_MODEL.md` | `docs/THREAT_MODEL.md` | 38 threats: assets, actors, trust boundaries B1–B8, STRIDE per flow, a code reference + test + residual risk + status per row, the CaMeL/provenance-laundering cases, HANDOFF §6 open items. Android Keystore and the Desk DB key are stated as OPEN. | DONE |
+| SBOM per build | `AuditTasks.kt` (`SbomFragmentTask`, `AggregateSbomTask`), `vaultflow.common-guards.gradle.kts`, `vaultflow.root-guards.gradle.kts` | `sbom` runs in `check`: 163 libraries + 2 models. All 163 are covered: 152 by sha256 pins, 11 by PGP trusted-key rules (`final-audit.ps1` cross-check). | DONE (no licenses, no dependency edges, external binaries not included) |
+| `verifyNoTelemetry` | `GuardTasks.kt` (deny-list +14 prefixes, zero-input fail), `AuditChecks.findTelemetryInSources`, root task | fixtures `telemetry/*`; live negative (firebase import → FAIL); self-test for datatransport/mlkit/sentry coords | DONE |
+| `verifyCommonMainPure` | `AuditChecks.findCommonMainImpurities` | fixtures `common-main/*`; live negative (`import java.io.File` in commonMain → FAIL) | DONE |
+| `verifyLoopbackHttp` | `AuditChecks.findRawHttp`, `config/audit/loopback-http-allowlist.txt` | fixtures `loopback-http/*` (raw client, allowlisted file missing `requireLoopback`, remote URL literal, `external:` outside LINK); live negative | DONE |
+| `verifyServerSocketsBound` | `AuditChecks.findUnboundServerSockets`, `config/audit/server-socket-allowlist.txt` (empty) | fixtures `server-socket/*` (`ServerSocket(8080)`, `"0.0.0.0"`, `InetSocketAddress(9000)`, `DatagramSocket`); live negative | DONE |
+| `verifyNoShellExec` | `AuditChecks.findShellExec`, `config/audit/process-allowlist.txt` | fixtures `shell-exec/*` (shell argv[0] in an allowlisted file, `Runtime.exec`, `sh -c` literal, unlisted ProcessBuilder); live negative | DONE |
+| `verifyNoSecretsInRepo` | `AuditChecks.findSecretViolations`, `VerifyNoSecretsInRepoTask` (`git ls-files` + `git check-ignore --no-index`), `.gitignore` | self-test with synthetic tracked lists; live negative (`git add -f h4probe.jks` → FAIL) | DONE |
+| `verifyCoreManifestPermissions` | `AuditChecks.findPermissionViolations`, `vaultflow.android.core-guards.gradle.kts`, `androidCore/permission-allowlist.txt` | fixtures `manifest/*`; live negative (`RECORD_AUDIO` added → FAIL); INTERNET is rejected even if allowlisted | DONE |
+| `verifyNoContentLogging` (lead request) | `AuditChecks.findContentLogging`, `config/audit/content-logging-allowlist.txt` | fixtures `content-logging/*` | DONE (name heuristic) |
+| Every module applies the guards | `vaultflow.root-guards.gradle.kts` (afterEvaluate check) | configuration fails otherwise | DONE |
+| Reproducibility | `scripts/verify-reproducible.ps1`; reproducible archive flags in `vaultflow.common-guards.gradle.kts` | Run 1 (clean, no build cache) succeeded. **Run 2 was killed by memory pressure (7 parallel agents), so no comparison result exists.** The lead descoped the rest to H3. | PARTIAL |
+| Final audit runner | `scripts/final-audit.ps1`, `docs/AUDIT_REPORT.md`, `docs/audit/dependency-baseline.txt` | run once on the merged tree; report committed | DONE |
+- Real finding fixed: `verifyNoTelemetryDeps` / `verifyNoPrereleaseDeps` had checked zero coordinates on every module since they were added (now 212–569 per module, fail on empty input). `.gitignore` gained `signing.properties`, `*.p12`, `*.pfx`.
+- Live negative run: 7 injected violations, all 7 guards FAILED as expected, tree restored.
+- THREAT_MODEL OPEN items at the time of writing: T1, T2, T3, T5, T6, T7, T11, T13, T16, T17, T19, T20, T21, T24, T29, T33, T34, T36, T37 (several are addressed on Desk by H1/H2/9b/9c but the threat model has not been re-reviewed for them yet; owned by another agent).
+
+## H1 (Desk-first) — DPAPI-wrapped DB key, in-place rekey, app lock + auto-lock, Android FLAG_SECURE  ·  2026-12-25 20:02 IST  ·  commit 74ac6d2
+Plan: `docs/plans/h1-desk-keys-lock.md`. Status: **PARTIAL** — Desk host-DONE; real Windows Security dialog OWNER-PENDING; Android Keystore wrapping NOT DONE (phone still on the dev passphrase); FLAG_SECURE DEVICE-PENDING; backup identity still plaintext; voice not gated by the lock.
+- Scope table (copied from the plan):
+| Bullet | Files | Tests | Status |
+|---|---|---|---|
+| Key provider interface (commonMain) | `shared/.../store/DbKey.kt` | used by every test below | DONE |
+| DPAPI-wrapped 256-bit key, `<profile>/keys/db.key.dpapi`, never raw on disk | `desk/.../security/DpapiKeyProvider.kt` | `DeskSecurityTest.dpapiRoundTripStoresOnlyTheWrappedKey`, `corruptBlobIsNeverReplaced` (real DPAPI; skipped off Windows) | DONE |
+| Raw-key mode; wrong key refuses; right key opens | `shared/.../store/SqlCipherKeys.kt`, `DesktopDbFactory.kt` | `DbKeyMigrationTest.rawKeyOpensWrongKeyAndDevAndPlainSqliteRefuse` | DONE |
+| Key out of the JDBC URL; no secret in exceptions or logs | `SqlCipherKeys.kt` (Properties + `redact`) | `DbKeyMigrationTest.secretsNeverAppearInExceptionsOrLogs` (captures stdout/stderr + full cause chains; planted leaky exception gets redacted) | DONE |
+| In-place dev→raw rekey: backup, rekey, verify, delete, marker | `shared/.../store/DbKeyMigration.kt` | `devToWrappedMigrationKeepsAllRowsEventsAndHashHead` (+ seq stays gapless after rekey) | DONE |
+| Crash at any step → recoverable | same | `crashAfterEachStepIsRecoverable` (all 6 steps), `tornRekeyIsRecoveredFromTheVerifiedBackup`, `staleVerifiedBackupIsNeverRestoredOverNewerData`, `keyCreationFailureLeavesTheDevDbUntouched`, `unreadableWrappedKeyIsNeverReplaced` | DONE |
+| Idempotent second run | same | `secondRunIsIdempotent` (byte-identical file), `freshProfileGetsRawKeyFromTheStart` | DONE |
+| `legacy=4` settings kept | `SqlCipherKeys.properties` (`getV4Defaults`) | old-URL-created DB opens via Properties (all migration tests seed through the dev path) | DONE |
+| Lock on start + 15 min idle auto-lock | `shared/.../security/AppLock.kt`, `desk/.../security/DeskSecurity.kt` | `AppLockTest.startsLockedUnlocksAndAutoLocksAfter15MinIdle` | DONE |
+| Nothing rendered while locked; tray/notifications/overlay redacted | `desk/.../DeskApp.kt`, `DeskTray.kt`, `FocusOverlayWindow.kt`, `security/SecurityScreens.kt` | `DeskSecurityTest.lockedNotificationsCarryNoTitles`; composition gating is code review only (no Compose UI test harness in desk) | PARTIAL (visual OWNER-PENDING) |
+| Windows credential unlock (CredUI + unpack + LogonUserW, buffers zeroed) | `desk/.../security/WindowsCredentialPrompt.kt` | `DeskSecurityTest.windowsUserNamesSplitForLogonUser`; state machine with a fake prompt (`AppLockTest.failedOrCancelledPromptStaysLocked`) | OWNER-PENDING (real dialog, see manual check) |
+| Windows Hello via the same CredUI flow | same | none | NOT DONE (a PIN/Hello tile gives a credential LogonUserW can't check → "choose your Windows password") |
+| "Require unlock" setting (default ON) + `--no-lock` | `DeskSecurity.kt` (`SecuritySettingsStore`), `Main.kt` | `DeskSecurityTest.deskSecurityMigratesADevProfileAndGatesUnlock`, `noLockFlagStartsUnlockedWithoutPersisting`, `AppLockTest.requireUnlockOffNeverLocksByItselfButLockNowWorks` | DONE |
+| Sensitive (health/money) re-auth after 5 min | `AppLock.authorizeSensitive`, `shared/.../ui/SensitiveOpenGate.kt`, `TaskEditor.kt`, `VaultFlowModels.kt`, `VaultFlowRuntime.kt` (2 lines: `sensitivity = …`) | `AppLockTest.sensitiveItemsNeedFreshCredentialAfter5Min` | DONE (host). Note: nothing in the app can mark an item health/money yet, so this is dormant in practice |
+| Settings → Security section | `security/SecurityScreens.kt` (`SecurityPanel`), `DeskApp.kt` Security tab | visual OWNER-PENDING | DONE (code) |
+| 9b backup / restore drill on the raw-keyed DB (merge fix) | `shared/.../backup/DeskBackupService.kt` (`dbKey`), `desk/.../NightDesk.kt`, `Main.kt` | `DbKeyMigrationTest.nightBackupAndRestoreDrillWorkOnTheRawKeyedDb` | DONE |
+| Desk selftest `--phase security` | `security/SecuritySelfTest.kt`, `DeskSelfTest.kt`, `scripts/test-all.ps1` | `DESK_SELFTEST_SECURITY=PASS` (9/9 checks) | DONE |
+| Android FLAG_SECURE | `androidCore/.../MainActivity.kt` | none on host | DEVICE-PENDING |
+| Android Keystore wrapping | none | none | NOT DONE (PARTIAL: needs a device) |
+- Real numbers: dev-passphrase open 147–206 ms vs raw key 2.2–3.2 ms; migration of 80 events / 263 rows 935 ms; `DESK_SELFTEST_SECURITY=PASS` (9/9).
+- First normal start on the owner's real profile rekeys `%APPDATA%\VaultFlow\vaultflow.db` in place (backup → rekey → verify → delete). The real profile was not touched by any test.
+- Known gaps: no Windows Hello/PIN unlock; no lock on Windows session lock/sleep; no Compose UI test that the locked composition shows no vault text; macOS Keychain not built.
+
+## H2 (Desk-first) — Guardian health/invariants/probes/heal ladder/safe mode + audit fixes #9, #13, capture dead letter  ·  2026-12-25 20:14 IST  ·  commit 970afed
+Plan: `docs/plans/h2-guardian.md`. Status: **PARTIAL** — Desk DONE; Android `GuardianWorker` DEVICE-PENDING; mutual watchdog is a stub (`NoPeerWatchdog`, returns null); restore rung is manual-only by design. Migration `11.sqm`.
+- Scope table (copied from the plan):
+| Bullet | Files | Tests | Status |
+|---|---|---|---|
+| A1 components + SLAs, heartbeats into `local_health` | `guardian/GuardianModel.kt` (`ComponentId`, `GuardianConfig.slaMs`), `GuardianEngine.kt` | `GuardianEngineTest.staleHeartbeatInLocalHealthMarksTheComponentSuspect`, chaos `healthyVault…` | DONE |
+| A2 invariants (alarms, stuck approvals, chain head, projections sampled + weekly sandbox rebuild, FTS count, quarantine age) | `guardian/InvariantChecker.kt`, `ProbeRunner.rebuildCompare`, `GuardianComponents.core` | chaos FTS / alarm / drift / sandbox-corrupt; `probesAndDeepChecksRunOnlyWhenDue` | DONE |
+| A3 sandbox probes (capture→reminder, approval+undo, brain round-trip w/ honest SKIP, retrieval) | `guardian/ProbeRunner.kt`, `desktopMain/guardian/DesktopSandbox.kt` | chaos `healthyVault…SandboxProbesNeverTouchTheLiveVault`; selftest START | DONE (brain round-trip proven against loopback fake only) |
+| A4 diagnose: fingerprint + dependency graph → root cause | `GuardianEngine.runCycle`, `Fingerprint` | `aFailureWhoseDependencyAlsoFails…`, `healingTheRootRechecks…`, `throwingCheckIsAFailureWithAContentFreeFingerprint` | DONE |
+| A5 heal ladder, incidents, escalation card, typed restore rung | `GuardianEngine.heal`, `GuardianComponents` | `ladderRunsInOrder…`, chaos llama/embedder/FTS/alarm/dead-letter, `repairRestarts…` | DONE (restore = manual-only by design) |
+| A6 safe mode after 2 failed starts + Repair screen | `desk/DeskGuardian.kt` (`DeskStartGuard`), `Main.kt`, `DeskController` (safeMode), `DeskApp`, `GuardianTab` | `safeModeAfterTwoFailedStartsInARow`; selftest SAFE_MODE (2 real crashed child JVMs → safe → reset → normal) | DONE |
+| A7 mutual watchdog | `PeerWatchdog`, `NoPeerWatchdog` | — | PARTIAL (needs sync; stub by design) |
+| A8 Health UI on Desk | `ui/GuardianTab.kt`, `ui/GuardianModels.kt`, `VaultFlowApp.kt`, `VaultFlowIntentHandler.kt`, runtime H2 block | `guardianStateReachesTheSharedUiThroughTheRuntime` | DONE (no screenshot taken) |
+| A9 chaos tests (kill llama, embedder fail, corrupt sandbox, drop FTS, delete alarm registration) | `desktopTest/GuardianChaosTest.kt`, `desk/GuardianSelfTest.kt` | 10 chaos tests + selftest | DONE |
+| BUILD_PLAN: `GuardianWorker` every 15 min (Android) | — | — | DEVICE-PENDING (Desk-first round; Android has no Guardian engine yet, Health tab hidden there) |
+| B #9 local clock-jump guard + warning + Trust clock | `store/LocalClockGuard.kt`, `EventStore.guardedNow`, runtime `monotonicMs`, Desk + Android roots | `forwardWallClockJumpDoesNotPoisonTheHlc`, `clockGuardRuleSmallDrift…` | DONE |
+| B #9 quarantine Accept / Discard from UI | `EventStore.acceptQuarantined/discardQuarantined`, `QuarantineCodec`, `local_quarantine`, banners + card buttons | `quarantinedPeerCanBeAccepted…`, `…Discarded…QuarantineAgain` | DONE |
+| B #13 refresh race | `VaultFlowRuntime.refreshStateAwait` | `overlappingRefreshesNeverPublishAnOlderSnapshotLast` (verified failing with the fix removed) | DONE |
+| B capture dead letter + Retry UI | runtime `submitCapture`/`flushPending`/`retryDeadLetters`, `local_capture_dead_letter`, `H2Banners` | `failedDirectCapture…`, `failedQueuedCapture…`, chaos `deadLetteredCaptureIsRetriedByGuardian` | DONE |
+| Migration v11 → latest (v12) keeps rows; local tables survive rebuild | `11.sqm` | `DesktopDbMigrationTest.v11DatabaseMigratesToLatest…` | DONE |
+- Real run: `DESK_SELFTEST_GUARDIAN=PASS checks=13 failed=[]` with loopback fakes for llama-server/embedder (the real model was not used). The real Desk GUI was not launched with Guardian this round.
+- Tests: 27 new (`GuardianEngineTest` 9, `H2AuditFixesTest` 7, `GuardianChaosTest` 10, `DesktopDbMigrationTest` +1). Full check was **not** green on the branch (native OOM with parallel agents); targeted suites green.
+- Known gaps: brain round-trip probe only against a fake; clock jump while the app is closed is not caught by the monotonic guard; `--phase guardian` needs `jdk.httpserver` (not in the MSI module list).
+
+## Slice 10 (shared + Desk) — rules engine, nudge budget, Desk drift nudges, UPI parser with OTP drop  ·  2026-12-25 20:19 IST  ·  commit cdca405
+Plan: `docs/plans/slice-10-shared.md`. Status: **PARTIAL** — shared engine + Desk wiring DONE; every Android connector/producer (NotificationListener, usage, calendar, battery, health), widgets, tiles, assistant and phone voice NOT STARTED (phone half). Migration `12.sqm` (schema v13).
+- Scope table (copied from the plan):
+| Bullet | Files | Tests | Status |
+|---|---|---|---|
+| Rules engine §10: Rule {trigger signal/time/place, safe Expr, action, cooldown} | `shared/.../rules/Rules.kt`, `rules/RulesEngine.kt` | `ConnectorsFlowE2ETest`, `ConnectorMinimizationTest.exprIsTotalAndFailsClosed` | DONE (place trigger: contract only, no producer → PARTIAL) |
+| Actions through Gates (rules are actor `rule:<id>`) | `RulesEngine.runTool` → `ToolCommandBuilder` → `CapabilityPolicy` → Allow/Ask(action_queue)/Deny(action.rejected) | `ConnectorsFlowE2ETest.ruleToolActionsGoThroughTheBrainGates` | DONE |
+| Nudge budget 3/day (shared with drift), quiet 22:30–06:30 IST, per-rule "stop suggesting", cooldown | `RulesEngine` (`local_nudges`, `local_nudge_mutes`, `local_rule_state`) | `cooldownBudgetQuietHoursAndMute`, `budgetIsSharedWithTheDeskDriftNudge`, `DeskDriftRulesE2ETest` | DONE |
+| 3–5 default rules | `DefaultRules.all()`: desk_drift, upi_large_debit, low_battery_deep_work, storage_low, evening_spend_review | E2E tests above | DONE (phone-signal rules have no producer on Desk until the phone half) |
+| Wired to the SignalBus | `connectors/Connector.kt` `SignalBus`; `RulesEngine.attach(bus, scope)`; Desk `DeskController` owns bus + engine | `DeskDriftRulesE2ETest` (attach + bus) | DONE |
+| Desk drift §17 → budgeted nudge = tray notice + card | `engines/WorkDrift.kt` `DriftNudgeEngine.detect`; `engines/WorkSensorRunner.kt` (rules mode publishes bus-only `work.drift`); `desk/DeskController.kt` (sink → `DeskNotice` NUDGE tray); cards in device-local `local_rule_nudges` | `DeskDriftRulesE2ETest` (4 tests) | DONE |
+| UPI/bank parser + OTP/PIN drop before storage (pure) | `connectors/UpiParser.kt`, `connectors/SignalMinimizer.kt` | `UpiParserTest` (38 synthetic cases, 9 OTP/PIN/CVV/password drops) | DONE |
+| Connector interface + minimisation | `connectors/Connector.kt`, `SignalMinimizer.kt`, `ConnectorService.kt` (ingest → `signal.recorded` + `ledger.recorded`) | `ConnectorMinimizationTest`, `ConnectorsFlowE2ETest.otpNotificationStoresNothingButADropCount` | DONE in shared; Android producers DEVICE-PENDING (allowlisted in `wiring-allowlist.txt`) |
+| Ledger read model (synced, event-sourced) | `events/LedgerEventPayload.kt`, `store/LedgerCommand.kt`, `store/LedgerProjector.kt`, `Connectors.sq`, `12.sqm` (schema v13; numbers 10 = sync and 11 = H2 must merge first, because SQLDelight's verifyMigration rejects gaps: `Expected migration N, got 12`) | `LedgerProjectionPropertyTest` (1000 cases: live == in-order == shuffled == rebuild), `DesktopDbMigrationTest` v12→v13 | DONE |
+| Desk Settings → Rules section | `desk/RulesPanel.kt`, `DeskApp.kt` tab "Settings · Rules" | manual (UI) | DONE (not screenshot-verified by me) |
+| Desk selftest | `desk/RulesSelfTest.kt`, `DeskSelfTest.kt` `--phase rules` | `DESK_SELFTEST_RULES=PASS` line | DONE (lead to run) |
+- Note: the plan's selftest row says "lead to run"; no `DESK_SELFTEST_RULES` output is recorded in any doc, so the selftest result is **unverified**. Settings · Rules UI not screenshot-verified.
+- Tests: `UpiParserTest` (38 synthetic cases, 9 OTP/PIN/CVV/password drops), `ConnectorsFlowE2ETest`, `ConnectorMinimizationTest`, `DeskDriftRulesE2ETest` (4), `LedgerProjectionPropertyTest` (1000 cases), `DesktopDbMigrationTest` v12→v13.
+
+## Desk UX fix round + Desk QA pass (QA P0/P1)  ·  2026-12-25 20:25 IST  ·  commit c72bcd6
+Plan: `docs/plans/desk-ux-fix.md`; QA: `docs/qa/desk-qa-2026-12-25.md` (+ `DeskQaHarness`, `DeskQaReproTest`, `scripts/qa/desk-qa.ps1`). Status: **DONE for the listed items**, with UI hooks left to the UI redesign (pending merge).
+- Scope table (written from the plan doc, which has no table of its own):
+
+| Bullet | Files | Tests | Status |
+|---|---|---|---|
+| Double launch no longer freezes: `awaitReady()` fails fast on DB open failure | `store/VaultFlowRuntime.kt` (`DbOpenFailedException`) | `DeskQaReproTest.awaitReadyDoesNotHangWhenDbOpenFails`, `DeskUxFixE2ETest.awaitReadyFailsFastWhenTheDbCannotOpen` | DONE |
+| Single-instance lock per profile + focus request | `desktopMain/store/ProfileLock.kt`, `desk/SingleInstance.kt`, `Main.kt` (1 line) | `ProfileLockTest` (incl. a real second JVM) | DONE (window-to-front not visually checked) |
+| DateParser QA-01..04: `tonight at N`, past time rolls forward (+reminder), past-tense `kal` = no date, late-night `kal`, notes keep text and get no due | `capture/DateParser.kt`, `capture/CaptureHandler.kt` | `DateParserQaTest` (28), `DateParserTest`, corpus test, QA-01..04 un-ignored, `DeskUxFixE2ETest` | DONE |
+| Now = ranked, capped at 7, `nowMoreCount` | `store/NowRanking.kt`, `VaultFlowRuntime.refreshState`, `VaultFlowModels.kt` | `NowRankingTest` | DONE (logic); "+N more in Inbox" UI hook NOT DONE (left to UI agent) |
+| Capture latency at 1000 items | `Retrieval.sq` `selectOpenClarifyCardsForUi(limit)` | `qa/CapturePerfTest` (`VF_QA_PERF=1`): p50 37–41 → 20.5 ms | DONE (Inbox still O(n); paging needed at 5k+) |
+| Morning Pack uses today's committed plan, never "Nothing to plan" while Plan has blocks | `night/MorningPack.kt`, `ui/NightTab.kt` (1 label) | `DeskUxFixE2ETest.morningPackUsesTodaysCommittedPlanNotAStaleDraft` | DONE |
+| Night selftest honesty: PASS only with no missing steps | `night/NightVerdict.kt`, `desk/NightSelfTest.kt` | `NowRankingTest.nightVerdictIsPartialWhileStepsAreMissing` | DONE (real `--phase night` not re-run) |
+| Plan tab opens at current time, now line, capped Not-today; jargon removal; card height | — | — | NOT DONE here (UI redesign, pending merge) |
+
+## Brain quality fix, rounds 1 + 2 (QA P0)  ·  2026-12-25 20:32 IST  ·  commit 6bd1266
+Plan: `docs/plans/brain-quality-fix.md`. Status: **PARTIAL** — measurable improvement, target (≥ 4.0/5) reached only by a self-scored ≈ 4.0; #3 and #7 still wrong; tool choice still model-dependent. ARCHITECTURE §5 registry gained `create_habit`, `move_block`, `cancel_reminder` (owner decision 2026-12-25).
+- Scope table (written from the plan doc, which lists changes rather than a scope table):
+
+| Bullet | Files | Tests | Status |
+|---|---|---|---|
+| Ask on by default + one-time brain.json migration + honest model status text | `BrainSettings.kt` (`autoStart = true`, `settingsVersion = 2`), `AskModels.kt`, `VaultFlowRuntime.runAgentRequest` | `ModelInstallerTest.autoStartIsOnByDefaultAndOldFilesMigrateOnce` | DONE |
+| Dates resolved by code (CALENDAR line, `PlanTimeNormalizer` → `DateParser`, normalized again before queueing) | `BrainText.kt`, `LlmPlanner.kt`, `PlanInterpreter.kt`, `PlanGrammar.kt` | `BrainQualityFixTest` (phrase args, request-date override, "in 30 minutes" E2E) | DONE |
+| Reply dates/weekday rendered by code | `BrainText.kt` (`FriendlyTime`) | `BrainQualityFixTest` (weekday repair) | DONE |
+| New tools `create_habit`, `move_block`, `cancel_reminder`; `update_item` refuses time/priority text | `PlanDsl.kt`, `PlanGrammar.kt`, `ToolCommandBuilder.kt`, `DayPlanService.kt` | `BrainQualityFixTest` (`create_habit`, `cancel_reminder` approve + undo, `move_block`, `time_in_text`) | DONE |
+| Duplicate reminder / duplicate item reuse | `ToolCommandBuilder.kt`, `PlanInterpreter.kt` | `duplicateReminderAtTheSameTimeIsRefused`, `reminderWithin60sOfAnActiveOneReusesItsIdAndEmitsNothing` | DONE (model still sometimes picks the wrong tool for #3/#7) |
+| Replies match real outcomes (`ReplyComposer`) | `BrainText.kt`, `PlanInterpreter.kt` | `BrainQualityFixTest` (gate-rejected archive reply) | DONE |
+| Injection hygiene: neutral title for untrusted creates + phishing warning | `ToolCommandBuilder.kt`, `ApprovalService.kt`, `BrainText.kt` | `BrainQualityFixTest` (injection neutral title) | DONE |
+| Round 2: `TargetMatcher`, `RoutingHints`, search_vault hits shown, passed-time `move_block` offers next slot, prompt budget + http_400 retry | `BrainText.kt`, `PlanInterpreter.kt`, `LlmPlanner.kt`, `ToolCommandBuilder.kt` | `wrongTargetIsRetargeted…`, `routingHintsForFreeTimeDeepWorkAndGoals`, `movingABlockToAPassedTimeOffersTheNextFreeSlot`, `promptBudgetDropsTrailingFewShotsButKeepsTheMinimum` | DONE |
+| Real-model QA rerun (25 requests) | QA harness `model` mode | hand-scored by the fixing agent | valid 22/25 (3 invalid = injections, nothing executed); quality ≈ 4.0/5 **self-scored**; injections 5/5 safe; dates correct |
+| 9c evals after the fix | `--selftest --phase evals` | golden **122/150**, safety **117/117** | DONE (golden ran before the prompt-budget change) |
+
+- Next: phone half (see `docs/HANDOFF.md` §4 phone TODO); pending merges: UI redesign, security residuals, Night Mind F/H + Desk installer (see `docs/PROGRESS.md`).

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.9.0 — Desk evening round: voice, tools, self-update, sync, H1/H2/H4, rules, QA fixes (2026-12-25)
+Desk-first; phone side paused (DEVICE-PENDING). Status words follow `docs/PROGRESS.md`; details in each `docs/plans/*.md`.
+- Slice 9a + 9b (earlier today, no entry until now): hybrid retrieval with EmbeddingGemma + Vault tab + Reflex heads; job queue, Night Mind DAG, memory tiers, Morning Pack, age v1 backup + restore drill (PARTIAL: F/H not implemented, no phone fallback).
+- Slice 10 Desk voice (PARTIAL): offline whisper.cpp STT (pinned b5907 CPU build) + SAPI TTS, deterministic voice routing, push-to-talk. Slow on CPU; selftest flaky in QA.
+- Slice 8d: executors for `list_day`, `get_stats`, `propose_plan` (draft → accept/undo), `draft_reply`, `ask_user`, and Desk-only allowlisted `run_script`/`open_workspace` (always Ask). Migration `8.sqm`.
+- Slice 9c (PARTIAL): versioned brain (prompts, few-shots, Reflex heads), golden/regression/safety/perf gates, owner approval, shadow → 20 % canary → promote → monitor → auto-rollback. Migration `9.sqm`.
+- Slice 7b (PARTIAL): in-app Desk sync — one site-local IPv4 listener (OFF by default), QR/code pairing with one-time PSK, 5 s/15 min/syncNow triggers with backoff, conflict notes, Sync tab. Loopback-tested only. New dependency `com.google.zxing:core:3.5.4` (Desk). Migration `10.sqm`.
+- H4 (PARTIAL): `docs/THREAT_MODEL.md` (T1–T38), deterministic CycloneDX SBOM in `check`, new guards (`verifyNoTelemetry`, `verifyCommonMainPure`, `verifyLoopbackHttp`, `verifyServerSocketsBound`, `verifyNoShellExec`, `verifyNoSecretsInRepo`, `verifyCoreManifestPermissions`, `verifyNoContentLogging`), `scripts/final-audit.ps1`. Fixed dependency guards that had checked zero coordinates. No reproducibility verdict.
+- H1 Desk (PARTIAL): DPAPI-wrapped raw SQLCipher key with crash-safe in-place rekey, key out of the JDBC URL, app lock on start + 15 min idle, Windows password unlock, Android `FLAG_SECURE` (code only). Android Keystore not built.
+- H2 Desk (PARTIAL): Guardian heartbeats, invariants, sandbox probes, heal ladder, incidents, safe mode after 2 failed starts, Health tab; audit fixes #9 (local clock-jump guard), #13 (refresh race), capture dead letter, quarantine Accept/Discard. Migration `11.sqm`. Mutual watchdog is a stub.
+- Slice 10 shared (PARTIAL): rules engine with safe expressions, shared 3/day nudge budget + quiet hours, Desk drift nudges through it, UPI/bank parser that drops OTP/PIN/CVV before storage, ledger read model. Migration `12.sqm`. No Android connectors yet.
+- Desk UX fixes + QA pass: single-instance lock, `awaitReady()` no longer hangs on DB failure, DateParser QA-01..04, ranked Now (max 7), Morning Pack uses today's plan, honest `--phase night` verdict, capture p50 at 1000 items 37–41 → 20.5 ms.
+- Brain quality rounds 1+2 (PARTIAL): Ask on by default, dates resolved by code, replies built from real outcomes, `create_habit`/`move_block`/`cancel_reminder`, target matching, duplicate reminder/item reuse, neutral titles + phishing warning for untrusted creates. QA set ≈ 4.0/5 (self-scored), golden 122/150, safety 117/117.
+- Docs: PROGRESS/HANDOFF/FLOWS rewritten for main @ `6bd1266`; MILESTONES record correction for overstated claims (8/8 valid, voice PASS, night PASS).
+
 ## 0.8.0 — Desk round: Slices 5a, 6, 8a (Desk) + 8c, audit fixes (2026-12-25)
 - Audit fixes: sync cursor, key pinning, socket timeouts, DateParser false positives, atomic Desk migrations, honest replay test, ghost reminders after undo (incl. Android receiver).
 - Slice 5a: goals, projects, habits + streaks, task editor + mark done, overdue tasks first, block Start/Done/Skip, skip-twice and overrun re-plan triggers.
