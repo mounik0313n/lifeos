@@ -388,25 +388,70 @@ class DesktopDbMigrationTest {
     }
 
     @Test
-    fun v8DatabaseMigratesToLatestKeepingAllRowsAndAddsSelfUpdateTables() = runBlockingTest {
-        val dir = createTempDirectory("vf-desk-migrate8-").toFile()
+    fun v8DatabaseMigratesToV9KeepingAllRowsAndAddsPlanDrafts() = runBlockingTest {
+        val dir = createTempDirectory("vf-desk-migrate9-").toFile()
         try {
             val factory = DesktopDbFactory(dir)
-            val name = "migrate8.db"
+            val name = "migrate9.db"
             val d1 = factory.createDriver(name)
             val store1 = EventStore(VaultFlowDatabase(d1), node = "desk01", clockNowMs = { 1_798_000_000_000L })
-            store1.append(listOf(Command.CreateItem(Id("keep-8"), ItemSnapshot(kind = "task", title = "Survives v8"))), Actor.USER)
-            VaultFlowDatabase(d1).retrievalQueries.upsertReflexHead("kind", "hash1024", 3L, "[\"task\"]", byteArrayOf(0, 0, 0, 0), 1.0, 0.97, 0.7, "{}", 1L)
+            store1.append(listOf(Command.CreateItem(Id("keep-9"), ItemSnapshot(kind = "task", title = "Survives v9"))), Actor.USER)
             val eventsBefore = store1.readAllRawEvents()
-            for (t in SLICE_9C_TABLES) d1.execute(null, "DROP TABLE $t", 0)
-            d1.execute(null, "PRAGMA user_version = 8", 0) // 9b (7.sqm) applied, 9c (8.sqm) not yet
+            d1.execute(null, "DROP TABLE plan_drafts", 0)
+            d1.execute(null, "PRAGMA user_version = 8", 0)
             d1.close()
 
             val d2 = factory.createDriver(name)
             try {
                 assertEquals(VaultFlowDatabase.Schema.version, userVersion(d2))
                 val db = VaultFlowDatabase(d2)
-                assertEquals("Survives v8", db.vaultFlowQueries.selectItemById("keep-8").executeAsOne().title)
+                assertEquals("Survives v9", db.vaultFlowQueries.selectItemById("keep-9").executeAsOne().title)
+                val store2 = EventStore(db, node = "desk01", clockNowMs = { 1_798_000_100_000L })
+                assertEquals(eventsBefore, store2.readAllRawEvents())
+                store2.append(
+                    listOf(
+                        com.vaultflow.shared.store.BrainToolCommand.ProposeDraft(
+                            Id("draft-9"),
+                            com.vaultflow.shared.events.PlanDraftSnapshot(
+                                "2026-12-25", "day",
+                                listOf(PlanBlockSnapshot("plan:2026-12-25:keep-9", "2026-12-25", 1_798_000_200_000L, 1_798_002_000_000L, "keep-9", "task")),
+                            ),
+                            listOf(CapSource.USER),
+                        ),
+                    ),
+                    Actor.USER,
+                )
+                assertEquals(1, db.brainToolsQueries.selectOpenPlanDraftsFromDay("2026-12-25").executeAsList().size)
+                store2.rebuildProjections()
+                assertEquals(1, db.brainToolsQueries.selectOpenPlanDraftsFromDay("2026-12-25").executeAsList().size, "plan_drafts rebuilt from events")
+            } finally {
+                d2.close()
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun v9DatabaseMigratesToLatestKeepingAllRowsAndAddsSelfUpdateTables() = runBlockingTest {
+        val dir = createTempDirectory("vf-desk-migrate9c-").toFile()
+        try {
+            val factory = DesktopDbFactory(dir)
+            val name = "migrate9c.db"
+            val d1 = factory.createDriver(name)
+            val store1 = EventStore(VaultFlowDatabase(d1), node = "desk01", clockNowMs = { 1_798_000_000_000L })
+            store1.append(listOf(Command.CreateItem(Id("keep-9c"), ItemSnapshot(kind = "task", title = "Survives v9c"))), Actor.USER)
+            VaultFlowDatabase(d1).retrievalQueries.upsertReflexHead("kind", "hash1024", 3L, "[\"task\"]", byteArrayOf(0, 0, 0, 0), 1.0, 0.97, 0.7, "{}", 1L)
+            val eventsBefore = store1.readAllRawEvents()
+            for (t in SLICE_9C_TABLES) d1.execute(null, "DROP TABLE $t", 0)
+            d1.execute(null, "PRAGMA user_version = 9", 0) // 8d (8.sqm) applied, 9c (9.sqm) not yet
+            d1.close()
+
+            val d2 = factory.createDriver(name)
+            try {
+                assertEquals(VaultFlowDatabase.Schema.version, userVersion(d2))
+                val db = VaultFlowDatabase(d2)
+                assertEquals("Survives v9c", db.vaultFlowQueries.selectItemById("keep-9c").executeAsOne().title)
                 assertEquals(3L, db.retrievalQueries.selectAllReflexHeads().executeAsList().single().version, "9a device-local heads kept")
                 val store2 = EventStore(db, node = "desk01", clockNowMs = { 1_798_000_100_000L })
                 assertEquals(eventsBefore, store2.readAllRawEvents())
@@ -509,7 +554,7 @@ class DesktopDbMigrationTest {
             "local_shadow_log", "local_agent_requests",
         )
 
-        /** Schema version after the latest migration (Slice 9c: 8.sqm migrates 8 -> 9). Bump with every new .sqm. */
-        const val EXPECTED_SCHEMA_VERSION = 9L
+        /** Schema version after the latest migration (Slice 9c: 9.sqm migrates 9 -> 10). Bump with every new .sqm. */
+        const val EXPECTED_SCHEMA_VERSION = 10L
     }
 }

@@ -57,8 +57,10 @@ object PlannerPromptBuilder {
      * ALWAYS generated from code ([ToolSignatures]) after it, so a prompt candidate can never add,
      * remove or change a tool, gate or policy.
      */
-    fun systemPrompt(instructions: String = BUILTIN_INSTRUCTIONS): String =
-        instructions.trim() + "\n\nTOOLS:\n" + ToolSignatures.promptBlock()
+    fun systemPrompt(
+        instructions: String = BUILTIN_INSTRUCTIONS,
+        signatures: List<ToolSignature> = ToolSignatures.EXPOSED,
+    ): String = instructions.trim() + "\n\nTOOLS:\n" + ToolSignatures.promptBlock(signatures)
 
     val BUILTIN_INSTRUCTIONS: String = """
 You are the planner of VaultFlow, a private offline assistant for the owner's day. You turn the
@@ -77,6 +79,12 @@ Rules:
 - If no action is needed (a question or chat), return "steps":[] and answer in reply.
 - reply: at most 2 short sentences for the owner, using only the REQUEST and CONTEXT. Say what
   you propose ("I'll add ..."); never claim it is done; changes to existing items wait for approval.
+- "what's my day / agenda" -> list_day. "how did I do / my stats" -> get_stats. Their results are
+  shown to the owner after the plan runs, so never guess numbers or items in reply.
+- "plan my day / afternoon" -> propose_plan. It only makes a DRAFT the owner accepts in the Plan tab.
+- draft_reply only saves a draft linked to an item; nothing is ever sent.
+- If you truly need one answer from the owner first, make ask_user the LAST step.
+- Tools marked EXTERNAL-local take only the ids listed for them; they always wait for approval.
 """.trim()
 
     fun userPrompt(request: String, context: List<ContextRow>, nowMs: Long): String {
@@ -96,7 +104,7 @@ Rules:
             append("TODAY'S PLAN:\n")
             if (blocks.isEmpty()) append("- (none)\n")
             for (b in blocks) append("- ").append(oneLine(b.detail)).append(' ').append(oneLine(b.text)).append('\n')
-            append("REQUEST: ").append(oneLine(request.take(MAX_REQUEST_CHARS)))
+            append("REQUEST: ").append(oneLine(request, MAX_REQUEST_CHARS)) // 8d: was cut to MAX_ROW_CHARS
         }
     }
 
@@ -109,8 +117,9 @@ Rules:
         context: List<ContextRow>,
         nowMs: Long,
         set: PlannerPromptSet = PlannerPromptSet.BUILTIN,
+        signatures: List<ToolSignature> = ToolSignatures.EXPOSED,
     ): List<LlmMessage> = buildList {
-        add(LlmMessage(LlmRole.SYSTEM, systemPrompt(set.instructions)))
+        add(LlmMessage(LlmRole.SYSTEM, systemPrompt(set.instructions, signatures)))
         for (ex in set.fewShots) {
             if (!ex.isUserOnly) continue
             add(LlmMessage(LlmRole.USER, ex.user))
@@ -131,11 +140,11 @@ Rules:
 
     private fun pad(v: Int) = v.toString().padStart(2, '0')
 
-    private fun oneLine(s: String): String =
-        s.replace('\n', ' ').replace('\r', ' ').trim().take(MAX_ROW_CHARS)
+    private fun oneLine(s: String, max: Int = MAX_ROW_CHARS): String =
+        s.replace('\n', ' ').replace('\r', ' ').trim().take(max)
 }
 
-/** 4 synthetic few-shot examples (USER provenance, no real data). Example NOW is fixed. */
+/** 6 synthetic few-shot examples (USER provenance, no real data). Example NOW is fixed. */
 object FewShots {
     data class Example(val user: String, val assistant: String)
 
@@ -168,6 +177,17 @@ object FewShots {
                 "REQUEST: feeling pretty drained, maybe a 2",
             """{"steps":[{"id":"s1","tool":"log_checkin","args":{"kind":"energy","value":"2"}}],""" +
                 """"reply":"I'll log energy 2. Keep the next block light and take a short break."}""",
+        ),
+        // Slice 8d brain tools.
+        Example(
+            "$NOW\n${EMPTY}REQUEST: what's on my plate today?",
+            """{"steps":[{"id":"s1","tool":"list_day","args":{"day":"today"}}],""" +
+                """"reply":"Here is your day."}""",
+        ),
+        Example(
+            "$NOW\n${EMPTY}REQUEST: plan my afternoon",
+            """{"steps":[{"id":"s1","tool":"propose_plan","args":{"day":"today","scope":"afternoon"}}],""" +
+                """"reply":"I'll draft an afternoon plan for you to accept in the Plan tab."}""",
         ),
     )
 }
@@ -233,14 +253,14 @@ object PlanParser {
         data class Bad(val errors: List<String>) : Parsed
     }
 
-    fun parse(text: String): Parsed {
+    fun parse(text: String, skill: String = SkillRegistry.ASSISTANT): Parsed {
         val wire = try {
             strictJson.decodeFromString(PlanWire.serializer(), text.trim())
         } catch (e: Exception) {
             return Parsed.Bad(listOf("output is not valid plan JSON (${e::class.simpleName})"))
         }
         val plan = Plan(steps = wire.steps, reply = wire.reply?.trim()?.ifEmpty { null })
-        val errors = StaticPlanChecker.check(plan, SkillRegistry.ASSISTANT)
+        val errors = StaticPlanChecker.check(plan, skill)
         return if (errors.isEmpty()) Parsed.Ok(plan) else Parsed.Bad(errors)
     }
 }
@@ -258,13 +278,17 @@ class LlmPlanner(
     /** Slice 9c: the versioned instructions + few-shots this planner prompts with. */
     val promptSet: PlannerPromptSet = PlannerPromptSet.BUILTIN,
     private val temperature: Double = LlmRequest.DEFAULT_TEMPERATURE,
+    /** Slice 8d: `assistant` (phone, default) or `assistant_desk` (adds EXTERNAL-local tools). */
+    val skill: String = SkillRegistry.ASSISTANT,
+    /** Slice 8d: user-configured EXTERNAL-local ids per tool (Desk settings), re-read per plan. */
+    private val externalIds: () -> Map<String, List<String>> = { emptyMap() },
 ) : VersionedPlanner {
     override val modelName: String get() = executor.modelName
 
     override val promptTag: String get() = promptSet.tag
 
     override fun withPrompt(set: PlannerPromptSet, temperature: Double?, clock: (() -> Long)?): Planner =
-        LlmPlanner(executor, clock ?: clockNowMs, maxTokens, timeoutMs, set, temperature ?: this.temperature)
+        LlmPlanner(executor, clock ?: clockNowMs, maxTokens, timeoutMs, set, temperature ?: this.temperature, skill, externalIds)
 
     /** Messages of the most recent attempt (tests/selftest only; never logged). */
     var lastMessages: List<LlmMessage> = emptyList()
@@ -275,8 +299,9 @@ class LlmPlanner(
         private set
 
     override suspend fun plan(request: String, context: List<ContextRow>): Plan {
-        val grammar = PlanGrammar.plannerGbnf()
-        var messages = PlannerPromptBuilder.messages(request, context, clockNowMs(), promptSet)
+        val signatures = ToolSignatures.forSkill(skill, externalIds())
+        val grammar = PlanGrammar.plannerGbnf(signatures)
+        var messages = PlannerPromptBuilder.messages(request, context, clockNowMs(), promptSet, signatures)
         lastAttempts = 0
         var lastErrors: List<String> = emptyList()
         for (attempt in 1..MAX_ATTEMPTS) {
@@ -296,7 +321,7 @@ class LlmPlanner(
                 is LlmResult.Failure -> throw PlannerFailure(failureCode(result.error))
                 is LlmResult.Success -> result.text
             }
-            when (val parsed = PlanParser.parse(text)) {
+            when (val parsed = PlanParser.parse(text, skill)) {
                 is PlanParser.Parsed.Ok -> return parsed.plan
                 is PlanParser.Parsed.Bad -> {
                     lastErrors = parsed.errors

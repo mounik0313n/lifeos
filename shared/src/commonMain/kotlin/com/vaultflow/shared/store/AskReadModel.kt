@@ -60,6 +60,11 @@ class AskReadModel(
         latencyMs = res.latencyMs,
         steps = steps(res.trace, planJson?.let(::decodePlan)),
         canUndo = canUndo(res.runId.value),
+        // Slice 8d: deterministic READ results (display only).
+        facts = res.toolResults.map { r ->
+            com.vaultflow.shared.ui.AskFactUi(r.tool, r.summary, r.lines.map { com.vaultflow.shared.ui.AskFactLineUi(it.text, it.trusted) })
+        },
+        draftIds = res.draftIds,
     )
 
     fun planJsonOf(runId: String): String? = brainQueries.selectAgentRunById(runId).executeAsOneOrNull()?.plan

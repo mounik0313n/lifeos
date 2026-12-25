@@ -7,7 +7,10 @@ import com.vaultflow.shared.events.ReminderSnapshot
 import com.vaultflow.shared.model.CapSource
 import com.vaultflow.shared.model.Id
 import com.vaultflow.shared.model.IstTime
+import com.vaultflow.shared.events.EventCodec
+import com.vaultflow.shared.store.BrainToolCommand
 import com.vaultflow.shared.store.Command
+import com.vaultflow.shared.store.PlanDraftService
 import com.vaultflow.shared.store.Items
 import com.vaultflow.shared.store.VaultFlowQueries
 import kotlinx.datetime.LocalDate
@@ -52,6 +55,10 @@ sealed interface EffectBuild {
         val before: List<String> = emptyList(),
         val after: List<String> = emptyList(),
         val scheduledReminder: Pair<String, Long>? = null,
+        /** Slice 8d: extra `$sN.<field>` outputs (e.g. `blocks` of propose_plan). */
+        val outputs: Map<String, String> = emptyMap(),
+        /** Slice 8d: the allowlisted EXTERNAL-local entry an approval would run (no commands until it ran). */
+        val external: ExternalEntry? = null,
     ) : EffectBuild
 
     data class Invalid(val code: String) : EffectBuild
@@ -67,6 +74,10 @@ class ToolCommandBuilder(
     private val queries: VaultFlowQueries,
     private val deviceAffinity: String = "phone",
     private val dateParser: DateParser = DateParser(),
+    /** Slice 8d: `propose_plan` executor (null = tool unavailable on this runtime). */
+    private val planDrafts: PlanDraftService? = null,
+    /** Slice 8d: EXTERNAL-local allowlist (Desk settings); [NoExternalActions] elsewhere. */
+    private val external: ExternalActions = NoExternalActions,
 ) {
     fun build(
         tool: String,
@@ -80,7 +91,67 @@ class ToolCommandBuilder(
         "update_item" -> updateItem(args, caps)
         "reschedule" -> reschedule(args, caps, nowMs)
         "archive_item" -> archiveItem(args, caps)
+        // ---- Slice 8d brain tools ----
+        "propose_plan" -> proposePlan(args, caps, nowMs)
+        "draft_reply" -> draftReply(args, caps, nowMs)
+        "run_script", "open_workspace" -> externalLocal(tool, args)
         else -> EffectBuild.Invalid("no_executor:$tool")
+    }
+
+    private fun proposePlan(args: Map<String, String>, caps: List<CapSource>, nowMs: Long): EffectBuild {
+        val drafts = planDrafts ?: return EffectBuild.Invalid("no_executor:propose_plan")
+        return when (val d = drafts.buildDraft(args["day"], args["scope"]?.ifBlank { null }, nowMs)) {
+            is PlanDraftService.DraftBuild.Invalid -> EffectBuild.Invalid(d.code)
+            is PlanDraftService.DraftBuild.Ready -> {
+                val draftId = Id.uuidv7(nowMs)
+                EffectBuild.Ready(
+                    // Draft provenance = args ∪ every planned task / habit row (never USER-laundered).
+                    commands = listOf(BrainToolCommand.ProposeDraft(draftId, d.snapshot, CapSource.merge(caps, d.caps))),
+                    createdId = draftId.value,
+                    before = listOf("(no draft)"),
+                    after = listOf(
+                        "draft ${d.snapshot.day} ${d.snapshot.scope}: ${d.snapshot.blocks.size} blocks, " +
+                            "${d.snapshot.supersededBlockIds.size} moved off, ${d.snapshot.notToday.size} not today",
+                    ),
+                    outputs = mapOf("blocks" to d.snapshot.blocks.size.toString()),
+                )
+            }
+        }
+    }
+
+    /** A DRAFT item linked to [to_item] (kind `draft`); it is never sent anywhere. */
+    private fun draftReply(args: Map<String, String>, caps: List<CapSource>, nowMs: Long): EffectBuild {
+        val targetId = (args["to_item"] ?: args["to"])?.trim().orEmpty()
+        val target = activeItem(targetId) ?: return EffectBuild.Invalid("unknown item")
+        val text = args["text"]?.trim().orEmpty()
+        if (text.isEmpty()) return EffectBuild.Invalid("missing text")
+        val id = Id.uuidv7(nowMs)
+        val snapshot = ItemSnapshot(
+            kind = KIND_DRAFT,
+            title = "Reply: ${target.title}".take(MAX_TITLE),
+            body = ("re: item ${target.id}\n\n$text").take(MAX_BODY),
+            area = target.area,
+            projectId = target.project_id,
+        )
+        // The title is derived from the target, so the draft carries the target's caps too.
+        val draftCaps = CapSource.merge(caps, EventCodec.decodeCaps(target.caps))
+        return EffectBuild.Ready(
+            commands = listOf(Command.CreateItem(id, snapshot, draftCaps)),
+            createdId = id.value,
+            before = listOf("(no draft)"),
+            after = listOf("draft: ${snapshot.title} (not sent)"),
+        )
+    }
+
+    private fun externalLocal(tool: String, args: Map<String, String>): EffectBuild {
+        val id = (args["id"] ?: args["scriptId"] ?: args["script"] ?: args["workspace"])?.trim().orEmpty()
+        val entry = external.entry(tool, id) ?: return EffectBuild.Invalid("not_allowlisted")
+        return EffectBuild.Ready(
+            commands = emptyList(),
+            before = listOf("(not run)"),
+            after = listOf("run: ${entry.command.joinToString(" ")}", "in: ${entry.workingDir}", "timeout: ${entry.timeoutSec}s"),
+            external = entry,
+        )
     }
 
     private fun createItem(args: Map<String, String>, caps: List<CapSource>, nowMs: Long): EffectBuild {
@@ -219,5 +290,6 @@ class ToolCommandBuilder(
     companion object {
         const val MAX_TITLE = 200
         const val MAX_BODY = 2000
+        const val KIND_DRAFT = "draft"
     }
 }

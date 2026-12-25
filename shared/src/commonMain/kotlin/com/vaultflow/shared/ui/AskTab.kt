@@ -48,6 +48,7 @@ fun AskTab(state: AskUiState, onIntent: (VaultFlowIntent) -> Unit, updates: Brai
             }
         }
         state.last?.let { last -> item(key = "last") { LastResult(last, onIntent) } }
+        state.question?.let { q -> item(key = "question") { AskQuestionCard(q, state.questionAnswer, state.running, onIntent) } } // Slice 8d
         if (state.approvals.isNotEmpty()) {
             item(key = "appr-h") { Text("Approvals (${state.approvals.size})", fontWeight = FontWeight.Bold) }
             items(state.approvals, key = { "appr-" + it.actionId }) { card -> ApprovalCard(card, state, onIntent) }
@@ -107,6 +108,8 @@ private fun LastResult(last: AskResultUi, onIntent: (VaultFlowIntent) -> Unit) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(10.dp)) {
             last.reply?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
+            AskFacts(last.facts) // Slice 8d
+            if (last.draftIds.isNotEmpty()) Text("Draft plan ready: accept it in the Plan tab.", style = MaterialTheme.typography.bodySmall)
             Text("${last.outcome} · ${last.latencyMs} ms", style = MaterialTheme.typography.labelSmall)
             for (s in last.steps) StepLine(s)
             if (last.canUndo) {

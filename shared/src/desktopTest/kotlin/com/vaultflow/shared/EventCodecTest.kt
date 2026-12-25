@@ -76,6 +76,18 @@ class EventCodecTest {
         com.vaultflow.shared.events.BrainStageChangedPayload("v-1", "candidate", "shadow", "gates_pass", """{"pass":true,"code":"gates_pass"}"""),
         com.vaultflow.shared.events.BrainStageChangedPayload("v-1", "canary", "rolled_back", "canary_degraded:rejection_rate", null),
         com.vaultflow.shared.events.BrainApprovalDecidedPayload("v-1", "approved"),
+        // Slice 8d
+        com.vaultflow.shared.events.PlanDraftProposedPayload(
+            com.vaultflow.shared.events.PlanDraftSnapshot(
+                "2026-12-25", "afternoon",
+                listOf(PlanBlockSnapshot("plan:2026-12-25:it-1", "2026-12-25", 1_798_000_000_000L, 1_798_001_800_000L, "it-1", "task", reason = "score=0.4")),
+                listOf("plan:2026-12-25:it-2"),
+                listOf(NotTodaySnapshot("it-3", reason = "no_capacity")),
+            ),
+        ),
+        com.vaultflow.shared.events.PlanDraftWithdrawnPayload(com.vaultflow.shared.events.PlanDraftSnapshot("2026-12-25", "day", emptyList())),
+        com.vaultflow.shared.events.PlanDraftStatusPayload("draft", "accepted"),
+        com.vaultflow.shared.events.ExternalRunRecordedPayload("run_script", "run_tests", 0, false, 1234L),
         ItemCreatedPayload(ItemSnapshot(kind = "task", title = "Alpha", body = "Body", priority = 2)),
         ItemDeletedPayload(ItemSnapshot(kind = "task", title = "Alpha", body = "Body", priority = 2)),
         ItemUpdatedPayload(mapOf("title" to FieldChange(JsonPrimitive("Old"), JsonPrimitive("New")))),

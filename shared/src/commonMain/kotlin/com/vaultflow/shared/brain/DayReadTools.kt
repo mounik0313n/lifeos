@@ -1,0 +1,187 @@
+package com.vaultflow.shared.brain
+
+import com.vaultflow.shared.engines.HabitSchedule
+import com.vaultflow.shared.events.EventCodec
+import com.vaultflow.shared.events.STATUS_ACTIVE
+import com.vaultflow.shared.events.SignalRecordedPayload
+import com.vaultflow.shared.events.WorkActivityData
+import com.vaultflow.shared.model.CapSource
+import com.vaultflow.shared.model.IstTime
+import com.vaultflow.shared.store.DayPlanService
+import com.vaultflow.shared.store.GoalsProjector
+import com.vaultflow.shared.store.PlanDraftService
+import com.vaultflow.shared.store.VaultFlowDatabase
+import kotlinx.datetime.DatePeriod
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.LocalTime
+import kotlinx.datetime.minus
+import kotlinx.datetime.plus
+
+/** One display line of a READ tool result. [trusted] = the source row is entirely USER provenance. */
+data class ToolResultLine(val text: String, val trusted: Boolean)
+
+/**
+ * Deterministic result of a READ tool, shown to the owner under the reply (Ask tab). It is NEVER sent back to
+ * the Planner (plan-then-execute, no agent loop) and never stored in `agent_runs`.
+ */
+data class ToolResult(val stepId: String, val tool: String, val summary: String, val lines: List<ToolResultLine>)
+
+/** A READ tool's output: Plan DSL fields (Cap-tagged as a whole) + the display result. */
+data class ReadToolOutput(val value: TaggedValue<Map<String, String>>, val display: ToolResult)
+
+/**
+ * Slice 8d `list_day` / `get_stats` executors (ARCHITECTURE §5 READ tools). Pure reads over the read models.
+ * - `list_day`: blocks / due tasks / reminders / habits of one IST day. Titles are joined from the SOURCE rows
+ *   and the output caps are the union of those rows' caps, so a NOTE- or NOTIF-derived title stays untrusted
+ *   (and an effect step fed from it is gated accordingly).
+ * - `get_stats`: numbers only (counts, percentages, minutes), so its caps are `USER`.
+ */
+class DayReadTools(
+    database: VaultFlowDatabase,
+    private val clockNowMs: () -> Long,
+) {
+    private val queries = database.vaultFlowQueries
+    private val goalsQueries = database.goalsQueries
+    private val toolQueries = database.brainToolsQueries
+    private val workQueries = database.workQueries
+
+    fun listDay(stepId: String, dayArg: String?, nowMs: Long = clockNowMs()): ReadToolOutput {
+        val today = IstTime.toLocalDateTime(nowMs).date
+        val day = PlanDraftService.resolveDay(dayArg, today) ?: today
+        val dayStr = day.toString()
+        val fromMs = atMinute(day, 0)
+        val toMs = atMinute(day.plus(DatePeriod(days = 1)), 0)
+        val caps = mutableSetOf<CapSource>()
+        val lines = mutableListOf<ToolResultLine>()
+        fun capsOf(raw: String): List<CapSource> = EventCodec.decodeCaps(raw)
+        fun line(text: String, rowCaps: List<CapSource>) {
+            caps += rowCaps
+            lines += ToolResultLine(text, rowCaps.isNotEmpty() && rowCaps.all { it.isUser })
+        }
+
+        val habitRows = goalsQueries.selectVisibleHabits().executeAsList().filter { it.status == STATUS_ACTIVE }
+        val habitById = habitRows.associateBy { it.id }
+        val blocks = queries.selectActivePlanBlocksForDay(dayStr).executeAsList()
+        var blockCount = 0
+        for (b in blocks) {
+            val src = b.item_id ?: continue
+            val (title, rowCaps) = if (b.kind == DayPlanService.KIND_HABIT) {
+                val h = habitById[src] ?: continue
+                h.title to capsOf(h.caps)
+            } else {
+                val it = queries.selectItemById(src).executeAsOneOrNull()?.takeIf { r -> r.deleted == 0L } ?: continue
+                it.title to capsOf(it.caps)
+            }
+            blockCount++
+            line("${hhmm(b.start_at)}-${hhmm(b.end_at)} $title" + if (b.locked == 1L) " (locked)" else "", rowCaps)
+        }
+        val overdueRows = if (day == today) {
+            toolQueries.selectOverdueOpenTasks(fromMs).executeAsList().map { DueRow(it.id, it.title, it.due_at, it.caps) }
+        } else {
+            emptyList()
+        }
+        val due = (overdueRows + toolQueries.selectOpenTasksDueBetween(fromMs, toMs).executeAsList().map { DueRow(it.id, it.title, it.due_at, it.caps) })
+            .distinctBy { it.id }
+        for (t in due) {
+            val overdue = (t.due_at ?: 0L) < fromMs
+            line("task: ${t.title} (" + (if (overdue) "overdue" else "due ${hhmm(t.due_at ?: 0L)}") + ")", capsOf(t.caps))
+        }
+        val reminders = toolQueries.selectActiveRemindersBetween(fromMs, toMs).executeAsList()
+        for (r in reminders) {
+            val item = r.item_id?.let { queries.selectItemById(it).executeAsOneOrNull() }
+            line("reminder ${hhmm(r.fire_at)}" + (item?.let { ": ${it.title}" } ?: ""), item?.let { capsOf(it.caps) } ?: listOf(CapSource.USER))
+        }
+        val doneOnDay = goalsQueries.selectHabitIdsDoneOnDay(dayStr).executeAsList().toSet()
+        val dueHabits = habitRows.filter { HabitSchedule.matches(it.schedule, day) }
+        for (h in dueHabits) line("habit: ${h.title}" + if (h.id in doneOnDay) " (done)" else "", capsOf(h.caps))
+
+        val summary = "$dayStr: $blockCount plan blocks, ${due.size} tasks due, " +
+            "${reminders.size} reminders, ${dueHabits.size} habits (${dueHabits.count { it.id in doneOnDay }} done)"
+        val outCaps = caps.ifEmpty { mutableSetOf(CapSource.USER) }
+        val value = mapOf(
+            "day" to dayStr,
+            "blocks" to blockCount.toString(),
+            "tasks" to due.size.toString(),
+            "reminders" to reminders.size.toString(),
+            "habits" to dueHabits.size.toString(),
+            "summary" to summary,
+        )
+        return ReadToolOutput(TaggedValue(value, outCaps), ToolResult(stepId, "list_day", summary, lines))
+    }
+
+    fun getStats(stepId: String, range: String?, metric: String?, nowMs: Long = clockNowMs()): ReadToolOutput {
+        val r = range?.lowercase()?.takeIf { it in ToolSignatures.STAT_RANGES } ?: "day"
+        val m = metric?.lowercase()?.takeIf { it in ToolSignatures.STAT_METRICS } ?: "all"
+        val today = IstTime.toLocalDateTime(nowMs).date
+        val days = when (r) {
+            "week" -> 7
+            "month" -> 30
+            else -> 1
+        }
+        val firstDay = today.minus(DatePeriod(days = days - 1))
+        val fromMs = atMinute(firstDay, 0)
+        val toMs = atMinute(today.plus(DatePeriod(days = 1)), 0)
+
+        val tasksDone = toolQueries.countTasksDoneBetween(fromMs, toMs).executeAsOne()
+        val blocks = toolQueries.selectActivePlanBlocksBetweenDays(firstDay.toString(), today.toString()).executeAsList()
+        val progress = goalsQueries.selectAllBlockProgress().executeAsList().associateBy { it.block_id }
+        val past = blocks.filter { it.end_at <= nowMs || progress[it.id]?.status == GoalsProjector.STATUS_DONE }
+        val done = past.count { progress[it.id]?.status == GoalsProjector.STATUS_DONE }
+        val skipped = blocks.count { progress[it.id]?.status == GoalsProjector.STATUS_SKIPPED }
+        val overrun = blocks.count { b ->
+            val p = progress[b.id]
+            p?.status == GoalsProjector.STATUS_DONE && (p.finished_at ?: 0L) > b.end_at
+        }
+        val adherence = if (past.isEmpty()) 0 else (done * 100) / past.size
+        val bestStreak = goalsQueries.selectVisibleHabits().executeAsList().filter { it.status == STATUS_ACTIVE }.maxOfOrNull { h ->
+            val doneDays = goalsQueries.selectDoneHabitDays(h.id).executeAsList().mapNotNull { runCatching { LocalDate.parse(it) }.getOrNull() }.toSet()
+            HabitSchedule.streak(h.schedule, doneDays, today)
+        } ?: 0
+        val workSeconds = workQueries.selectSignalsBetween(SignalRecordedPayload.KIND_WORK_ACTIVITY, fromMs, minOf(toMs, nowMs + 1), nowMs)
+            .executeAsList()
+            .sumOf { row ->
+                runCatching { EventCodec.json.decodeFromString(WorkActivityData.serializer(), row.data_).seconds }.getOrDefault(0).toLong()
+            }
+        val workMinutes = workSeconds / 60
+
+        val label = when (r) {
+            "week" -> "last 7 days"
+            "month" -> "last 30 days"
+            else -> "today"
+        }
+        val parts = buildList {
+            if (m == "all" || m == "tasks") add("$tasksDone tasks done")
+            if (m == "all" || m == "adherence") add("plan adherence $adherence% ($done done, $skipped skipped, $overrun overran)")
+            if (m == "all" || m == "habits") add("best habit streak $bestStreak")
+            if (m == "all" || m == "work") add("$workMinutes work minutes")
+        }
+        val summary = "$label: " + parts.joinToString(", ")
+        val value = mapOf(
+            "range" to r,
+            "tasks_done" to tasksDone.toString(),
+            "blocks_done" to done.toString(),
+            "blocks_skipped" to skipped.toString(),
+            "blocks_overrun" to overrun.toString(),
+            "adherence_pct" to adherence.toString(),
+            "best_streak" to bestStreak.toString(),
+            "work_minutes" to workMinutes.toString(),
+            "summary" to summary,
+        )
+        // Numbers only: no title or text from any row, so the value is USER provenance.
+        return ReadToolOutput(
+            TaggedValue(value, setOf(CapSource.USER)),
+            ToolResult(stepId, "get_stats", summary, parts.map { ToolResultLine(it, trusted = true) }),
+        )
+    }
+
+    private class DueRow(val id: String, val title: String, val due_at: Long?, val caps: String)
+
+    private fun atMinute(day: LocalDate, minuteOfDay: Int): Long =
+        IstTime.toEpochMs(LocalDateTime(day, LocalTime(minuteOfDay / 60, minuteOfDay % 60)))
+
+    private fun hhmm(ms: Long): String {
+        val dt = IstTime.toLocalDateTime(ms)
+        return "${dt.hour.toString().padStart(2, '0')}:${dt.minute.toString().padStart(2, '0')}"
+    }
+}

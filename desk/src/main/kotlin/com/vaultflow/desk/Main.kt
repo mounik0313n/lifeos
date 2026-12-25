@@ -8,6 +8,7 @@ import com.vaultflow.shared.brain.desk.DeskSelfUpdate
 import com.vaultflow.shared.brain.desk.EmbedderSettingsStore
 import com.vaultflow.shared.brain.embed.RetrievalWiring
 import com.vaultflow.shared.brain.desk.ModelManifest
+import com.vaultflow.shared.brain.desk.ProcessExternalActions
 import com.vaultflow.shared.store.DesktopDbFactory
 import com.vaultflow.shared.store.VaultFlowDatabase
 import com.vaultflow.shared.store.VaultFlowRuntime
@@ -44,6 +45,9 @@ fun main(args: Array<String>) {
     val factory = DesktopDbFactory(baseDir = profileDir)
     val runtimeRef = arrayOfNulls<VaultFlowRuntime>(1)
     val dbRef = arrayOfNulls<VaultFlowDatabase>(1) // Slice 9b: backup service reads the opened DB
+    // Slice 8d: EXTERNAL-local allowlist = ONLY the owner's Desk settings (Scripts tab); ships empty.
+    val settingsStore = DeskSettingsStore(profileDir)
+    val externalActions = ProcessExternalActions { settingsStore.load().settings.scripts }
     val brainControl = DeskBrainControl(
         settings = BrainSettingsStore.loadOrCreate(profileDir),
         manifest = ModelManifest.bundled(),
@@ -64,10 +68,11 @@ fun main(args: Array<String>) {
         deviceAffinity = DESK_AFFINITY,
         onReminderScheduled = reminders::onScheduled,
         onReminderCancelled = reminders::onCancelled,
-        brain = brainControl.wiring(),
+        brain = brainControl.wiring(external = externalActions),
         retrieval = RetrievalWiring(embedderControl.embedder, embedderControl),
         night = deskNightWiring(profileDir, brainControl, { checkNotNull(dbRef[0]) }), // Slice 9b (NightDesk.kt)
         selfUpdate = DeskSelfUpdate.wiring(), // Slice 9c: eval-gate sandbox + hourly stage advance
+        externalActions = externalActions,
     ).also {
         runtimeRef[0] = it
         it.start()
@@ -79,7 +84,7 @@ fun main(args: Array<String>) {
     val controller = DeskController(
         runtime = runtime,
         reminders = reminders,
-        settingsStore = DeskSettingsStore(profileDir),
+        settingsStore = settingsStore,
         probe = JnaForegroundWindowProbe(),
         notices = notices,
         scope = appScope,

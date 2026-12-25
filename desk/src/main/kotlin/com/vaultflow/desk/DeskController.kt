@@ -237,6 +237,16 @@ internal class DeskController(
         refreshWork()
     }
 
+    /** Slice 8d Scripts tab: the owner's EXTERNAL-local allowlist (re-read from the settings file). */
+    fun scripts(): List<com.vaultflow.shared.engines.DeskScript> = settingsStore.load().settings.scripts
+
+    /** Slice 8d: validates + writes the allowlist; returns errors (nothing written when any). */
+    fun saveScripts(scripts: List<com.vaultflow.shared.engines.DeskScript>): List<String> {
+        val errors = settingsStore.save(settingsStore.load().settings.copy(scripts = scripts))
+        if (errors.isEmpty()) reloadSettings()
+        return errors
+    }
+
     private fun registerHotkey() {
         hotkey?.stop()
         hotkey = null

@@ -31,7 +31,7 @@ import com.vaultflow.shared.store.VaultFlowRuntime
 import com.vaultflow.shared.ui.VaultFlowApp
 import com.vaultflow.shared.ui.VaultFlowIntentHandler
 
-private enum class DeskTab { APP, WORK, VOICE }
+private enum class DeskTab { APP, WORK, VOICE, SCRIPTS }
 
 /**
  * Desk UI shell: main window (shared VaultFlowApp + Desk-only Work tab), tray, hotkey command bar
@@ -88,6 +88,9 @@ internal fun ApplicationScope.DeskApp(
                         }) {
                             Text("Work", fontWeight = if (tab == DeskTab.WORK) FontWeight.Bold else FontWeight.Normal)
                         }
+                        TextButton(onClick = { tab = DeskTab.SCRIPTS }) { // Slice 8d
+                            Text("Scripts", fontWeight = if (tab == DeskTab.SCRIPTS) FontWeight.Bold else FontWeight.Normal)
+                        }
                         TextButton(onClick = { controller.openCommandBar() }) { Text("Command bar") }
                         if (voice != null) {
                             TextButton(onClick = { tab = DeskTab.VOICE }) {
@@ -110,6 +113,7 @@ internal fun ApplicationScope.DeskApp(
                 DeskTab.APP -> VaultFlowApp(state = state, onIntent = { intentHandler.handle(it) })
                 DeskTab.WORK -> MaterialTheme { Surface { WorkPanel(controller) } }
                 DeskTab.VOICE -> if (voice != null) VoiceTab(voice)
+                DeskTab.SCRIPTS -> MaterialTheme { Surface { ScriptsPanel(controller) } }
             }
         }
     }

@@ -35,6 +35,10 @@ data class AskResultUi(
     val latencyMs: Long,
     val steps: List<AskStepUi>,
     val canUndo: Boolean,
+    /** Slice 8d: deterministic READ results (list_day / get_stats), shown under the reply. */
+    val facts: List<AskFactUi> = emptyList(),
+    /** Slice 8d: drafts created by propose_plan (accept them in the Plan tab). */
+    val draftIds: List<String> = emptyList(),
 )
 
 data class ApprovalCardUi(
@@ -67,6 +71,9 @@ data class AskUiState(
     val editDraft: Map<String, String> = emptyMap(),
     /** Saga id of the last approval, offered for undo. */
     val lastApprovalSagaId: String? = null,
+    /** Slice 8d: open `ask_user` question card (answer continues the conversation as a new request). */
+    val question: AskQuestionUi? = null,
+    val questionAnswer: String = "",
 )
 
 /** Ask tab intents (Slice 8c). Handled by [AskIntentHandler]. */
@@ -106,6 +113,7 @@ object AskMessages {
         "gate_reject" -> "rejected by gate"
         "read" -> "read"
         "planner_failed" -> "planner failed"
+        "asked_user" -> "asked you"
         else -> decision
     }
 }

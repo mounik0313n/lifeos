@@ -156,7 +156,7 @@ class PlanInterpreterE2ETest {
             Plan(
                 listOf(
                     PlanStep("s1", "search_vault", mapOf("query" to "flyer")),
-                    PlanStep("s2", "run_script", mapOf("scriptId" to "\$s1.top")),
+                    PlanStep("s2", "run_script", mapOf("id" to "\$s1.top")),
                 ),
             )
         })

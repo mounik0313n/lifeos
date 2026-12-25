@@ -44,6 +44,10 @@ import com.vaultflow.shared.events.ReminderFiredPayload
 import com.vaultflow.shared.events.ReminderScheduledPayload
 import com.vaultflow.shared.events.SignalRecordedPayload
 import com.vaultflow.shared.events.SyncAckedPayload
+import com.vaultflow.shared.events.ExternalRunRecordedPayload
+import com.vaultflow.shared.events.PlanDraftProposedPayload
+import com.vaultflow.shared.events.PlanDraftStatusPayload
+import com.vaultflow.shared.events.PlanDraftWithdrawnPayload
 import com.vaultflow.shared.model.CapSource
 import com.vaultflow.shared.model.Hlc
 import kotlinx.serialization.encodeToString
@@ -71,6 +75,7 @@ class Projector(
     workQueries: WorkQueries,
     retrievalQueries: RetrievalQueries, // Slice 9a
     memoryQueries: MemoryQueries,
+    brainToolsQueries: BrainToolsQueries, // Slice 8d
     selfUpdateQueries: SelfUpdateQueries, // Slice 9c
 ) {
     private val plan = PlanProjector(queries)
@@ -80,6 +85,7 @@ class Projector(
     private val clarify = ClarifyProjector(retrievalQueries) // Slice 9a
     private val memory = MemoryProjector(memoryQueries) // Slice 9b
     private val brainVersions = BrainVersionProjector(selfUpdateQueries) // Slice 9c
+    private val drafts = PlanDraftProjector(brainToolsQueries) // Slice 8d
 
     fun apply(event: Event) {
         when (val payload = event.payload) {
@@ -173,9 +179,14 @@ class Projector(
             is BrainVersionProposedPayload -> brainVersions.applyProposed(event.entityId.value, event.node, event.hlc, payload)
             is BrainStageChangedPayload -> brainVersions.applyStageChanged(event.id.value, event.entityId.value, event.hlc, payload)
             is BrainApprovalDecidedPayload -> brainVersions.applyApproval(event.entityId.value, event.hlc, payload)
+            // Slice 8d plan drafts (LWW by HLC, see PlanDraftProjector).
+            is PlanDraftProposedPayload ->
+                drafts.applyProposed(event.entityId.value, event.hlc, event.caps, payload.snapshot, isUndo = event.undoOf != null)
+            is PlanDraftWithdrawnPayload -> drafts.applyWithdrawn(event.entityId.value, event.hlc, event.caps)
+            is PlanDraftStatusPayload -> drafts.applyStatus(event.entityId.value, event.hlc, event.caps, payload.after)
             // Irreversible events with no read model. Listed explicitly (no `else`) so a new
             // payload type without a projection is a compile error, not a silent no-op.
-            is CaptureReceivedPayload, is ActionRejectedPayload, is SyncAckedPayload -> Unit
+            is CaptureReceivedPayload, is ActionRejectedPayload, is SyncAckedPayload, is ExternalRunRecordedPayload -> Unit
         }
     }
 
@@ -193,7 +204,11 @@ class Projector(
         queries.deleteAllAgentRuns()
         clarify.clear() // Slice 9a
         brainVersions.clear() // Slice 9c
+        drafts.clear() // Slice 8d
     }
+
+    /** Slice 8d: current `status` of a plan draft (null if unknown), for undo conflict checks. */
+    fun getPlanDraftStatus(draftId: String): String? = drafts.currentStatus(draftId)
 
     fun getGoalsFieldValue(payload: FieldUpdatePayload, entityId: String, field: String): JsonElement? =
         goals.currentFieldValue(payload, entityId, field)

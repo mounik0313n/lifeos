@@ -54,4 +54,22 @@ internal class DeskSettingsStore(profileDir: File) {
         }
         return DeskSettingsCodec.decode(text)
     }
+
+    /**
+     * Slice 8d: writes [settings] (validated first; nothing is written when invalid). Used by the Scripts tab, the
+     * ONLY place the EXTERNAL-local allowlist is edited from the app. Returns the validation errors.
+     */
+    fun save(settings: DeskSettings): List<String> {
+        val checked = DeskSettingsCodec.validate(settings)
+        if (checked.errors.isNotEmpty()) return checked.errors
+        val tmp = File(file.parentFile, file.name + ".tmp")
+        return runCatching {
+            tmp.writeText(DeskSettingsCodec.encode(checked.settings), Charsets.UTF_8)
+            if (!tmp.renameTo(file)) {
+                file.writeText(tmp.readText(Charsets.UTF_8), Charsets.UTF_8)
+                tmp.delete()
+            }
+            emptyList<String>()
+        }.getOrElse { listOf("cannot write ${file.name}") }
+    }
 }

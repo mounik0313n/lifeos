@@ -1,8 +1,11 @@
 package com.vaultflow.shared.brain.desk
 
 import com.vaultflow.shared.brain.BrainWiring
+import com.vaultflow.shared.brain.ExternalActions
 import com.vaultflow.shared.brain.LlmPlanner
 import com.vaultflow.shared.brain.LlmReader
+import com.vaultflow.shared.brain.NoExternalActions
+import com.vaultflow.shared.brain.SkillRegistry
 import com.vaultflow.shared.brain.llm.BrainControl
 import com.vaultflow.shared.brain.llm.BrainStatus
 import com.vaultflow.shared.brain.llm.LlmError
@@ -46,8 +49,24 @@ class DeskBrainControl(
     val manager = LlamaServerManager(settings, health = { executor.health() })
 
     /** Wiring handed to `VaultFlowRuntime` (Flow B). */
-    fun wiring(clock: () -> Long = System::currentTimeMillis): BrainWiring =
-        BrainWiring(planner = LlmPlanner(executor, clock), reader = LlmReader(executor), control = this)
+    fun wiring(
+        /** Slice 8d: EXTERNAL-local ids configured by the owner (Desk settings); shown to the planner only if any. */
+        external: ExternalActions = NoExternalActions,
+        clock: () -> Long = System::currentTimeMillis,
+    ): BrainWiring = BrainWiring(
+        planner = LlmPlanner(
+            executor,
+            clock,
+            skill = SkillRegistry.ASSISTANT_DESK,
+            externalIds = {
+                listOf(ProcessExternalActions.TOOL_RUN_SCRIPT, ProcessExternalActions.TOOL_OPEN_WORKSPACE)
+                    .associateWith { external.allowlist(it).toList() }
+            },
+        ),
+        reader = LlmReader(executor),
+        control = this,
+        skill = SkillRegistry.ASSISTANT_DESK,
+    )
 
     /** App start: cheap model check + health probe; optional auto-start. */
     suspend fun initialize() {

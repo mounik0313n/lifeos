@@ -104,6 +104,10 @@ data class PlanUiState(
     val hasPlan: Boolean = false,
     val message: String? = null,
     val undo: PlanUndoPrompt? = null,
+    /** Slice 8d: open `propose_plan` drafts (today or later) awaiting Accept / Reject. */
+    val drafts: List<PlanDraftUi> = emptyList(),
+    /** Slice 8d: the last accepted draft, offered for undo. */
+    val acceptedDraftId: String? = null,
 )
 
 data class VaultFlowUiState(

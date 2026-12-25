@@ -6,6 +6,8 @@ import com.vaultflow.shared.model.CapSource
 import com.vaultflow.shared.model.Id
 import com.vaultflow.shared.store.Action_queue
 import com.vaultflow.shared.store.AppendOutcome
+import com.vaultflow.shared.store.BrainToolCommand
+import com.vaultflow.shared.store.PlanDraftService
 import com.vaultflow.shared.store.Command
 import com.vaultflow.shared.store.EventStore
 import com.vaultflow.shared.store.VaultFlowDatabase
@@ -33,7 +35,13 @@ data class PendingApproval(
 )
 
 sealed interface ApprovalOutcome {
-    data class Committed(val sagaId: String, val eventIds: List<String>, val reminders: List<Pair<String, Long>>) : ApprovalOutcome
+    data class Committed(
+        val sagaId: String,
+        val eventIds: List<String>,
+        val reminders: List<Pair<String, Long>>,
+        /** Slice 8d: EXTERNAL-local actions that ran (allowlisted id → exit code only). Not undoable. */
+        val externalRuns: List<Pair<String, ExternalRunResult>> = emptyList(),
+    ) : ApprovalOutcome
     data class Refused(val code: String) : ApprovalOutcome
     data class Failed(val sagaId: String, val code: String, val compensated: Int) : ApprovalOutcome
 }
@@ -53,10 +61,14 @@ class ApprovalService(
     private val eventStore: EventStore,
     private val clockNowMs: () -> Long,
     deviceAffinity: String = "phone",
+    /** Slice 8d: `propose_plan` previews / approvals. */
+    planDrafts: PlanDraftService? = null,
+    /** Slice 8d: EXTERNAL-local allowlist + process runner (Desk); [NoExternalActions] elsewhere. */
+    private val external: ExternalActions = NoExternalActions,
 ) {
     private val queries = database.vaultFlowQueries
     private val brainQueries = database.brainQueries
-    private val builder = ToolCommandBuilder(queries, deviceAffinity)
+    private val builder = ToolCommandBuilder(queries, deviceAffinity, planDrafts = planDrafts, external = external)
     private val saga = SagaExecutor(eventStore)
     private val argsSerializer = MapSerializer(String.serializer(), String.serializer())
 
@@ -150,10 +162,43 @@ class ApprovalService(
                 TaggedValue(v, if (k in rowEdits) setOf(CapSource.USER) else rowCaps)
             }
             val spec = ToolRegistry.TOOLS[row.tool] ?: return ApprovalOutcome.Refused("unknown_tool")
-            val decision = CapabilityPolicy.evaluate(spec, tagged)
+            // Slice 8d: EXTERNAL-local is re-checked against the CURRENT user allowlist (an id removed from the
+            // Desk settings after queueing can no longer run).
+            val allowlist = if (spec.effect == Effect.EXTERNAL_LOCAL) external.allowlist(spec.name) else ToolRegistry.ALLOWLISTED_SCRIPTS
+            val decision = CapabilityPolicy.evaluate(spec, tagged, allowlist)
             if (decision is PolicyDecision.Deny) return ApprovalOutcome.Refused("denied:${decision.reason}")
             Triple(row, tagged, rowEdits.isNotEmpty())
         }
+        val (externalRows, eventRows) = prepared.partition { ToolRegistry.TOOLS[it.first.tool]?.effect == Effect.EXTERNAL_LOCAL }
+        val externalEntries = externalRows.map { (row, tagged, edited) ->
+            val id = tagged["id"]?.value ?: tagged["scriptId"]?.value ?: tagged["script"]?.value ?: tagged["workspace"]?.value
+            val entry = id?.let { external.entry(row.tool, it) } ?: return ApprovalOutcome.Refused("denied:not_allowlisted")
+            Triple(row, entry, edited)
+        }
+        val committed = if (eventRows.isEmpty()) {
+            ApprovalOutcome.Committed(sagaId.value, emptyList(), emptyList())
+        } else {
+            commitEvents(eventRows, sagaId)
+        }
+        if (committed !is ApprovalOutcome.Committed || externalEntries.isEmpty()) return committed
+        // At-most-once: the decision is recorded BEFORE the process starts, so a second approve is refused.
+        val runs = mutableListOf<Pair<String, ExternalRunResult>>()
+        for ((row, entry, edited) in externalEntries) {
+            eventStore.append(listOf(Command.DecideAction(Id(row.id), if (edited) "edited" else "approved")), Actor.USER)
+            val r = external.run(entry)
+            eventStore.append(
+                listOf(BrainToolCommand.RecordExternalRun(Id(row.id), row.tool, entry.id, r.exitCode, r.timedOut, r.durationMs)),
+                Actor.USER,
+            )
+            runs += entry.id to r
+        }
+        return committed.copy(externalRuns = runs)
+    }
+
+    private suspend fun commitEvents(
+        prepared: List<Triple<Action_queue, Map<String, TaggedValue<String>>, Boolean>>,
+        sagaId: Id,
+    ): ApprovalOutcome {
         val steps = prepared.map { (row, tagged, _) ->
             SagaStep(row.plan_step) {
                 val caps = tagged.values.flatMap { it.caps }.distinct().sorted().ifEmpty { listOf(CapSource.USER) }

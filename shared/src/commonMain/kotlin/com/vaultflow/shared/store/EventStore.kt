@@ -23,6 +23,9 @@ import com.vaultflow.shared.events.ItemUpdatedPayload
 import com.vaultflow.shared.events.MemoryArchiveSetPayload
 import com.vaultflow.shared.events.PlanBlockUpdatedPayload
 import com.vaultflow.shared.events.PlanProposedPayload
+import com.vaultflow.shared.events.PlanDraftProposedPayload
+import com.vaultflow.shared.events.PlanDraftStatusPayload
+import com.vaultflow.shared.events.PlanDraftWithdrawnPayload
 import com.vaultflow.shared.events.RawEventRecord
 import com.vaultflow.shared.events.ReminderCancelledPayload
 import com.vaultflow.shared.events.ReminderFiredPayload
@@ -76,7 +79,10 @@ class EventStore(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
     private val queries = database.vaultFlowQueries
-    val projector = Projector(queries, database.goalsQueries, database.brainQueries, database.workQueries, database.retrievalQueries, database.memoryQueries, database.selfUpdateQueries)
+    val projector = Projector(
+        queries, database.goalsQueries, database.brainQueries, database.workQueries, database.retrievalQueries,
+        database.memoryQueries, database.brainToolsQueries, database.selfUpdateQueries,
+    )
     private val writerMutex = Mutex()
 
     suspend fun append(
@@ -470,6 +476,8 @@ class EventStore(
             is ClarifyCommand -> writeEvent(nowMs, cmd.entity, cmd.entityId, actor, cmd.caps, null, sagaId, cmd.payload())
             is MemoryCommand -> writeEvent(nowMs, cmd.entity, cmd.entityId, actor, cmd.caps, null, sagaId, cmd.payload()) // Slice 9b
             is SelfUpdateCommand -> writeEvent(nowMs, cmd.entity, cmd.entityId, actor, cmd.caps, null, sagaId, cmd.payload()) // Slice 9c
+            // Slice 8d: plan drafts + EXTERNAL-local audit records.
+            is BrainToolCommand -> writeEvent(nowMs, cmd.entity, cmd.entityId, actor, cmd.caps, null, sagaId, cmd.payload())
             is Command.Undo -> appendUndoInTx(cmd.targetEventId, actor, sagaId, nowMs)
         }
     }
@@ -501,6 +509,10 @@ class EventStore(
             is FieldUpdatePayload -> payload.changes // Slice 5a
             is HabitCheckinSetPayload -> mapOf("done" to FieldChange(JsonPrimitive(payload.before), JsonPrimitive(payload.after)))
             is MemoryArchiveSetPayload -> mapOf("archived" to FieldChange(JsonPrimitive(payload.before), JsonPrimitive(payload.after))) // Slice 9b
+            // Slice 8d: a draft decision / proposal / withdrawal is undone only if the draft is still in that state.
+            is PlanDraftStatusPayload -> mapOf("status" to FieldChange(JsonPrimitive(payload.before), JsonPrimitive(payload.after)))
+            is PlanDraftProposedPayload -> mapOf("status" to FieldChange(null, JsonPrimitive(PlanDraftProjector.STATUS_DRAFT)))
+            is PlanDraftWithdrawnPayload -> mapOf("status" to FieldChange(null, JsonPrimitive(PlanDraftProjector.STATUS_WITHDRAWN)))
             else -> null
         }
         if (fieldChanges != null) {
@@ -510,6 +522,8 @@ class EventStore(
                     is FieldUpdatePayload -> projector.getGoalsFieldValue(payload, targetEvent.entityId.value, field)
                     is HabitCheckinSetPayload -> JsonPrimitive(projector.getHabitCheckinDone(targetEvent.entityId.value))
                     is MemoryArchiveSetPayload -> JsonPrimitive(projector.getMemoryArchived(payload.target, targetEvent.entityId.value))
+                    is PlanDraftStatusPayload, is PlanDraftProposedPayload, is PlanDraftWithdrawnPayload ->
+                        projector.getPlanDraftStatus(targetEvent.entityId.value)?.let(::JsonPrimitive)
                     else -> projector.getItemFieldValue(targetEvent.entityId.value, field)
                 }
                 if (!jsonValuesEqual(currentValue, change.after)) {

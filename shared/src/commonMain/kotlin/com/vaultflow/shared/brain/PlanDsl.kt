@@ -133,6 +133,9 @@ object StaticPlanChecker {
             }
             if (step.id !in seen) seen[step.id] = step
         }
+        // Slice 8d: ask_user ends the run, so it may only be the LAST step.
+        val askIdx = plan.steps.indexOfFirst { it.tool == "ask_user" }
+        if (askIdx >= 0 && askIdx != plan.steps.lastIndex) errors.add("ask_user must be the last step")
         return errors
     }
 
@@ -156,6 +159,9 @@ object StaticPlanChecker {
             }
             if (a.numeric && !isRef && v.isNotEmpty() && !v.all { it.isDigit() }) {
                 errors.add("${step.id}: arg '${a.name}' must be a number")
+            }
+            if (a.dayValue && !isRef && v.isNotEmpty() && !ToolSignatures.isDayArg(v)) {
+                errors.add("${step.id}: arg '${a.name}' must be today|tomorrow|YYYY-MM-DD")
             }
         }
         return errors
@@ -189,10 +195,13 @@ object PlanRefs {
 object SkillRegistry {
     const val GENERAL = "general"
     const val ASSISTANT = "assistant"
+    const val ASSISTANT_DESK = "assistant_desk"
 
     private val SKILLS: Map<String, Set<String>> = mapOf(
         GENERAL to ToolRegistry.TOOLS.keys,
         ASSISTANT to ToolSignatures.EXPOSED.map { it.tool }.toSet(),
+        // Slice 8d: Desk adds the EXTERNAL-local tools (still Ask-only, allowlisted ids only).
+        ASSISTANT_DESK to (ToolSignatures.EXPOSED + ToolSignatures.DESK_EXTERNAL).map { it.tool }.toSet(),
     )
 
     fun allowedTools(skill: String): Set<String>? = SKILLS[skill]
@@ -234,12 +243,13 @@ object CapabilityPolicy {
             }
         }
         Effect.EXTERNAL_LOCAL -> {
-            val scriptId = args["scriptId"]?.value ?: args["script"]?.value ?: args["workspace"]?.value
+            val scriptId = args["id"]?.value ?: args["scriptId"]?.value ?: args["script"]?.value ?: args["workspace"]?.value
             val anyUntrusted = args.values.any { it.hasUntrusted() }
             when {
                 anyUntrusted -> PolicyDecision.Deny("EXTERNAL-local args must not carry untrusted caps")
-                tool.name == "run_script" && (scriptId == null || scriptId !in allowlistedScripts) ->
-                    PolicyDecision.Deny("scriptId '$scriptId' is not allowlisted")
+                // Slice 8d: BOTH EXTERNAL-local tools need an id from the user's allowlist (Desk settings).
+                scriptId == null || scriptId !in allowlistedScripts ->
+                    PolicyDecision.Deny("id '$scriptId' is not allowlisted")
                 else -> PolicyDecision.Ask("EXTERNAL-local always requires human approval")
             }
         }
