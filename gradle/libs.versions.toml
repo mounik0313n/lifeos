@@ -15,6 +15,7 @@ kotlinx-datetime = "0.9.1"
 kotlincrypto-rand = "0.6.0"
 kotlincrypto-sha2 = "0.8.0"
 kotest = "6.3.0"
+bouncycastle = "1.87"
 
 [libraries]
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "androidx-activity" }
@@ -39,6 +40,7 @@ kotlinx-datetime = { module = "org.jetbrains.kotlinx:kotlinx-datetime", version.
 kotlincrypto-rand = { module = "org.kotlincrypto.random:crypto-rand", version.ref = "kotlincrypto-rand" }
 kotlincrypto-sha2 = { module = "org.kotlincrypto.hash:sha2", version.ref = "kotlincrypto-sha2" }
 kotest-property = { module = "io.kotest:kotest-property", version.ref = "kotest" }
+bouncycastle-bcprov = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bouncycastle" }
 
 [plugins]
 androidApplication = { id = "com.android.application", version.ref = "agp" }

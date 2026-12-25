@@ -56,7 +56,7 @@ and life. Runs only on the owner's devices: OnePlus 13 (Android), Windows laptop
   - Slice 3+4 Capture + Now/Inbox UI + Reminders + Direct Boot + Automation (`ea0ebe9`, `69d5585`, `f285fca`, `39856c0`, `7129d2d`, `36824a9`, `23a175d`, `982f93d`, `ba13d6c`) — **HOST-DONE, DEVICE-PENDING** (re-verify on phone with `scripts/test-all.ps1`)
   - Slice 5a+5b Planning inputs + Day planner (`68d9445`) — **HOST-DONE** (12/12 golden-day tests, owner defaults applied)
   - Slice 6 Desk + WorkSensor (`68d9445`) — **HOST-DONE, DEVICE-PENDING** (pure engine + SHA-256 private title hashing + 3/day drift budget; OS hotkey/foreground JNA hook pending)
-  - Slice 7 Sync protocol + 2-node simulation (`07a2ca3`) — **HOST-DONE, OWNER/DEVICE-PENDING** (Noise `XXpsk3_25519_ChaChaPoly_BLAKE2s` vectors, ZXing QR, `androidLink` `PipeService`, and LAN two-device test pending)
+  - Slice 7 Sync protocol + Noise + Desk↔Desk TCP (`07a2ca3` + Slice 7 commit) — **PARTIAL** (Noise `XXpsk3_25519_ChaChaPoly_BLAKE2s` official vector PASS, Desk↔Desk TCP+Noise E2E PASS in tests; `PipeService` is a stub, sync not called from any app, no triggers, ZXing QR + LAN two-device test pending)
   - Slice 8b Plan DSL + Capability Policy + 105-case Safety Suite (`07a2ca3`) — **HOST-DONE** (100% Ask/Deny, provenance laundering blocked)
 - Next resume point: **Slice 8a** (`LlmExecutor` + `FakeLlmExecutor` + pinned `models.json` schema in `C:\Dev\lifeos-models\`), then **8c → 9a → 9b → 9c → 10 → H1 → H2 → H4** (skip **H3**, needs owner keystore passwords).
 - Blocked / waiting on owner:

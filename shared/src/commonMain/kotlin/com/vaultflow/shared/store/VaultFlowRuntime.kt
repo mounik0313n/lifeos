@@ -5,6 +5,7 @@ import com.vaultflow.shared.brain.PlanInterpreter
 import com.vaultflow.shared.brain.Planner
 import com.vaultflow.shared.brain.Reader
 import com.vaultflow.shared.capture.CaptureHandler
+import com.vaultflow.shared.sync.SyncSession
 import com.vaultflow.shared.capture.DateParser
 import com.vaultflow.shared.events.EventCodec
 import com.vaultflow.shared.model.Actor
@@ -84,6 +85,7 @@ class VaultFlowRuntime(
     private var readyState: DbState.Ready? = null
     private var captureHandler: CaptureHandler? = null
     private var planInterpreter: PlanInterpreter? = null
+    private var syncSession: SyncSession? = null
     private var started = false
     private var flushing = false
 
@@ -122,11 +124,18 @@ class VaultFlowRuntime(
                     clockNowMs = clockNowMs,
                     deviceAffinity = deviceAffinity,
                 )
+                val sync = SyncSession(
+                    localNode = nodeId,
+                    database = db,
+                    eventStore = store,
+                    clockNowMs = clockNowMs,
+                )
                 val r = DbState.Ready(db, store)
                 stateMutex.withLock {
                     readyState = r
                     captureHandler = handler
                     planInterpreter = interp
+                    syncSession = sync
                 }
                 _dbState.value = r
                 readyDeferred.complete(r)
@@ -341,6 +350,11 @@ class VaultFlowRuntime(
         val result = interp.run(request, planner, reader)
         refreshStateAwait()
         return result
+    }
+
+    suspend fun getSyncSession(): SyncSession {
+        awaitReady()
+        return stateMutex.withLock { checkNotNull(syncSession) }
     }
 
     suspend fun expireStaleApprovals(): Int {

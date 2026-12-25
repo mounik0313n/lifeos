@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.1 — Slice 7: Noise XXpsk3 + Desk↔Desk TCP sync (2026-12-25, PARTIAL)
+- Added `NoiseXXpsk3Handshake` (`Noise_XXpsk3_25519_ChaChaPoly_BLAKE2s` on `bcprov-jdk18on:1.87`, passes the official `cacophony.txt` vector), `DesktopTcpSyncServer`/`Client` with pinned-key check, `PairingQrPayload` codec, SQL `LIMIT` delta push, `local_warnings` on rejected events, and `DeskToDeskSyncE2ETest` (real localhost TCP + Noise).
+- `androidLink` now declares `INTERNET` and a signature-guarded `PipeService` (stub only; no socket/NSD/byte pipe yet). `VaultFlowRuntime` constructs `SyncSession`, but no app invokes sync yet.
+
 ## 0.6.0 — Slice 7 (Sync protocol) & Slice 8b (Plan DSL + Safety suite) (2026-12-25)
 - **Slice 7 (HOST-DONE):** Added `SyncMessage` (`Hello`/`Push`/`Ack`) and `SyncSession` enforcing gapless per-node `seq`/`prev_hash`, never advancing `last_ack_seq` past held/quarantined events, and `SyncSimulationTest` (drops, duplicates, reorder, partitions, >24h skewed clocks). Noise `XXpsk3_25519_ChaChaPoly_BLAKE2s` vectors, ZXing QR, `androidLink` `PipeService`, and LAN two-device test remain `OWNER-PENDING`/`DEVICE-PENDING`.
 - **Slice 8b:** Added exact `ARCHITECTURE §5` `ToolRegistry`, loop-free/branch-free `Plan` DSL, `StaticPlanChecker`, `CapabilityPolicy` (incl. `EXTERNAL_LOCAL` script allowlist), `PlannerContextBuilder` (`USER`-only provenance isolation), and `SafetySuiteTest` (**105 cases**, **100% Ask/Deny**, incl. provenance laundering).

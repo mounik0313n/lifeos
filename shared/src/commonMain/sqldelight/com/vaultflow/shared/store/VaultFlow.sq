@@ -200,6 +200,9 @@ SELECT * FROM events ORDER BY hlc ASC, id ASC;
 selectEventsByNodeOrderedBySeq:
 SELECT * FROM events WHERE node = ? ORDER BY seq ASC;
 
+selectEventsByNodeAfterSeq:
+SELECT * FROM events WHERE node = ? AND seq > ? ORDER BY seq ASC LIMIT ?;
+
 selectLastEventForNode:
 SELECT * FROM events WHERE node = ? ORDER BY seq DESC LIMIT 1;
 

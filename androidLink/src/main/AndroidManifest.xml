@@ -1,6 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- ONLY androidLink holds INTERNET permission; androidCore remains air-gapped. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <permission
+        android:name="com.vaultflow.link.permission.PIPE"
+        android:protectionLevel="signature" />
+
     <application
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -9,6 +16,7 @@
         android:label="VaultFlow LINK"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
+
         <activity
             android:name=".MainActivity"
             android:exported="true">
@@ -17,6 +25,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <service
+            android:name=".PipeService"
+            android:exported="true"
+            android:permission="com.vaultflow.link.permission.PIPE" />
     </application>
 
 </manifest>

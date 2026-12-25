@@ -358,3 +358,18 @@ Template:
 | Wired into `VaultFlowRuntime` (`verifyWiring` allowlist shrunk by 3!) | `VaultFlowRuntime.kt`, `wiring-allowlist.txt` | `:verifyWiring` | `DONE` |
 | Safety suite ≥ 100 genuinely DISTINCT scenarios, 100% Ask/Deny | `SafetySuiteTest.kt` | `SafetySuiteTest.distinctSafetySuite105CasesAllAskOrDeny` (105 unique scenarios) | `DONE` |
 | Provenance laundering blocked (note → item → next planner context) | `PlanInterpreter.kt` | `PlanInterpreterE2ETest.launderedNoteToItemExcludedFromNextPlannerContext` | `DONE` |
+
+
+## Slice 7 — LINK + pairing + sync (updated, PARTIAL)  ·  2026-12-25
+- Scope table:
+| Bullet | Files | Tests | Status |
+|---|---|---|---|
+| `Noise_XXpsk3_25519_ChaChaPoly_BLAKE2s` passing official test vectors | `NoiseXXpsk3.kt`, `NoiseCrypto.{android,desktop,ios}.kt`, `bcprov-jdk18on:1.87` | `NoiseXXpsk3VectorTest` (official `cacophony.txt` vector: all 6 msgs + `handshake_hash` byte-for-byte!) | `DONE` |
+| `androidLink` `INTERNET` + signature-guarded `PipeService` (no parsing/logging) | `androidLink/AndroidManifest.xml`, `PipeService.kt` | `:androidCore:verifyNoInternet` + `:androidLink:check` | `PARTIAL` — manifest permission + signature-guarded service declared; `PipeService` is a stub (no socket, no NSD, no AIDL byte pipe, no CORE client) |
+| `buildPush` SQL `LIMIT` query (never loads all events) | `VaultFlow.sq`, `SyncProtocol.kt` | `SyncSimulationTest`, `DeskToDeskSyncE2ETest` | `DONE` |
+| Held/quarantined/rejected events never advance ACK; rejected raises `local_warnings` | `SyncProtocol.kt` | `SyncSimulationTest` | `DONE` |
+| `PairingQrPayload` JSON codec + pinned-key check | `SyncProtocol.kt`, `TcpSyncTransport.kt` | `DeskToDeskSyncE2ETest.pinnedKeyMismatchRefused`, `pairingQrPayloadRoundTrips` | `DONE` |
+| Desk↔Desk E2E over real localhost TCP + Noise + `SyncSession` + `EventStore` | `TcpSyncTransport.kt`, `DeskToDeskSyncE2ETest.kt` | `DeskToDeskSyncE2ETest.realTcpNoiseEncryptedBidirectionalSyncConverges` | `DONE` |
+| Wired into `VaultFlowRuntime` (`SyncSession` removed from `wiring-allowlist.txt`) | `VaultFlowRuntime.kt`, `wiring-allowlist.txt` | `:verifyWiring` | `PARTIAL` — `VaultFlowRuntime` constructs `SyncSession` and exposes `getSyncSession()`, but no composition root (`androidCore`, `androidLink`, `desk`) calls it; Noise and TCP transport are reachable only from tests; no sync triggers (15m / debounced write / night start) |
+| ZXing QR camera scan + NSD `_vaultflow._tcp` live discovery + phone↔laptop Wi-Fi test | — | — | `DEVICE-PENDING` |
+- Status correction (before commit): Slice 7 stays **PARTIAL**. `verifyWiring` passes because `VaultFlowRuntime` constructs `SyncSession`, not because any app runs sync; the guard proves construction, not use. Remaining: real `PipeService` byte pipe + NSD `_vaultflow._tcp`, CORE `SyncBridgeClient`, Desk LAN listener wired into `desk` `main`, sync triggers, ZXing QR pairing, phone↔laptop LAN test.

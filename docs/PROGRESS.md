@@ -6,7 +6,7 @@
 - [ ] 3+4 Capture → item → Now screen + Reminders (HOST-DONE, DEVICE-PENDING)
 - [ ] 5a+5b Planning inputs + Day planner (PARTIAL — missing DB schema/events, UI screen, drag/lock, replan E2E)
 - [ ] 6 Desk + work sensor (PARTIAL — missing JNA window/idle, global hotkey, command bar, tray, focus overlay, Desk selftest E2E)
-- [ ] 7 LINK + pairing + sync (PARTIAL — missing Noise XXpsk3 vectors, androidLink PipeService/NSD, ZXing QR, Desk LAN listener, sync triggers, SQL LIMIT push, Desk↔Desk E2E)
+- [ ] 7 LINK + pairing + sync (PARTIAL — host: Noise XXpsk3 vectors PASS, Desk<->Desk TCP+Noise E2E PASS (tests only), SQL LIMIT push; missing: PipeService byte pipe/NSD (stub), CORE SyncBridgeClient, Desk LAN listener wired into app, sync triggers, ZXing QR, LAN phone test)
 - [ ] 8a Model installer + LlmExecutor
 - [x] 8b Plan DSL, Interpreter + safety gates (DONE — Interpreter, gates, action_queue, agent_runs, runtime wiring, 105 distinct cases + E2E)
 - [ ] 8c Brain wiring + Agent Console

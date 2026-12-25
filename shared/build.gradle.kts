@@ -59,6 +59,7 @@ kotlin {
             implementation(libs.sqldelight.android.driver)
             implementation(libs.sqlcipher.android)
             implementation(libs.androidx.sqlite)
+            implementation(libs.bouncycastle.bcprov)
         }
         named("desktopMain") {
             dependencies {
@@ -66,6 +67,7 @@ kotlin {
                     exclude(group = "org.xerial", module = "sqlite-jdbc")
                 }
                 implementation(libs.sqlite.jdbc.crypt)
+                implementation(libs.bouncycastle.bcprov)
             }
         }
         iosMain.dependencies {
