@@ -72,7 +72,6 @@ class PooledSqliteDriverTest {
         val driver = open()
         val db = VaultFlowDatabase(driver)
         driver.execute(null, "CREATE TABLE c(x INTEGER)", 0)
-        driver.execute(null, "PRAGMA busy_timeout = 10000", 0)
         val pool = Executors.newFixedThreadPool(4)
         val done = CountDownLatch(4)
         val errors = java.util.concurrent.ConcurrentLinkedQueue<Throwable>()
@@ -80,17 +79,8 @@ class PooledSqliteDriverTest {
             pool.execute {
                 try {
                     repeat(25) { i ->
-                        var ok = false
-                        var tries = 0
-                        while (!ok) {
-                            try {
-                                db.transaction { driver.execute(null, "INSERT INTO c VALUES (${w * 100 + i})", 0) }
-                                ok = true
-                            } catch (e: Exception) {
-                                if (++tries > 50 || e.message?.contains("BUSY", ignoreCase = true) != true) throw e
-                                Thread.sleep(5)
-                            }
-                        }
+                        // No retry: concurrent writers must simply wait their turn.
+                        db.transaction { driver.execute(null, "INSERT INTO c VALUES (${w * 100 + i})", 0) }
                     }
                 } catch (t: Throwable) {
                     errors.add(t)
@@ -103,6 +93,39 @@ class PooledSqliteDriverTest {
         pool.shutdown()
         assertTrue(errors.isEmpty(), "errors: ${errors.map { it.message }}")
         assertEquals(100L, count(driver, "c"))
+        driver.close()
+    }
+    @Test
+    fun readThenWriteTransactionsOnTwoThreadsDoNotFailWithBusy() {
+        // Regression (found by Slice 9b): two DEFERRED transactions that each read and then write deadlock,
+        // and SQLite fails one of them with SQLITE_BUSY immediately. IMMEDIATE transactions must both commit.
+        val driver = open()
+        val db = VaultFlowDatabase(driver)
+        driver.execute(null, "CREATE TABLE rw(x INTEGER)", 0)
+        val bothRead = CountDownLatch(2)
+        val pool = Executors.newFixedThreadPool(2)
+        val errors = java.util.concurrent.ConcurrentLinkedQueue<Throwable>()
+        val done = CountDownLatch(2)
+        repeat(2) { w ->
+            pool.execute {
+                try {
+                    db.transaction {
+                        count(driver, "rw")
+                        bothRead.countDown()
+                        bothRead.await(500, TimeUnit.MILLISECONDS) // deferred: both now hold read locks
+                        driver.execute(null, "INSERT INTO rw VALUES ($w)", 0)
+                    }
+                } catch (t: Throwable) {
+                    errors.add(t)
+                } finally {
+                    done.countDown()
+                }
+            }
+        }
+        assertTrue(done.await(60, TimeUnit.SECONDS))
+        pool.shutdown()
+        assertTrue(errors.isEmpty(), "errors: ${errors.map { it.message }}")
+        assertEquals(2L, count(driver, "rw"))
         driver.close()
     }
 }

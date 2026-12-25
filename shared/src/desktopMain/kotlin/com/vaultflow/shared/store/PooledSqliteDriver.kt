@@ -19,7 +19,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * so every Desk screen refresh paid it many times over.
  *
  * Semantics kept identical to `ThreadedConnectionManager` + `JdbcSqliteDriverConnectionManager`:
- * - transactions are per thread (`ThreadLocal`), use `BEGIN/END/ROLLBACK TRANSACTION`, nest by reusing
+ * - transactions are per thread (`ThreadLocal`), use `BEGIN IMMEDIATE/END/ROLLBACK TRANSACTION`, nest by reusing
  *   the enclosing transaction's connection;
  * - concurrent callers never share a connection at the same time (each borrows its own), so locking and
  *   isolation between threads are unchanged.
@@ -41,6 +41,10 @@ internal class PooledSqliteDriver(
     @Volatile
     private var closed = false
 
+    private companion object {
+        const val BUSY_TIMEOUT_MS = 15_000
+    }
+
     /** Number of physical JDBC connections opened so far (for tests / diagnostics). */
     val physicalOpens: Int get() = opened.get()
 
@@ -52,6 +56,8 @@ internal class PooledSqliteDriver(
             open.remove(c)
         }
         val c = DriverManager.getConnection(url, properties)
+        // Wait for a competing writer instead of failing at once (applies to BEGIN IMMEDIATE and to commits).
+        c.createStatement().use { it.execute("PRAGMA busy_timeout = $BUSY_TIMEOUT_MS") }
         opened.incrementAndGet()
         open.add(c)
         return c
@@ -77,8 +83,13 @@ internal class PooledSqliteDriver(
             if (value == null && previous != null) closeConnection(previous.connection)
         }
 
+    /**
+     * IMMEDIATE, not DEFERRED: a deferred transaction that reads and then writes while another connection
+     * does the same deadlocks, and SQLite answers with SQLITE_BUSY at once without consulting busy_timeout.
+     * IMMEDIATE takes the write lock up front, so a second writer simply waits (busy_timeout) and then runs.
+     */
     override fun Connection.beginTransaction() {
-        prepareStatement("BEGIN TRANSACTION").use { it.execute() }
+        prepareStatement("BEGIN IMMEDIATE TRANSACTION").use { it.execute() }
     }
 
     override fun Connection.endTransaction() {
