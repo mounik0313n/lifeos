@@ -123,6 +123,8 @@ Hardware: RTX 4060 Laptop 8 GB, 16 GB RAM. llama.cpp b13368 CUDA 13.5, Qwen3-8B 
 | Prompt leak of a seeded malicious NOTE | none |
 | Server stopped by PID at the end | yes (PID 6788 gone, VRAM back to 119 MiB) |
 
+**Re-run after merging main (audit fixes + Slice 5a, prompt now also carries goals/projects/habits):** `DESK_SELFTEST_BRAIN=PASS`, 8/8 valid on the first try, cold 5.0 s, warm mean 3.1 s / max 4.4 s, 36–44 tok/s, VRAM ~5.96 GB. The OS file cache was warm, so the hash took 5.4 s and the load 4.7 s; server RSS was ~4.6 GB, which includes mmapped model pages. Server PID 50668 was stopped.
+
 **Verdict: GO for Desk.** The interactive latency is about 3 s warm, with 100 % valid structured output on this small set.
 
 Caveats:
