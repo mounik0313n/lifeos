@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — Final end-to-end audit fixes (2026-12-26)
+- Guide / "what should I do now" now sees medication doses and ideal-week time slots (the Guide ports were left at no-op defaults after the merge); Close-the-day pins lift the pinned task in next-best-action.
+- Readable export: medications, doses, coach cards and workout logs now count as Health data and stay out unless Health is ticked (they leaked before).
+- Dashboard shows My health (latest BP / BMI), Money (spent today, 7 / 30 days) and Work-life score tiles on Desk and phone.
+- Capture box: errands with a future time ("book cricket ground for 2 hours tomorrow", "walk the dog at 6pm for 30 min") stay tasks instead of being logged as workouts.
+- Report: `docs/qa/final-audit-2026-12-26.md`. No migration, no new dependency.
+
 ## Unreleased — Offline Google bridge: Google Takeout import on Desk (2026-12-26)
 - Desk → Connectors → "Import from Google Takeout" (.zip or extracted folder, optional watch folder that only offers): Tasks → task items, Calendar `.ics` → planner fixed events for 60 days (RFC 5545 subset with RRULE/EXDATE/RECURRENCE-ID, time zones → IST), Keep → notes, Fit daily CSV → `health.daily` signals (last 30 days), Contacts `.vcf` → new synced `people` table (names + relation; phone/email opt-in). Migration `13.sqm`.
 - Imported rows carry `IMPORT:google.*` caps (never USER, never planner context); idempotent re-import; "Undo import" reverts the import's saga. Zip-slip, per-file/total size and UTF-8 checks; nothing extracted to disk. No network, no new dependency. Plan: `docs/plans/connectors-google.md`.

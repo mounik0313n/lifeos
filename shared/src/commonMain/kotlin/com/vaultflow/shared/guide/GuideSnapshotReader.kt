@@ -39,6 +39,7 @@ class GuideSnapshotReader(
         val shutdownMs = dayPlan.atMinute(date, profile.dayEndMin)
         val view = dayPlan.view(nowMs)
 
+        val pinned = GuidePins.pinnedFor(database, date) // Close the day → today's top 3
         val tasks = q.selectActiveItems().executeAsList()
             .filter { it.status != DayPlanService.STATUS_DONE && it.kind != "note" }
             .map { r ->
@@ -47,6 +48,7 @@ class GuideSnapshotReader(
                     id = r.id, label = GuideText.safeLabel(r.title, caps, "task"), dueAtMs = r.due_at, priority = r.priority.toInt(),
                     estimateMin = r.estimate_min?.toInt(), energyNeed = r.energy?.toInt(), area = r.area, updatedAtMs = r.updated_at,
                     trusted = com.vaultflow.shared.model.CapSource.isTrustedOnly(caps),
+                    pinned = r.id in pinned,
                 )
             }
         val blocks = view.blocks.map { b ->

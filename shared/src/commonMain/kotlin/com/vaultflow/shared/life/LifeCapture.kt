@@ -56,7 +56,13 @@ object LifeCapture {
 
     /** Questions / commands are never life logs. */
     private fun looksLikeRequest(t: String): Boolean =
-        t.endsWith("?") || listOf("remind", "schedule", "plan ", "add ", "todo", "buy ", "call ", "when ", "how ", "what ").any { t.startsWith(it) || t.contains(" $it") && it == "remind" }
+        t.endsWith("?") || listOf("remind", "schedule", "plan ", "add ", "todo", "buy ", "call ", "when ", "how ", "what ").any { t.startsWith(it) || t.contains(" $it") && it == "remind" } ||
+            // Final audit 2026-12-26: a future time or an errand verb means a task, not a log of something done
+            // ("book cricket ground for 2 hours tomorrow", "walk the dog at 6pm for 30 min", "pick up kids from swimming in 30 min").
+            errandStart.any { t.startsWith(it) } || futureMarker.containsMatchIn(t)
+
+    private val errandStart = listOf("book ", "pick ", "pay ", "renew ", "cancel ", "register ", "join ", "drop ", "get ", "order ", "send ", "email ", "meet ")
+    private val futureMarker = Regex("""\b(tomorrow|tmrw|tonight|next|later|kal|repu|baje|gantalaki)\b|\b(at|by)\s+\d|\b\d{1,2}(:\d\d)?\s*(am|pm)\b""")
 
     fun parse(raw: String): LifeCaptureIntent? {
         val t = raw.trim().lowercase()

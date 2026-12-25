@@ -285,9 +285,16 @@ class ReadableExportBuilder(private val driver: SqlDriver) {
 
         fun classifyEventType(type: String): SensitiveClass? = classifyName(type.lowercase().substringBefore('.'))
 
+        /**
+         * Final audit 2026-12-26: whole-word health names the substring list missed, so medication names and doses
+         * (`med.*`, `dose.*`, `med_doses`), coach cards (missed-dose text) and workout logs (`life_logs`, `life.log.*`)
+         * were exported with Health UNticked.
+         */
+        private val HEALTH_TOKENS = setOf("med", "meds", "dose", "doses", "coach", "life")
+
         private fun classifyName(n: String): SensitiveClass? = when {
             MONEY_WORDS.any { n.contains(it) } -> SensitiveClass.MONEY
-            HEALTH_WORDS.any { n.contains(it) } -> SensitiveClass.HEALTH
+            HEALTH_WORDS.any { n.contains(it) } || n.split('_', '.', '-').any { it in HEALTH_TOKENS } -> SensitiveClass.HEALTH
             INTIMATE_WORDS.any { n.contains(it) } -> SensitiveClass.INTIMATE
             else -> null
         }

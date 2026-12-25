@@ -19,6 +19,8 @@ data class GuideTask(
     val area: String? = null,
     val updatedAtMs: Long = 0L,
     val trusted: Boolean = true,
+    /** Pinned for today in last night's Close the day (top 3). */
+    val pinned: Boolean = false,
 )
 
 /** Today's plan block (task or habit). [status]: planned | started | done | skipped. */

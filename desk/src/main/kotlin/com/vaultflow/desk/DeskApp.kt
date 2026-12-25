@@ -37,6 +37,7 @@ import com.vaultflow.shared.ui.SensitiveOpenGate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import com.vaultflow.shared.ui.ExtraDestination
+import com.vaultflow.shared.life.CompanionDashboardFeeds
 import com.vaultflow.shared.ui.dashboardDestination
 import com.vaultflow.shared.ui.lifeDestination
 import com.vaultflow.shared.ui.VaultFlowApp
@@ -127,9 +128,12 @@ internal fun ApplicationScope.DeskApp(
         DeskTray(controller, notices, voice, locked = locked, onOpen = { mainVisible = true }, onQuit = onQuit)
     }
 
+    val workLifeRef = remember { java.util.concurrent.atomic.AtomicReference<com.vaultflow.shared.guide.WorkLifeScoreSource?>(null) }
+    LaunchedEffect(runtime) { workLifeRef.set(runCatching { runtime.workLifeSource() }.getOrNull()) }
     val extras = remember(controller, voice, sync, security, skills, health) {
         buildList {
-            add(dashboardDestination("desk-dashboard", "Desk", "desk-life") { controller.life }) // Wave 2 dashboard (shared)
+            // Wave 2 dashboard (shared) + health / money / work-life tiles (final audit 2026-12-26: feeds were never passed).
+            add(dashboardDestination("desk-dashboard", "Desk", "desk-life", feeds = { controller.life?.let { CompanionDashboardFeeds.all(it) { workLifeRef.get() } }.orEmpty() }) { controller.life })
             add(lifeDestination("desk-life", "Desk") { controller.life }) // Life areas + Coach (shared LifeScreenHost)
             add(workDestination { WorkPanel(controller) })
             add(healthDestination { HealthPanel(health) }) // Health profile + companion

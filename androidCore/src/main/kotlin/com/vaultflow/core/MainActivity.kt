@@ -35,6 +35,7 @@ class MainActivity : ComponentActivity() {
     private var pendingTapMode: String = "cold"
 
     @Volatile private var life: LifeHub? = null
+    @Volatile private var workLife: com.vaultflow.shared.guide.WorkLifeScoreSource? = null // Dashboard work-life tile
     private val health by lazy { HealthController(runtime, lifecycleScope, { System.currentTimeMillis() }, "phone") } // Health profile
 
     private val intentHandler by lazy {
@@ -80,7 +81,7 @@ class MainActivity : ComponentActivity() {
         handleLaunchIntent(intent, mode = "cold", fallbackStartNs = activityStartNs)
         onboarding.start()
 
-        lifecycleScope.launch { life = runCatching { app.awaitComposition().life }.getOrNull() }
+        lifecycleScope.launch { life = runCatching { app.awaitComposition().life }.getOrNull(); workLife = runCatching { runtime.workLifeSource() }.getOrNull() }
         setContent {
             val state by runtime.uiState.collectAsState()
             val skills = androidx.compose.runtime.remember(runtime) {
@@ -88,7 +89,7 @@ class MainActivity : ComponentActivity() {
             }
             VaultFlowApp(
                 state = state,
-                extraDestinations = listOf(dashboardDestination("phone-dash", null, "phone-life") { life }, lifeDestination("phone-life", null) { life }, com.vaultflow.shared.ui.skillsDestination(skills), healthDestination { HealthPanel(health) }, com.vaultflow.shared.money.moneyDestination(money)), // More: Dashboard, Life, Skills, My health, Money
+                extraDestinations = listOf(dashboardDestination("phone-dash", null, "phone-life", feeds = { life?.let { com.vaultflow.shared.life.CompanionDashboardFeeds.all(it) { workLife } }.orEmpty() }) { life }, lifeDestination("phone-life", null) { life }, com.vaultflow.shared.ui.skillsDestination(skills), healthDestination { HealthPanel(health) }, com.vaultflow.shared.money.moneyDestination(money)), // More: Dashboard, Life, Skills, My health, Money
                 onIntent = { uiIntent -> intentHandler.handle(uiIntent) },
                 onboarding = onboarding,
                 onInputFocused = {

@@ -298,7 +298,10 @@ class VaultFlowRuntime(
                 )
                 val approvals = ApprovalService(db, store, clockNowMs, deviceAffinity, drafts, externalActions)
                 val askModel = AskReadModel(db, approvals)
-                val guide = GuideService(db, store, clockNowMs, dayPlan, drafts, guidePorts, profile, deviceAffinity) // GUIDE
+                // Final audit 2026-12-26: the default (no-op) ports were never replaced at merge, so the Guide never saw
+                // meds or slot templates. Default = the life read models; a caller-supplied GuidePorts still wins.
+                val ports = if (guidePorts == GuidePorts()) com.vaultflow.shared.life.LifeGuidePorts(db, store).ports() else guidePorts
+                val guide = GuideService(db, store, clockNowMs, dayPlan, drafts, ports, profile, deviceAffinity) // GUIDE
                 val r = DbState.Ready(db, store)
                 stateMutex.withLock {
                     readyState = r

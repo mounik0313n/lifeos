@@ -109,6 +109,9 @@ object NextBestAction {
                 else -> 30
             }
             score += task.priority * 2
+            if (task.pinned) {
+                score += 15; why.add(0, "Pinned in Close the day")
+            }
             if (task.priority > 0) why += "P${task.priority}"
             val est = task.estimateMin ?: 30
             if (free != null) {

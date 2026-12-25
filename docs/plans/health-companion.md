@@ -60,8 +60,10 @@ consent), never items, never an input to memory consolidation, so never promoted
 - **Migration pending:** an existing Desk profile (schema v13) has no health tables until `19.sqm.pending (rename to 19.sqm once 13–18 land)`
   is renumbered to the next free `.sqm` (+ `EXPECTED_SCHEMA_VERSION` bump in `DesktopDbMigrationTest`). Until then
   opening "My health" on a real profile fails (fresh/test DBs are fine).
-- Notification **Done** on a recurring routine cancels the series (existing engine behaviour); the routine toggle
-  still shows "on". Re-toggle to re-arm. Follow-up: make Done on `health:rem:*` mean "logged today".
+- ~~Notification **Done** on a recurring routine cancels the series~~ — stale: on `main` Done already goes through the
+  life lane's recurring path (`ReminderEngine.markOccurrence`: one occurrence only). Verified by the final audit
+  (`FinalAuditIntegrationTest.healthRoutineDoneAcknowledgesOneOccurrenceAndKeepsTheSeries`: fire → Done, Snooze → Done,
+  early Done, Reschedule → Done; the series stays armed). Follow-up still open: Done on `health:rem:*` could also mean "logged today".
 - Health reminder notes appear in Inbox (kind `note`, not ranked in Now, not planned).
 - Check-in energy is not yet fed into the Plan energy curve (`logEnergy`); morning check-in is separate.
 - No LLM phrasing wired; no medication tracking here (owned by the life/* agent); no Health Connect write-back.

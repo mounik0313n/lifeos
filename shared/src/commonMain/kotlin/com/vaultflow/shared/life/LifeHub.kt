@@ -9,8 +9,9 @@ import com.vaultflow.shared.store.VaultFlowDatabase
  * write side ([service]), coach ([coach]) and the read-only screen model ([dashboard]).
  */
 class LifeHub(
-    database: VaultFlowDatabase,
-    eventStore: EventStore,
+    /** Exposed read-only for the Dashboard feeds of the other lanes ([CompanionDashboardFeeds]). */
+    val database: VaultFlowDatabase,
+    val eventStore: EventStore,
     private val clockNowMs: () -> Long,
     deviceAffinity: String,
     onReminderScheduled: (reminderId: String, fireAtMs: Long) -> Unit = { _, _ -> },

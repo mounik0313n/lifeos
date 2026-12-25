@@ -123,6 +123,36 @@ class ExportServiceTest {
         }
     }
 
+    /** Final audit 2026-12-26: medication names, doses, coach cards and workout logs stay out unless Health is ticked. */
+    @Test
+    fun medicationsDosesAndWorkoutLogsAreHealthDataOutByDefault() {
+        val (db, driver) = seed()
+        try {
+            runBlocking {
+                var clock = now + 10_000
+                val store = EventStore(db, node = "desk01", clockNowMs = { clock++ })
+                val life = com.vaultflow.shared.life.LifeService(db, store, { clock }, deviceAffinity = "desk")
+                val med = life.addMedication(com.vaultflow.shared.life.MedicationInput("Synthmedzol", "5 mg", "08:00"))
+                val medId = (med as com.vaultflow.shared.life.LifeResult.Ok).id
+                store.append(listOf(com.vaultflow.shared.store.LifeCommand.RecordDose(medId, now - 60_000, taken = true, at = now)), Actor.USER)
+                life.logWorkout("gym", 45)
+            }
+            val r = service().export(out, ExportOptions(), now)
+            val names = r.folder.listFiles()!!.map { it.name }.toSet()
+            for (f in listOf("medications.csv", "med_doses.csv", "life_logs.csv", "life_cards.csv")) assertFalse(f in names, "$f exported with Health unticked")
+            val everything = r.folder.listFiles()!!.joinToString("\n") { it.readText(Charsets.UTF_8) }
+            assertFalse(everything.contains("Synthmedzol"), "medication name leaked")
+            assertFalse(everything.contains("\"type\":\"dose.taken\""), "dose event leaked")
+            assertFalse(everything.contains("\"type\":\"life.log.added\""), "workout log event leaked")
+            val withHealth = service().export(out, ExportOptions(include = setOf(SensitiveClass.HEALTH)), now)
+            val hNames = withHealth.folder.listFiles()!!.map { it.name }.toSet()
+            assertTrue("medications.csv" in hNames && "med_doses.csv" in hNames && "life_logs.csv" in hNames, hNames.toString())
+            assertTrue(File(withHealth.folder, "medications.csv").readText(Charsets.UTF_8).contains("Synthmedzol"))
+        } finally {
+            driver.close()
+        }
+    }
+
     @Test
     fun eventsJsonlHashesRecomputeAndCountsMatch() {
         val (_, driver) = seed()
