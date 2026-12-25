@@ -21,7 +21,7 @@ $OutFile = "$OutDir/$DateStamp.md"
 function Add-Result($Name, $Status, $Detail) {
     $Results.Add([PSCustomObject]@{ Check = $Name; Status = $Status; Detail = $Detail })
     $color = if ($Status -eq "PASS") { "Green" } elseif ($Status -eq "SKIP") { "Yellow" } else { "Red" }
-    Write-Host ("[{0}] {1} — {2}" -f $Status, $Name, $Detail) -ForegroundColor $color
+    Write-Host ("[{0}] {1} - {2}" -f $Status, $Name, $Detail) -ForegroundColor $color
 }
 
 function Get-UiDump {
@@ -83,17 +83,49 @@ function Percentile($Values, $Pct) {
 
 function Broadcast-Debug($Action) {
     adb shell am broadcast -a $Action -p $Pkg | Out-Null
-    Start-Sleep -Milliseconds 500
+    Start-Sleep -Milliseconds 600
+}
+
+function Get-RemindersDump {
+    adb logcat -c | Out-Null
+    Broadcast-Debug "com.vaultflow.core.debug.DUMP_REMINDERS"
+    $log = (adb logcat -d -s VF_DEBUG:I) -join "`n"
+    $list = @()
+    $pattern = 'REMINDER id=([^\s]+) reqCode=(\d+) fireAt=(\d+) ist="([^"]+)" itemId=([^\s]+) affinity=([^\s]+) cancelled=(\d+) rrule=([^\s]+) fired=(\d+)'
+    foreach ($m in [regex]::Matches($log, $pattern)) {
+        $list += [PSCustomObject]@{
+            Id        = $m.Groups[1].Value
+            ReqCode   = $m.Groups[2].Value
+            FireAt    = [long]$m.Groups[3].Value
+            Ist       = $m.Groups[4].Value
+            ItemId    = $m.Groups[5].Value
+            Affinity  = $m.Groups[6].Value
+            Cancelled = [int]$m.Groups[7].Value
+            Rrule     = $m.Groups[8].Value
+            Fired     = [long]$m.Groups[9].Value
+        }
+    }
+    return $list
 }
 
 function Wake-And-Unlock {
     adb shell input keyevent KEYCODE_WAKEUP | Out-Null
     adb shell wm dismiss-keyguard | Out-Null
     Start-Sleep -Milliseconds 500
-    $policy = (adb shell dumpsys window policy 2>$null) -join "`n"
-    if ($policy -match "mDreamingLockscreen=true|isKeyguardLocked=true|showing=true") {
-        throw "Phone appears locked behind PIN/password keyguard. Please unlock the phone and re-run."
+    $win = (adb shell dumpsys window 2>$null) -join "`n"
+    if ($win -match "mKeyguardShowing=true|isKeyguardShowing=true") {
+        throw "Phone is locked behind PIN/password keyguard (mKeyguardShowing=true). Please unlock and re-run."
     }
+}
+
+function Restore-And-Cleanup {
+    try { adb shell dumpsys deviceidle unforce *> $null } catch {}
+    try { adb shell dumpsys battery reset *> $null } catch {}
+    try { adb shell input keyevent KEYCODE_WAKEUP *> $null } catch {}
+    try {
+        Broadcast-Debug "com.vaultflow.core.debug.CANCEL_TEST_REMINDERS"
+        Broadcast-Debug "com.vaultflow.core.debug.CANCEL_NOTIFICATIONS"
+    } catch {}
 }
 
 # 1. Device, unlock, install, INTERNET check
@@ -106,7 +138,7 @@ Add-Result "Device connected" "PASS" "Authorized adb device present"
 
 try {
     Wake-And-Unlock
-    Add-Result "Unlocked & awake" "PASS" "Screen awake, keyguard dismissed"
+    Add-Result "Unlocked & awake" "PASS" "mKeyguardShowing=false"
 } catch {
     Add-Result "Unlocked & awake" "FAIL" $_.Exception.Message
     exit 1
@@ -125,144 +157,196 @@ if ($pkgDump -match "android\.permission\.INTERNET") {
 }
 Add-Result "No INTERNET permission" "PASS" "No INTERNET in dumpsys package"
 
-# Increase logcat buffer to 16M
 adb logcat -G 16M | Out-Null
 adb logcat -c | Out-Null
 
-# 2. Spoof tests (cold + warm)
-adb shell am force-stop $Pkg | Out-Null
-adb shell am start -n $MainActivity -a android.intent.action.SEND --es android.intent.extra.TEXT "spoofed cold" | Out-Null
-Start-Sleep -Milliseconds 1200
-$spoofColdXml = Get-UiDump
-if ($spoofColdXml -match "spoofed cold") {
-    Add-Result "Spoof test (cold)" "FAIL" "Spoofed text appeared in UI"
-} else {
-    Add-Result "Spoof test (cold)" "PASS" "Ignored ACTION_SEND text extra"
-}
-
-adb shell am start -n $MainActivity -a android.intent.action.SEND --es android.intent.extra.TEXT "spoofed warm" | Out-Null
-Start-Sleep -Milliseconds 800
-$spoofWarmXml = Get-UiDump
-if ($spoofWarmXml -match "spoofed warm") {
-    Add-Result "Spoof test (warm)" "FAIL" "Spoofed text appeared in UI"
-} else {
-    Add-Result "Spoof test (warm)" "PASS" "Ignored ACTION_SEND text extra"
-}
-
-# 3. Cold/Warm start timings (3 each via am start -W)
-$coldMs = @()
-for ($i = 1; $i -le 3; $i++) {
-    adb shell am force-stop $Pkg | Out-Null
-    $out = (adb shell am start -W -n $MainActivity --ez com.vaultflow.core.EXTRA_OPEN_CAPTURE true --es com.vaultflow.core.EXTRA_SOURCE launcher) -join "`n"
-    $m = [regex]::Match($out, "TotalTime:\s*(\d+)")
-    if ($m.Success) { $coldMs += [double]$m.Groups[1].Value }
-}
-$warmMs = @()
-for ($i = 1; $i -le 3; $i++) {
-    adb shell input keyevent KEYCODE_HOME | Out-Null
-    Start-Sleep -Milliseconds 400
-    $out = (adb shell am start -W -n $MainActivity --ez com.vaultflow.core.EXTRA_OPEN_CAPTURE true --es com.vaultflow.core.EXTRA_SOURCE launcher) -join "`n"
-    $m = [regex]::Match($out, "TotalTime:\s*(\d+)")
-    if ($m.Success) { $warmMs += [double]$m.Groups[1].Value }
-}
-$coldMed = Percentile $coldMs 50
-$warmMed = Percentile $warmMs 50
-Add-Result "Cold start (am start -W, 3x)" ($(if ($coldMed -lt 1000) { "PASS" } else { "FAIL" })) "median=${coldMed}ms [$($coldMs -join ',')]"
-Add-Result "Warm start (am start -W, 3x)" ($(if ($warmMed -lt 300) { "PASS" } else { "FAIL" })) "median=${warmMed}ms [$($warmMs -join ',')]"
-
-# 4. 20 captures + reliable ring-buffer latency
-Broadcast-Debug "com.vaultflow.core.debug.CLEAR_LATENCY"
-adb logcat -c | Out-Null
-$capturedOk = 0
-for ($i = 1; $i -le 20; $i++) {
-    $phrase = "vf lat $i today"
-    try {
-        Submit-CaptureText $phrase
-        $capturedOk++
-    } catch {
-        Write-Host "Capture $i failed: $($_.Exception.Message)" -ForegroundColor Red
-    }
-}
-Start-Sleep -Milliseconds 500
-Broadcast-Debug "com.vaultflow.core.debug.DUMP_LATENCY"
-Broadcast-Debug "com.vaultflow.core.debug.DUMP_RECENT_ITEMS"
-$dbgLog = (adb logcat -d -s VF_DEBUG:I VF_CAPTURE_LAT:I) -join "`n"
-
-$latSamples = @()
-foreach ($m in [regex]::Matches($dbgLog, "VF_DEBUG.*LAT kind=SUBMIT_TO_ROW.*?ms=([\d\.]+)")) {
-    $latSamples += [double]$m.Groups[1].Value
-}
-$med = Percentile $latSamples 50
-$p95 = Percentile $latSamples 95
-Add-Result "20 captures saved" ($(if ($capturedOk -eq 20) { "PASS" } else { "FAIL" })) "$capturedOk/20 submitted"
-Add-Result "SUBMIT_TO_ROW latency" ($(if ($latSamples.Count -ge 20 -and $med -lt 300 -and $p95 -lt 300) { "PASS" } else { "FAIL" })) "samples=$($latSamples.Count) median=${med}ms p95=${p95}ms"
-
-# 5. Reminder DateParser end-to-end correctness
-$nowIst = (Get-Date).ToUniversalTime().AddHours(5.5)
-$phrases = @(
-    @{ Text = "vf test in 2 minutes"; Expect = $nowIst.AddMinutes(2); TolMin = 2 },
-    @{ Text = "vf test kal 5 baje"; Expect = $nowIst.Date.AddDays(1).AddHours(17); TolMin = 1 },
-    @{ Text = "vf test 6pm"; Expect = (if ($nowIst.Hour -ge 18) { $nowIst.Date.AddDays(1).AddHours(18) } else { $nowIst.Date.AddHours(18) }); TolMin = 1 },
-    @{ Text = "vf test subah 8 baje"; Expect = (if ($nowIst.Hour -ge 8) { $nowIst.Date.AddDays(1).AddHours(8) } else { $nowIst.Date.AddHours(8) }); TolMin = 1 }
-)
-adb logcat -c | Out-Null
-foreach ($p in $phrases) { Submit-CaptureText $p.Text }
-Start-Sleep -Milliseconds 600
-Broadcast-Debug "com.vaultflow.core.debug.DUMP_REMINDERS"
-$remLog = (adb logcat -d -s VF_DEBUG:I) -join "`n"
-$alarmDump = (adb shell dumpsys alarm | Select-String $Pkg) -join "`n"
-$remMatches = [regex]::Matches($remLog, 'REMINDER id=([^\s]+) fireAt=(\d+) ist="([^"]+)"')
-$remFound = 0
-foreach ($p in $phrases) {
-    $expStr = $p.Expect.ToString("dd/MM HH:mm")
-    $hit = $remMatches | Where-Object { $_.Groups[3].Value -like "$expStr*" }
-    if ($hit) { $remFound++ }
-}
-Add-Result "Reminder DateParser E2E" ($(if ($remFound -ge 3) { "PASS" } else { "FAIL" })) "matched=$remFound/$($phrases.Count) reminders=$($remMatches.Count) alarms=$(($alarmDump -split "`n").Count)"
-
-# 6. Forced Doze fire (ALWAYS restore in finally)
 try {
-    adb logcat -c | Out-Null
-    Submit-CaptureText "vf doze check in 2 minutes"
-    adb shell dumpsys battery unplug | Out-Null
-    adb shell dumpsys deviceidle force-idle | Out-Null
-    Start-Sleep -Seconds 135
-    $dozeNotif = (adb shell dumpsys notification --noredact | Select-String "VaultFlow reminder") -join "`n"
-    Add-Result "Forced Doze fire" ($(if ($dozeNotif -match "VaultFlow") { "PASS" } else { "FAIL" })) ($(if ($dozeNotif -match "VaultFlow") { "Notification fired in Doze" } else { "No notification seen" }))
-} finally {
-    adb shell dumpsys deviceidle unforce | Out-Null
-    adb shell dumpsys battery reset | Out-Null
-}
-
-# 7. Reboot survival + missed reminder check
-if (-not $SkipReboot) {
-    Submit-CaptureText "vf missed check in 1 minute"
-    Start-Sleep -Seconds 5
-    adb reboot
-    adb wait-for-device
-    $bootTimeout = (Get-Date).AddSeconds(120)
-    while ((Get-Date) -lt $bootTimeout) {
-        $bc = (adb shell getprop sys.boot_completed 2>$null).Trim()
-        if ($bc -eq "1") { break }
-        Start-Sleep -Seconds 2
+    # 2. Spoof tests (cold + warm)
+    adb shell am force-stop $Pkg | Out-Null
+    adb shell am start -n $MainActivity -a android.intent.action.SEND --es android.intent.extra.TEXT "spoofed cold" | Out-Null
+    Start-Sleep -Milliseconds 1200
+    $spoofColdXml = Get-UiDump
+    if ($spoofColdXml -match "spoofed cold") {
+        Add-Result "Spoof test (cold)" "FAIL" "Spoofed text appeared in UI"
+    } else {
+        Add-Result "Spoof test (cold)" "PASS" "Ignored ACTION_SEND text extra"
     }
-    Start-Sleep -Seconds 65
-    Broadcast-Debug "com.vaultflow.core.debug.DUMP_REMINDERS"
-    $postBootLog = (adb logcat -d -s VF_DEBUG:I) -join "`n"
-    $firedOk = $postBootLog -match "fired=[1-9]"
-    Add-Result "Reboot & missed reminder" ($(if ($firedOk) { "PASS" } else { "FAIL" })) ($(if ($firedOk) { "ReminderFired recorded after boot" } else { "No fired timestamp after boot" }))
-} else {
-    Add-Result "Reboot & missed reminder" "SKIP" "-SkipReboot passed"
-}
 
-# 8. StrictMode check
-$strict = (adb logcat -d | Select-String "StrictMode" | Select-String "vaultflow") -join "`n"
-Add-Result "StrictMode (no VF violations)" ($(if ([string]::IsNullOrWhiteSpace($strict)) { "PASS" } else { "FAIL" })) ($(if ([string]::IsNullOrWhiteSpace($strict)) { "0 VaultFlow violations" } else { "Violations found" }))
+    adb shell am start -n $MainActivity -a android.intent.action.SEND --es android.intent.extra.TEXT "spoofed warm" | Out-Null
+    Start-Sleep -Milliseconds 800
+    $spoofWarmXml = Get-UiDump
+    if ($spoofWarmXml -match "spoofed warm") {
+        Add-Result "Spoof test (warm)" "FAIL" "Spoofed text appeared in UI"
+    } else {
+        Add-Result "Spoof test (warm)" "PASS" "Ignored ACTION_SEND text extra"
+    }
+
+    # 3. Cold/Warm start timings (3 each via am start -W)
+    $coldMs = @()
+    for ($i = 1; $i -le 3; $i++) {
+        adb shell am force-stop $Pkg | Out-Null
+        $out = (adb shell am start -W -n $MainActivity --ez com.vaultflow.core.EXTRA_OPEN_CAPTURE true --es com.vaultflow.core.EXTRA_SOURCE launcher) -join "`n"
+        $m = [regex]::Match($out, "TotalTime:\s*(\d+)")
+        if ($m.Success) { $coldMs += [double]$m.Groups[1].Value }
+    }
+    $warmMs = @()
+    for ($i = 1; $i -le 3; $i++) {
+        adb shell input keyevent KEYCODE_HOME | Out-Null
+        Start-Sleep -Milliseconds 400
+        $out = (adb shell am start -W -n $MainActivity --ez com.vaultflow.core.EXTRA_OPEN_CAPTURE true --es com.vaultflow.core.EXTRA_SOURCE launcher) -join "`n"
+        $m = [regex]::Match($out, "TotalTime:\s*(\d+)")
+        if ($m.Success) { $warmMs += [double]$m.Groups[1].Value }
+    }
+    $coldMed = Percentile $coldMs 50
+    $warmMed = Percentile $warmMs 50
+    Add-Result "Cold start (am start -W, 3x)" ($(if ($coldMed -gt 0 -and $coldMed -lt 1000) { "PASS" } else { "FAIL" })) "median=${coldMed}ms [$($coldMs -join ',')]"
+    Add-Result "Warm start (am start -W, 3x)" ($(if ($warmMed -gt 0 -and $warmMed -lt 300) { "PASS" } else { "FAIL" })) "median=${warmMed}ms [$($warmMs -join ',')]"
+
+    # 4. 20 captures + reliable ring-buffer latency
+    Broadcast-Debug "com.vaultflow.core.debug.CLEAR_LATENCY"
+    $capturedOk = 0
+    for ($i = 1; $i -le 20; $i++) {
+        Submit-CaptureText "vf lat $i today"
+        $capturedOk++
+    }
+    Start-Sleep -Milliseconds 500
+    adb logcat -c | Out-Null
+    Broadcast-Debug "com.vaultflow.core.debug.DUMP_LATENCY"
+    $dbgLog = (adb logcat -d -s VF_DEBUG:I) -join "`n"
+
+    $latSamples = @()
+    foreach ($m in [regex]::Matches($dbgLog, "LAT kind=SUBMIT_TO_ROW.*?ms=([\d\.]+)")) {
+        $latSamples += [double]$m.Groups[1].Value
+    }
+    $med = Percentile $latSamples 50
+    $p95 = Percentile $latSamples 95
+    Add-Result "20 captures saved" ($(if ($capturedOk -eq 20) { "PASS" } else { "FAIL" })) "$capturedOk/20 submitted"
+    Add-Result "SUBMIT_TO_ROW latency" ($(if ($latSamples.Count -ge 20 -and $med -lt 300 -and $p95 -lt 300) { "PASS" } else { "FAIL" })) "samples=$($latSamples.Count) median=${med}ms p95=${p95}ms"
+
+    # 5. Reminder DateParser E2E correctness (4/4 exact, expectation computed at each submit time)
+    $phraseSpecs = @(
+        @{ Text = "vf test in 2 minutes"; Calc = { param($t) $t.AddMinutes(2) }; TolSec = 90 },
+        @{ Text = "vf test kal 5 baje"; Calc = { param($t) $t.Date.AddDays(1).AddHours(17) }; TolSec = 60 },
+        @{ Text = "vf test 6pm"; Calc = { param($t) $(if ($t.Hour -ge 18) { $t.Date.AddDays(1).AddHours(18) } else { $t.Date.AddHours(18) }) }; TolSec = 60 },
+        @{ Text = "vf test subah 8 baje"; Calc = { param($t) $(if ($t.Hour -ge 8) { $t.Date.AddDays(1).AddHours(8) } else { $t.Date.AddHours(8) }) }; TolSec = 60 }
+    )
+    $e2eMatched = 0
+    $e2eDetails = @()
+    foreach ($spec in $phraseSpecs) {
+        $beforeIds = @((Get-RemindersDump) | ForEach-Object { $_.Id })
+        $submitIst = (Get-Date).ToUniversalTime().AddHours(5.5)
+        $expectIst = & $spec.Calc $submitIst
+        $expectUtcMs = [long]($expectIst.AddHours(-5.5) - [datetime]"1970-01-01T00:00:00Z").TotalMilliseconds
+        Submit-CaptureText $spec.Text
+        Start-Sleep -Milliseconds 400
+        $after = Get-RemindersDump
+        $newRem = $after | Where-Object { $beforeIds -notcontains $_.Id -and $_.Cancelled -eq 0 } | Select-Object -First 1
+        if ($null -eq $newRem) {
+            $e2eDetails += "'$($spec.Text)': exp=$($expectIst.ToString('dd/MM HH:mm')) act=MISSING"
+        } else {
+            $diffSec = [math]::Abs(($newRem.FireAt - $expectUtcMs) / 1000.0)
+            $ok = $diffSec -le $spec.TolSec
+            if ($ok) { $e2eMatched++ }
+            $e2eDetails += "'$($spec.Text)': exp=$($expectIst.ToString('dd/MM HH:mm')) act=$($newRem.Ist) diff=$([math]::Round($diffSec))s"
+        }
+    }
+    Add-Result "Reminder DateParser E2E (4/4)" ($(if ($e2eMatched -eq 4) { "PASS" } else { "FAIL" })) "$e2eMatched/4 | $($e2eDetails -join '; ')"
+
+    # 6. Forced Doze fire (SPECIFIC reminder id, cleared notifs, locked screen, deep IDLE verified)
+    Broadcast-Debug "com.vaultflow.core.debug.CANCEL_NOTIFICATIONS"
+    $beforeDozeIds = @((Get-RemindersDump) | ForEach-Object { $_.Id })
+    Submit-CaptureText "vf doze check in 2 minutes"
+    Start-Sleep -Milliseconds 500
+    $dozeRem = (Get-RemindersDump) | Where-Object { $beforeDozeIds -notcontains $_.Id -and $_.Cancelled -eq 0 } | Select-Object -First 1
+    if ($null -eq $dozeRem) {
+        Add-Result "Forced Doze fire" "FAIL" "No reminder created for 'vf doze check in 2 minutes'"
+    } else {
+        try {
+            adb shell input keyevent KEYCODE_SLEEP | Out-Null
+            adb shell dumpsys battery unplug | Out-Null
+            adb shell dumpsys deviceidle force-idle | Out-Null
+            Start-Sleep -Seconds 2
+            $deepState = (adb shell dumpsys deviceidle get deep 2>$null).Trim()
+            if ($deepState -ne "IDLE") {
+                Add-Result "Forced Doze fire" "FAIL" "Expected deviceidle deep=IDLE, got '$deepState'"
+            } else {
+                $waitDeadline = [datetimeoffset]::FromUnixTimeMilliseconds($dozeRem.FireAt + 60000).UtcDateTime
+                $firedOk = $false
+                $firedAtMs = 0L
+                while ((Get-Date).ToUniversalTime() -lt $waitDeadline) {
+                    Start-Sleep -Seconds 10
+                    $cur = (Get-RemindersDump) | Where-Object { $_.Id -eq $dozeRem.Id } | Select-Object -First 1
+                    if ($null -ne $cur -and $cur.Fired -gt 0L -and $cur.Fired -le ($dozeRem.FireAt + 60000)) {
+                        $firedOk = $true
+                        $firedAtMs = $cur.Fired
+                        break
+                    }
+                }
+                $delaySec = if ($firedAtMs -gt 0) { [math]::Round(($firedAtMs - $dozeRem.FireAt) / 1000.0, 1) } else { -1 }
+                Add-Result "Forced Doze fire" ($(if ($firedOk) { "PASS" } else { "FAIL" })) "id=$($dozeRem.Id) deep=$deepState delay=${delaySec}s"
+            }
+        } finally {
+            adb shell dumpsys deviceidle unforce *> $null
+            adb shell dumpsys battery reset *> $null
+            adb shell input keyevent KEYCODE_WAKEUP *> $null
+            Start-Sleep -Milliseconds 500
+        }
+    }
+
+    # 7. Reboot survival + missed reminder (SPECIFIC reminder ids)
+    if (-not $SkipReboot) {
+        Wake-And-Unlock
+        Broadcast-Debug "com.vaultflow.core.debug.CANCEL_NOTIFICATIONS"
+        $preRebootIds = @((Get-RemindersDump) | ForEach-Object { $_.Id })
+
+        Submit-CaptureText "vf survival check in 5 minutes"
+        Start-Sleep -Milliseconds 400
+        $survRem = (Get-RemindersDump) | Where-Object { $preRebootIds -notcontains $_.Id -and $_.Cancelled -eq 0 } | Select-Object -First 1
+
+        $preMissedIds = @((Get-RemindersDump) | ForEach-Object { $_.Id })
+        Submit-CaptureText "vf missed check in 20 seconds"
+        Start-Sleep -Milliseconds 400
+        $missedRem = (Get-RemindersDump) | Where-Object { $preMissedIds -notcontains $_.Id -and $_.Cancelled -eq 0 } | Select-Object -First 1
+
+        adb reboot
+        adb wait-for-device
+        $bootTimeout = (Get-Date).AddSeconds(120)
+        while ((Get-Date) -lt $bootTimeout) {
+            $bc = (adb shell getprop sys.boot_completed 2>$null).Trim()
+            if ($bc -eq "1") { break }
+            Start-Sleep -Seconds 2
+        }
+        Start-Sleep -Seconds 15
+        $postRems = Get-RemindersDump
+        $alarmDump = (adb shell dumpsys alarm | Select-String $Pkg) -join "`n"
+
+        $survOk = ($null -ne $survRem) -and ($alarmDump -match "requestCode=$($survRem.ReqCode)|$($survRem.ReqCode)|$($survRem.Id)")
+        Add-Result "Reboot alarm survival" ($(if ($survOk) { "PASS" } else { "FAIL" })) ($(if ($null -ne $survRem) { "id=$($survRem.Id) reqCode=$($survRem.ReqCode)" } else { "missing survival reminder" }))
+
+        $postMissed = if ($null -ne $missedRem) { $postRems | Where-Object { $_.Id -eq $missedRem.Id } | Select-Object -First 1 } else { $null }
+        $missedNotif = (adb shell dumpsys notification --noredact | Select-String "Missed VaultFlow reminder") -join "`n"
+        $missedOk = ($null -ne $postMissed) -and ($postMissed.Fired -gt 0L) -and ($missedNotif -match "Missed VaultFlow reminder")
+        Add-Result "Reboot missed reminder" ($(if ($missedOk) { "PASS" } else { "FAIL" })) ($(if ($null -ne $postMissed) { "id=$($missedRem.Id) fired=$($postMissed.Fired) notif=$($missedNotif -match 'Missed')" } else { "missing missed reminder" }))
+    } else {
+        Add-Result "Reboot alarm survival" "SKIP" "-SkipReboot passed"
+        Add-Result "Reboot missed reminder" "SKIP" "-SkipReboot passed"
+    }
+
+    # 8. StrictMode check
+    $strict = (adb logcat -d | Select-String "StrictMode" | Select-String "vaultflow") -join "`n"
+    Add-Result "StrictMode (no VF violations)" ($(if ([string]::IsNullOrWhiteSpace($strict)) { "PASS" } else { "FAIL" })) ($(if ([string]::IsNullOrWhiteSpace($strict)) { "0 VaultFlow violations" } else { "Violations found" }))
+} finally {
+    # Always cancel test reminders & notifications and verify no test alarms remain
+    Restore-And-Cleanup
+    $leftover = (Get-RemindersDump) | Where-Object { $_.Cancelled -eq 0 }
+    $alarmLeft = (adb shell dumpsys alarm | Select-String $Pkg) -join "`n"
+    Add-Result "Test reminder cleanup" ($(if ($leftover.Count -eq 0) { "PASS" } else { "FAIL" })) "active_left=$($leftover.Count) alarm_lines=$(if ($alarmLeft) { ($alarmLeft -split "`n").Count } else { 0 })"
+}
 
 # Save report + print summary
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $lines = @(
-    "# Phone Test Results — $DateStamp",
+    "# Phone Test Results - $DateStamp",
     "",
     "| Check | Status | Detail |",
     "|---|---|---|"
@@ -272,7 +356,7 @@ foreach ($r in $Results) {
 }
 $lines += ""
 $lines += "## Manual-Only Checks"
-$lines += "- Add **VaultFlow Capture** widget to home screen, tap twice, verify `VF_CAPTURE_LAT` `TAP_TO_INPUT` shows distinct timestamps."
+$lines += "- Add **VaultFlow Capture** widget to home screen, tap twice, verify VF_CAPTURE_LAT TAP_TO_INPUT shows distinct timestamps."
 $lines += "- Add **Capture** QS tile to Quick Settings and tap it."
 $lines += "- Toggle OnePlus battery optimization ON vs OFF and verify reminder firing."
 $lines | Set-Content -Path $OutFile -Encoding UTF8

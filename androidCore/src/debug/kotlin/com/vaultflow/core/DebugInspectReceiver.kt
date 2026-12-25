@@ -1,9 +1,11 @@
 package com.vaultflow.core
 
+import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Log
+import com.vaultflow.shared.engines.ReminderEngine
 import com.vaultflow.shared.ui.IstFormatter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -11,8 +13,8 @@ import kotlinx.coroutines.launch
 
 /**
  * Debug-only inspection receiver for automated phone tests (`scripts/phone-test.ps1`).
- * Protected by `android.permission.DUMP`. Logs ONLY ids, timestamps, and latency numbers —
- * NEVER titles or capture text.
+ * Protected by `android.permission.DUMP`. Logs ONLY ids, timestamps, request codes, and latency
+ * numbers — NEVER titles or capture text.
  */
 class DebugInspectReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -33,6 +35,34 @@ class DebugInspectReceiver : BroadcastReceiver() {
                     )
                 }
             }
+            ACTION_CANCEL_NOTIFICATIONS -> {
+                val mgr = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                mgr.cancelAll()
+                Log.i(TAG, "NOTIFS_CANCELLED=PASS")
+            }
+            ACTION_CANCEL_TEST_REMINDERS -> {
+                val pending = goAsync()
+                CoroutineScope(Dispatchers.IO).launch {
+                    try {
+                        val ready = app.runtime.awaitReady()
+                        val engine = app.reminderEngine
+                        val activeRems = ready.database.vaultFlowQueries.selectActiveReminders().executeAsList()
+                        var cancelled = 0
+                        for (rem in activeRems) {
+                            val item = rem.item_id?.let {
+                                ready.database.vaultFlowQueries.selectItemById(it).executeAsOneOrNull()
+                            }
+                            if (item != null && item.title.lowercase().startsWith("vf ")) {
+                                engine?.markDone(rem.id)
+                                cancelled++
+                            }
+                        }
+                        Log.i(TAG, "CANCELLED_TEST_REMINDERS=$cancelled")
+                    } finally {
+                        pending.finish()
+                    }
+                }
+            }
             ACTION_DUMP_REMINDERS -> {
                 val pending = goAsync()
                 CoroutineScope(Dispatchers.IO).launch {
@@ -42,9 +72,10 @@ class DebugInspectReceiver : BroadcastReceiver() {
                         Log.i(TAG, "REMINDER_COUNT=${rows.size}")
                         for (r in rows) {
                             val ist = if (r.fire_at > 0L) IstFormatter.formatShort(r.fire_at) else "none"
+                            val reqCode = ReminderEngine.stableRequestCode(r.id)
                             Log.i(
                                 TAG,
-                                "REMINDER id=${r.id} fireAt=${r.fire_at} ist=\"$ist\" " +
+                                "REMINDER id=${r.id} reqCode=$reqCode fireAt=${r.fire_at} ist=\"$ist\" " +
                                     "itemId=${r.item_id ?: "none"} affinity=${r.device_affinity} " +
                                     "cancelled=${r.cancelled} rrule=${r.rrule ?: "none"} fired=${r.last_fired ?: 0L}",
                             )
@@ -76,5 +107,7 @@ class DebugInspectReceiver : BroadcastReceiver() {
         const val ACTION_DUMP_LATENCY = "com.vaultflow.core.debug.DUMP_LATENCY"
         const val ACTION_CLEAR_LATENCY = "com.vaultflow.core.debug.CLEAR_LATENCY"
         const val ACTION_DUMP_RECENT_ITEMS = "com.vaultflow.core.debug.DUMP_RECENT_ITEMS"
+        const val ACTION_CANCEL_NOTIFICATIONS = "com.vaultflow.core.debug.CANCEL_NOTIFICATIONS"
+        const val ACTION_CANCEL_TEST_REMINDERS = "com.vaultflow.core.debug.CANCEL_TEST_REMINDERS"
     }
 }

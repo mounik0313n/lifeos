@@ -235,4 +235,11 @@ class DateParserTest {
         assertEquals(LocalDateTime(2026, 12, 25, 18, 0), parseLocal("vf test 6pm", now))
         assertEquals(LocalDateTime(2026, 12, 26, 8, 0), parseLocal("vf test subah 8 baje", now))
     }
+
+    @Test fun inSecondsParsesExactRelativeTime() {
+        val now = IstTime.toEpochMs(LocalDateTime(2026, 12, 25, 11, 10, 0))
+        val r = assertNotNull(parser.parse("vf missed check in 20 seconds", now))
+        assertEquals(now + 20_000L, r.epochMs)
+        assertTrue(r.hasExplicitTime)
+    }
 }

@@ -162,6 +162,7 @@ class DateParser(
             if (n <= 0L) return null
             val unit = m.groupValues[2]
             return when {
+                unit.startsWith("sec") -> ParsedDateResult(nowMs + n * 1_000L, listOf(m.range), m.value.trim(), true)
                 unit.startsWith("min") -> ParsedDateResult(nowMs + n * 60_000L, listOf(m.range), m.value.trim(), true)
                 unit.startsWith("hr") || unit.startsWith("hour") -> ParsedDateResult(nowMs + n * 3_600_000L, listOf(m.range), m.value.trim(), true)
                 unit.startsWith("day") -> {
@@ -336,7 +337,7 @@ class DateParser(
         val AMBIGUOUS_PHRASE_RE = Regex("""\b(sometime|maybe|perhaps|whenever|eventually|kal\s+ya\s+parso|aaj\s+ya\s+kal|not\s+sure)\b""")
         val HALF_HOUR_RE = Regex("""\bin\s+(?:a\s+)?half\s+(?:an\s+)?hour\b""")
         val AN_HOUR_RE = Regex("""\bin\s+an\s+hour\b""")
-        val REL_NUM_RE = Regex("""\bin\s+(\d+)\s+(mins?|minutes?|hrs?|hours?|days?|weeks?)\b""")
+        val REL_NUM_RE = Regex("""\bin\s+(\d+)\s+(secs?|seconds?|mins?|minutes?|hrs?|hours?|days?|weeks?)\b""")
         val DAY_AFTER_TOMORROW_RE = Regex("""\bday\s+after\s+tomorrow\b""")
         val PARSO_RE = Regex("""\bparso[n]?\b""")
         val TOMORROW_RE = Regex("""\b(tomorrow|tmrw|tmr|kal)\b""")
