@@ -1,0 +1,64 @@
+-- Life areas + Coach (schema v13 -> v14): medications, med_doses, wellbeing_limits, life_cards. Additive only.
+CREATE TABLE IF NOT EXISTS medications (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    dose TEXT NOT NULL DEFAULT '',
+    times TEXT NOT NULL DEFAULT '[]',
+    schedule TEXT NOT NULL DEFAULT 'daily',
+    start_day TEXT NOT NULL DEFAULT '',
+    end_day TEXT,
+    pills_on_hand INTEGER,
+    pills_set_at INTEGER,
+    with_food INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'active',
+    created_at INTEGER NOT NULL DEFAULT 0,
+    caps TEXT NOT NULL DEFAULT '[]',
+    field_hlc TEXT NOT NULL DEFAULT '{}',
+    deleted INTEGER NOT NULL DEFAULT 0,
+    sensitivity TEXT NOT NULL DEFAULT 'health'
+);
+
+-- One row per scheduled slot that has a statement; latest HLC wins (taken | skipped).
+CREATE TABLE IF NOT EXISTS med_doses (
+    id TEXT PRIMARY KEY NOT NULL,
+    med_id TEXT NOT NULL,
+    slot_at INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    hlc TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS med_doses_med_slot ON med_doses(med_id, slot_at);
+
+CREATE TABLE IF NOT EXISTS wellbeing_limits (
+    category TEXT PRIMARY KEY NOT NULL,
+    limit_min INTEGER,
+    hlc TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS life_cards (
+    id TEXT PRIMARY KEY NOT NULL,
+    kind TEXT NOT NULL,
+    day TEXT NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    severity TEXT NOT NULL,
+    ref TEXT,
+    created_at INTEGER NOT NULL,
+    caps TEXT NOT NULL DEFAULT '[]',
+    hlc TEXT NOT NULL,
+    dismissed INTEGER NOT NULL DEFAULT 0
+);
+
+
+CREATE TABLE IF NOT EXISTS life_logs (
+    id TEXT PRIMARY KEY NOT NULL,
+    area TEXT NOT NULL,
+    log_key TEXT NOT NULL,
+    minutes INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    deleted INTEGER NOT NULL DEFAULT 0,
+    deleted_hlc TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS life_logs_at ON life_logs(at);

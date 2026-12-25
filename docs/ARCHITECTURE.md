@@ -459,6 +459,7 @@ Eval: on each signal/time tick → match triggers → evaluate Expr (safe, no I/
       action goes through Gates like any agent action (rules are just another actor)
 Nudge budget: global max 3 proactive notifications/day; each has "stop suggesting this".
 ```
+**Owner decision (2026-12-25):** life areas (health/fitness, medications, job/work, skills/learning) + deterministic Coach; reuse goals/habits/reminders/checkins; coach nudges go through the rules engine and nudge budget. Medication reminders are user-scheduled Flow D reminders (exempt from the budget); Done/Skip on one occurrence records the dose and never cancels the series. Plan: `docs/plans/life-areas-coach.md`.
 
 ---
 

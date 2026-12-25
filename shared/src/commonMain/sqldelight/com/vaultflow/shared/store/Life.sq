@@ -1,0 +1,167 @@
+-- Life areas + Coach (owner decision 2026-12-25). Event-sourced, synced, rebuildable read models.
+-- Written ONLY by LifeProjector.
+
+CREATE TABLE medications (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    dose TEXT NOT NULL DEFAULT '',
+    times TEXT NOT NULL DEFAULT '[]',
+    schedule TEXT NOT NULL DEFAULT 'daily',
+    start_day TEXT NOT NULL DEFAULT '',
+    end_day TEXT,
+    pills_on_hand INTEGER,
+    pills_set_at INTEGER,
+    with_food INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'active',
+    created_at INTEGER NOT NULL DEFAULT 0,
+    caps TEXT NOT NULL DEFAULT '[]',
+    field_hlc TEXT NOT NULL DEFAULT '{}',
+    deleted INTEGER NOT NULL DEFAULT 0,
+    sensitivity TEXT NOT NULL DEFAULT 'health'
+);
+
+-- Workout / skill sessions (life.log.added / life.log.removed): snapshot immutable, `deleted` LWW by HLC.
+CREATE TABLE life_logs (
+    id TEXT PRIMARY KEY NOT NULL,
+    area TEXT NOT NULL,
+    log_key TEXT NOT NULL,
+    minutes INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    deleted INTEGER NOT NULL DEFAULT 0,
+    deleted_hlc TEXT NOT NULL
+);
+
+CREATE INDEX life_logs_at ON life_logs(at);
+
+-- One row per scheduled slot that has a statement; latest HLC wins (taken | skipped).
+CREATE TABLE med_doses (
+    id TEXT PRIMARY KEY NOT NULL,
+    med_id TEXT NOT NULL,
+    slot_at INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    hlc TEXT NOT NULL
+);
+
+CREATE INDEX med_doses_med_slot ON med_doses(med_id, slot_at);
+
+CREATE TABLE wellbeing_limits (
+    category TEXT PRIMARY KEY NOT NULL,
+    limit_min INTEGER,
+    hlc TEXT NOT NULL
+);
+
+CREATE TABLE life_cards (
+    id TEXT PRIMARY KEY NOT NULL,
+    kind TEXT NOT NULL,
+    day TEXT NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    severity TEXT NOT NULL,
+    ref TEXT,
+    created_at INTEGER NOT NULL,
+    caps TEXT NOT NULL DEFAULT '[]',
+    hlc TEXT NOT NULL,
+    dismissed INTEGER NOT NULL DEFAULT 0
+);
+
+-- QUERIES: medications
+selectMedicationById:
+SELECT * FROM medications WHERE id = ?;
+
+selectAllMedications:
+SELECT * FROM medications ORDER BY id ASC;
+
+selectLiveMedications:
+SELECT * FROM medications WHERE deleted = 0 AND field_hlc LIKE '%"name"%' ORDER BY created_at ASC, id ASC;
+
+upsertMedication:
+INSERT OR REPLACE INTO medications(id, name, dose, times, schedule, start_day, end_day, pills_on_hand, pills_set_at,
+    with_food, status, created_at, caps, field_hlc, deleted, sensitivity)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'health');
+
+deleteAllMedications:
+DELETE FROM medications;
+
+-- QUERIES: doses
+selectDoseById:
+SELECT * FROM med_doses WHERE id = ?;
+
+upsertDoseLatestWins:
+INSERT INTO med_doses(id, med_id, slot_at, status, at, hlc) VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET status = excluded.status, at = excluded.at, hlc = excluded.hlc
+WHERE excluded.hlc > med_doses.hlc;
+
+selectDosesBetween:
+SELECT * FROM med_doses WHERE slot_at >= ? AND slot_at < ? ORDER BY slot_at ASC, id ASC;
+
+countTakenSince:
+SELECT COUNT(*) FROM med_doses WHERE med_id = ? AND status = 'taken' AND slot_at >= ?;
+
+selectAllDoses:
+SELECT * FROM med_doses ORDER BY id ASC;
+
+deleteAllDoses:
+DELETE FROM med_doses;
+
+-- QUERIES: wellbeing limits
+upsertLimitLatestWins:
+INSERT INTO wellbeing_limits(category, limit_min, hlc) VALUES (?, ?, ?)
+ON CONFLICT(category) DO UPDATE SET limit_min = excluded.limit_min, hlc = excluded.hlc
+WHERE excluded.hlc > wellbeing_limits.hlc;
+
+selectLimit:
+SELECT * FROM wellbeing_limits WHERE category = ?;
+
+selectAllLimits:
+SELECT * FROM wellbeing_limits ORDER BY category ASC;
+
+deleteAllLimits:
+DELETE FROM wellbeing_limits;
+
+-- QUERIES: cards (issued: earliest HLC wins on an id collision; dismissed: sticky max)
+upsertCardEarliestWins:
+INSERT INTO life_cards(id, kind, day, title, body, severity, ref, created_at, caps, hlc, dismissed)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, day = excluded.day, title = excluded.title, body = excluded.body,
+    severity = excluded.severity, ref = excluded.ref, created_at = excluded.created_at, caps = excluded.caps, hlc = excluded.hlc
+WHERE life_cards.hlc = '' OR excluded.hlc < life_cards.hlc;
+
+dismissCard:
+INSERT INTO life_cards(id, kind, day, title, body, severity, ref, created_at, caps, hlc, dismissed)
+VALUES (?, '', '', '', '', 'info', NULL, 0, '[]', '', 1)
+ON CONFLICT(id) DO UPDATE SET dismissed = 1;
+
+selectCardById:
+SELECT * FROM life_cards WHERE id = ?;
+
+selectOpenCards:
+SELECT * FROM life_cards WHERE dismissed = 0 AND hlc != '' ORDER BY created_at DESC, id ASC LIMIT ?;
+
+selectAllCards:
+SELECT * FROM life_cards ORDER BY id ASC;
+
+deleteAllLifeCards:
+DELETE FROM life_cards;
+
+-- QUERIES: fitness / skill check-ins (reuse `checkins`; kinds `fitness.<type>`, `skill.<slug>`)
+selectCheckinsByPrefixBetween:
+SELECT * FROM checkins WHERE kind LIKE ? AND at >= ? AND at < ? ORDER BY at ASC, id ASC;
+
+-- Medication reminders (Flow D rows) of one medication, for reconcile.
+selectRemindersForItem:
+SELECT * FROM reminders WHERE item_id = ? ORDER BY id ASC;
+
+upsertLifeLogLatestWins:
+INSERT INTO life_logs(id, area, log_key, minutes, at, deleted, deleted_hlc) VALUES (?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET deleted = excluded.deleted, deleted_hlc = excluded.deleted_hlc
+WHERE excluded.deleted_hlc > life_logs.deleted_hlc;
+
+selectLiveLogsBetween:
+SELECT * FROM life_logs WHERE deleted = 0 AND area = ? AND at >= ? AND at < ? ORDER BY at ASC, id ASC;
+
+selectAllLifeLogs:
+SELECT * FROM life_logs ORDER BY id;
+
+deleteAllLifeLogs:
+DELETE FROM life_logs;

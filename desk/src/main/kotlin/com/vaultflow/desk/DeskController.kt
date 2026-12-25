@@ -18,6 +18,8 @@ import com.vaultflow.shared.engines.WorkTimelineService
 import com.vaultflow.shared.engines.WorkTimelineView
 import com.vaultflow.shared.store.VaultFlowRuntime
 import com.vaultflow.shared.connectors.SignalBus
+import com.vaultflow.shared.life.CoachRules
+import com.vaultflow.shared.life.LifeHub
 import com.vaultflow.shared.rules.DefaultRules
 import com.vaultflow.shared.rules.NudgePolicy
 import com.vaultflow.shared.rules.NudgeSink
@@ -95,6 +97,9 @@ internal class DeskController(
     /** Slice 10: SignalBus → [RulesEngine] (drift + time rules); nudges become tray notices + cards. */
     private val signalBus = SignalBus()
     @Volatile private var rules: RulesEngine? = null
+    /** Life areas + Coach (owner decision 2026-12-25). */
+    @Volatile var life: LifeHub? = null
+        private set
     private var hotkey: GlobalHotkey? = null
 
     // H2 Guardian: sensor heartbeat (every loop pass, sampled or not) + restartable loop.
@@ -140,11 +145,12 @@ internal class DeskController(
                 eventStore = ready.eventStore,
                 clockNowMs = clockNowMs,
                 sink = NudgeSink { n -> notices.post(DeskNotice(n.title, n.text, DeskNotice.Kind.NUDGE)) },
-                rules = DefaultRules.all(settings.settings.driftThresholdMin),
+                rules = DefaultRules.all(settings.settings.driftThresholdMin) + CoachRules.ALL, // + life coach nudges (same budget)
                 deviceAffinity = DESK_AFFINITY,
                 onStateChanged = { runtime.refreshState() },
             )
             rules = engine
+            life = LifeHub(db, ready.eventStore, clockNowMs, DESK_AFFINITY, reminders::onScheduled, reminders::onCancelled) // Life areas + Coach
             engine.attach(signalBus, scope) { refreshWork() }
             sensor = s
             drift = d
@@ -180,6 +186,7 @@ internal class DeskController(
             lastTickAtMs = clockNowMs()
             val result = runCatching { r.tick() }
             rules?.let { e -> runCatching { e.onTimeTick(clockNowMs()) } }
+            runCatching { life?.tick(rules) } // Life coach: nudges through the rules engine + due cards (throttled to 5 min)
             result.onSuccess { tick ->
                 tick.nudge?.let { n ->
                     notices.post(

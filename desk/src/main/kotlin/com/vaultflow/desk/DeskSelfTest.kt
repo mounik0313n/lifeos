@@ -100,6 +100,7 @@ internal object DeskSelfTest {
                 PHASE_BRAIN -> runBrainSelfTest(profileDir, db, nodeId) // Slice 8a+8c (BrainSelfTest.kt)
                 PHASE_VOICE -> runVoiceSelfTest(profileDir, db, nodeId) // Slice 10 (VoiceSelfTest.kt)
                 PHASE_RULES -> runRulesSelfTest(db, nodeId) // Slice 10 (RulesSelfTest.kt)
+                PHASE_LIFE -> runLifeSelfTest(db, nodeId) // Life areas + Coach (LifeSelfTest.kt)
                 PHASE_VAULT -> runVaultSelfTest(profileDir, db, nodeId, withChat = "--with-chat" in args) // Slice 9a (VaultSelfTest.kt)
                 PHASE_NIGHT -> runNightSelfTest(profileDir, db, nodeId) // Slice 9b (NightSelfTest.kt)
                 PHASE_EVALS -> runEvalSelfTest(profileDir, db, args) // Slice 9c (EvalSelfTest.kt)
@@ -130,6 +131,7 @@ internal object DeskSelfTest {
     private const val PHASE_SYNC = 108
     private const val PHASE_SYNC_PEER = 109
     private const val PHASE_UI = 110
+    private const val PHASE_LIFE = 111 // 108-110 already taken
 
     /** Exit code for an unknown `--phase` name (distinct from a test FAIL = 1). */
     const val EXIT_UNKNOWN_PHASE = 2
@@ -146,6 +148,7 @@ internal object DeskSelfTest {
         "sync" to PHASE_SYNC, // Slice 7b
         "sync-peer" to PHASE_SYNC_PEER, // Slice 7b (child process of `sync`)
         "ui" to PHASE_UI, // UI redesign (UiSelfTest.kt)
+        "life" to PHASE_LIFE, // Life areas + Coach (LifeSelfTest.kt)
     )
 
     /** Every accepted non-numeric `--phase` value. */

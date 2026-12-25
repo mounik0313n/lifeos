@@ -16,8 +16,11 @@ import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.vaultflow.shared.capture.LaunchIntentSanitizer
+import com.vaultflow.shared.life.LifeHub
 import com.vaultflow.shared.ui.VaultFlowApp
 import com.vaultflow.shared.ui.VaultFlowIntentHandler
+import com.vaultflow.shared.ui.lifeDestination
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val app get() = application as VaultFlowApplication
@@ -25,6 +28,8 @@ class MainActivity : ComponentActivity() {
     private var pendingTapStartNs: Long? = null
     private var pendingTapSource: String = "launcher"
     private var pendingTapMode: String = "cold"
+
+    @Volatile private var life: LifeHub? = null
 
     private val intentHandler by lazy {
         VaultFlowIntentHandler(
@@ -36,6 +41,7 @@ class MainActivity : ComponentActivity() {
                 Log.i(TAG_LAT, "SUBMIT_TO_ROW source=$source item_id=$itemId ms=${"%.1f".format(ms)}")
             },
             onConnectorsIntent = { connectorPermissions.handle(it) }, // Connectors
+            lifeRoute = { life }, // Life areas: "gym 45 min" logs instead of creating a task
         )
     }
 
@@ -59,10 +65,12 @@ class MainActivity : ComponentActivity() {
         requestNotificationsIfNeeded()
         handleLaunchIntent(intent, mode = "cold", fallbackStartNs = activityStartNs)
 
+        lifecycleScope.launch { life = runCatching { app.awaitComposition().life }.getOrNull() }
         setContent {
             val state by runtime.uiState.collectAsState()
             VaultFlowApp(
                 state = state,
+                extraDestinations = listOf(lifeDestination("phone-life", null) { life }), // "More" → Life
                 onIntent = { uiIntent -> intentHandler.handle(uiIntent) },
                 onInputFocused = {
                     val startNs = pendingTapStartNs

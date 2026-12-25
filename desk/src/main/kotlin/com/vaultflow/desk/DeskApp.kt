@@ -33,6 +33,7 @@ import com.vaultflow.shared.ui.SensitiveOpenGate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import com.vaultflow.shared.ui.ExtraDestination
+import com.vaultflow.shared.ui.lifeDestination
 import com.vaultflow.shared.ui.VaultFlowApp
 import com.vaultflow.shared.ui.VaultFlowIntent
 import com.vaultflow.shared.ui.VaultFlowIntentHandler
@@ -82,6 +83,7 @@ internal fun ApplicationScope.DeskApp(
             onCaptureLatency = { source, itemId, ms ->
                 println("VF_CAPTURE_LAT: SUBMIT_TO_ROW source=$source item_id=$itemId ms=${"%.1f".format(ms)}")
             },
+            lifeRoute = { controller.life }, // Life areas: "gym 45 min" in the capture box logs instead of creating a task
         )
     }
     val trayAvailable = remember { isTraySupported }
@@ -111,6 +113,7 @@ internal fun ApplicationScope.DeskApp(
 
     val extras = remember(controller, voice, sync, security) {
         buildList {
+            add(lifeDestination("desk-life", "Desk") { controller.life }) // Life areas + Coach (shared LifeScreenHost)
             add(workDestination { WorkPanel(controller) })
             add(scriptsDestination { ScriptsPanel(controller) }) // Slice 8d
             add(syncDestination { SyncPanel(sync, appScope) }) // Slice 7b

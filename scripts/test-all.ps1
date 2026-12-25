@@ -67,6 +67,9 @@ try {
     .\gradlew.bat :desk:run --no-daemon --args="--selftest --profile `"$tmpProfile`" --phase rules"
     $rulesOk = ($LASTEXITCODE -eq 0)
     Add-Row "Desk" "selftest rules: drift -> SignalBus -> rules engine (nudge, cooldown, budget, quiet, OTP drop)" ($(if ($rulesOk) { "PASS" } else { "FAIL" })) "rules=$rulesOk"
+    .\gradlew.bat :desk:run --no-daemon --args="--selftest --profile `"$tmpProfile`" --phase life"
+    $lifeOk = ($LASTEXITCODE -eq 0)
+    Add-Row "Desk" "selftest life: med reminders armed -> Done = dose.taken (series kept) -> quick logs -> evening + missed-dose cards" ($(if ($lifeOk) { "PASS" } else { "FAIL" })) "life=$lifeOk"
     Add-Row "Desk" "selftest desk reminders + work sensor -> timeline -> reopen" ($(if ($p8Ok -and $p9Ok) { "PASS" } else { "FAIL" })) "p8=$p8Ok p9=$p9Ok"
     # H1: dev-passphrase DB -> DPAPI-wrapped raw key (in-place rekey), open timings, lock state machine.
     # Own fresh temp profile (the phase refuses a non-empty profile and the real one).

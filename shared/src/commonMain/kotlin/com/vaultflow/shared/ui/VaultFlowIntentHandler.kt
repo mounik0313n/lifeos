@@ -1,6 +1,8 @@
 package com.vaultflow.shared.ui
 
+import com.vaultflow.shared.life.LifeCaptureRoute
 import com.vaultflow.shared.model.CapSource
+import com.vaultflow.shared.model.Id
 import com.vaultflow.shared.store.CaptureHandle
 import com.vaultflow.shared.store.VaultFlowRuntime
 import kotlinx.coroutines.CancellationException
@@ -20,6 +22,8 @@ class VaultFlowIntentHandler(
     private val onCaptureLatency: (source: String, itemId: String, ms: Double) -> Unit = { _, _, _ -> },
     /** Connectors: permissions / OS settings / pulls are platform-only (Android hub); a no-op elsewhere. */
     private val onConnectorsIntent: (ConnectorsIntent) -> Unit = {},
+    /** Life areas: unambiguous life logs from the capture box ("gym 45 min") go here first; null = Flow A only. */
+    private val lifeRoute: () -> LifeCaptureRoute? = { null },
 ) {
     private val askHandler = AskIntentHandler(runtime, scope)
 
@@ -38,6 +42,12 @@ class VaultFlowIntentHandler(
             }
             is VaultFlowIntent.SubmitCapture -> submitCapture(intent, state.captureInput)
             is VaultFlowIntent.UndoLast -> scope.launch {
+                if (intent.prompt.lifeLog) {
+                    lifeRoute()?.undo(intent.prompt.lifeEventIds)
+                    runtime.updateUi { it.copy(undoPrompt = null) }
+                    runtime.refreshState()
+                    return@launch
+                }
                 runtime.undoCapture(
                     CaptureHandle(
                         captureId = intent.prompt.itemId,
@@ -126,6 +136,12 @@ class VaultFlowIntentHandler(
         val startNs = intent.submitStartNs ?: nanoTime()
         runtime.updateUi { it.copy(captureInput = "") }
         return scope.launch {
+            val logged = lifeRoute()?.let { r -> runCatching { r.tryLog(raw) }.getOrNull() }
+            if (logged != null) {
+                runtime.updateUi { it.copy(undoPrompt = UndoPrompt(Id("life-log"), logged.message, lifeLog = true, lifeEventIds = logged.eventIds)) }
+                runtime.refreshState()
+                return@launch
+            }
             val handle = runtime.submitCapture(raw = raw, source = intent.source, caps = listOf(CapSource.USER))
             // H2: a dead-lettered capture shows the "capture failed — Retry" banner instead of an Undo prompt.
             if (handle.deadLettered) return@launch

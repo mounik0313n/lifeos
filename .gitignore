@@ -66,3 +66,5 @@ signing.properties
 *.pfx
 *.sqlite3
 .env
+# per-lane agent commit messages (never commit)
+COMMIT_MSG.txt

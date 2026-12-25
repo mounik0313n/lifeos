@@ -21,6 +21,7 @@ import com.vaultflow.shared.events.ItemCreatedPayload
 import com.vaultflow.shared.events.ItemDeletedPayload
 import com.vaultflow.shared.events.ItemUpdatedPayload
 import com.vaultflow.shared.events.MemoryArchiveSetPayload
+import com.vaultflow.shared.events.WellbeingLimitSetPayload
 import com.vaultflow.shared.events.PlanBlockUpdatedPayload
 import com.vaultflow.shared.events.PlanProposedPayload
 import com.vaultflow.shared.events.PlanDraftProposedPayload
@@ -96,6 +97,7 @@ class EventStore(
     val projector = Projector(
         queries, database.goalsQueries, database.brainQueries, database.workQueries, database.retrievalQueries,
         database.memoryQueries, database.brainToolsQueries, database.selfUpdateQueries, database.connectorsQueries,
+        database.lifeQueries, // Life areas + Coach
     )
     private val writerMutex = Mutex()
     private var clockJumpWarned = false
@@ -580,6 +582,7 @@ class EventStore(
             is RecordLedgerEntryCommand -> writeEvent(nowMs, ENTITY_LEDGER, cmd.entryId, actor, cmd.caps, null, sagaId, cmd.payload) // Slice 10
             // Slice 5a: goals / projects / habits / habit check-ins / block progress.
             is GoalsCommand -> writeEvent(nowMs, cmd.entity, cmd.entityId, actor, cmd.caps, null, sagaId, cmd.payload())
+            is LifeCommand -> writeEvent(nowMs, cmd.entity, cmd.entityId, actor, cmd.caps, null, sagaId, cmd.payload()) // Life areas + Coach
             // Slice 9a: per-command actor (Reflex-filed item inside a user capture batch) + ClarifyCards.
             is AttributedCommand -> appendSingleInTx(cmd.command, cmd.actor, sagaId)
             is ClarifyCommand -> writeEvent(nowMs, cmd.entity, cmd.entityId, actor, cmd.caps, null, sagaId, cmd.payload())
@@ -618,6 +621,7 @@ class EventStore(
             is FieldUpdatePayload -> payload.changes // Slice 5a
             is HabitCheckinSetPayload -> mapOf("done" to FieldChange(JsonPrimitive(payload.before), JsonPrimitive(payload.after)))
             is MemoryArchiveSetPayload -> mapOf("archived" to FieldChange(JsonPrimitive(payload.before), JsonPrimitive(payload.after))) // Slice 9b
+            is WellbeingLimitSetPayload -> mapOf("limit" to FieldChange(payload.before?.let(::JsonPrimitive), payload.after?.let(::JsonPrimitive))) // Life areas
             // Slice 8d: a draft decision / proposal / withdrawal is undone only if the draft is still in that state.
             is PlanDraftStatusPayload -> mapOf("status" to FieldChange(JsonPrimitive(payload.before), JsonPrimitive(payload.after)))
             is PlanDraftProposedPayload -> mapOf("status" to FieldChange(null, JsonPrimitive(PlanDraftProjector.STATUS_DRAFT)))
@@ -631,6 +635,7 @@ class EventStore(
                     is FieldUpdatePayload -> projector.getGoalsFieldValue(payload, targetEvent.entityId.value, field)
                     is HabitCheckinSetPayload -> JsonPrimitive(projector.getHabitCheckinDone(targetEvent.entityId.value))
                     is MemoryArchiveSetPayload -> JsonPrimitive(projector.getMemoryArchived(payload.target, targetEvent.entityId.value))
+                    is WellbeingLimitSetPayload -> projector.getWellbeingLimit(payload.category)?.let(::JsonPrimitive) // Life areas
                     is PlanDraftStatusPayload, is PlanDraftProposedPayload, is PlanDraftWithdrawnPayload ->
                         projector.getPlanDraftStatus(targetEvent.entityId.value)?.let(::JsonPrimitive)
                     else -> projector.getItemFieldValue(targetEvent.entityId.value, field)

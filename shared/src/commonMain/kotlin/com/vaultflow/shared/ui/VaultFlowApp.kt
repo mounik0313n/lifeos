@@ -128,7 +128,12 @@ fun VaultFlowApp(
 
     LaunchedEffect(state.undoPrompt) {
         val prompt = state.undoPrompt ?: return@LaunchedEffect
-        val result = snackbarHostState.showSnackbar(message = "Captured: ${prompt.label}", actionLabel = "Undo", duration = SnackbarDuration.Short)
+        val canUndo = !prompt.lifeLog || prompt.lifeEventIds.isNotEmpty()
+        val result = snackbarHostState.showSnackbar(
+            message = if (prompt.lifeLog) prompt.label else "Captured: ${prompt.label}",
+            actionLabel = if (canUndo) "Undo" else null,
+            duration = SnackbarDuration.Short,
+        )
         if (result == SnackbarResult.ActionPerformed) onIntent(VaultFlowIntent.UndoLast(prompt)) else onIntent(VaultFlowIntent.DismissUndo)
     }
 

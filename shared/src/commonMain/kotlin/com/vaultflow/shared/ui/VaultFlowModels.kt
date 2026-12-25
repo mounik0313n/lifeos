@@ -58,6 +58,9 @@ data class UndoPrompt(
     val label: String,
     val createdEventId: Id? = null,
     val isQueued: Boolean = false,
+    /** Life areas: the capture was a life log ("gym 45 min"); undo reverts these events (empty = nothing to undo, e.g. a dose). */
+    val lifeLog: Boolean = false,
+    val lifeEventIds: List<String> = emptyList(),
 )
 
 data class PlanBlockUiModel(

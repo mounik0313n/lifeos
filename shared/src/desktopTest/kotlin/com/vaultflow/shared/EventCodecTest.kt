@@ -60,6 +60,18 @@ import kotlinx.serialization.json.jsonPrimitive
 class EventCodecTest {
 
     private val allSamples: List<EventPayload> = listOf(
+        // Life areas + Coach (2026-12-25, synthetic)
+        com.vaultflow.shared.events.MedicationAddedPayload(com.vaultflow.shared.events.MedicationSnapshot("Demo med", "5 mg", listOf("08:00", "21:00"), startDay = "2027-01-04", pillsOnHand = 30, pillsSetAt = 1L)),
+        com.vaultflow.shared.events.MedicationRemovedPayload(com.vaultflow.shared.events.MedicationSnapshot("Demo med", times = listOf("08:00"), startDay = "2027-01-04")),
+        com.vaultflow.shared.events.MedicationUpdatedPayload(mapOf("dose" to com.vaultflow.shared.events.FieldChange(JsonPrimitive("5 mg"), JsonPrimitive("10 mg")))),
+        com.vaultflow.shared.events.MedicationStoppedPayload(mapOf("status" to com.vaultflow.shared.events.FieldChange(JsonPrimitive("active"), JsonPrimitive("stopped")))),
+        com.vaultflow.shared.events.DoseTakenPayload("m-1", 1_798_000_000_000L, 1_798_000_100_000L),
+        com.vaultflow.shared.events.DoseSkippedPayload("m-1", 1_798_000_000_000L, 1_798_000_100_000L),
+        com.vaultflow.shared.events.WellbeingLimitSetPayload("social", null, 30),
+        com.vaultflow.shared.events.CoachCardIssuedPayload("evening_review", "2027-01-04", "Today", "Fitness: 45 min", "info", null),
+        com.vaultflow.shared.events.CoachCardDismissedPayload("coach:evening_review:2027-01-04"),
+        com.vaultflow.shared.events.LifeLogAddedPayload(com.vaultflow.shared.events.LifeLogSnapshot("fitness", "gym", 45, 1_798_000_000_000L)),
+        com.vaultflow.shared.events.LifeLogRemovedPayload(com.vaultflow.shared.events.LifeLogSnapshot("skill", "kotlin", 30, 1_798_000_000_000L)),
         // Slice 10
         com.vaultflow.shared.events.LedgerEntryRecordedPayload(1_798_000_000_000L, 25_000L, "debit", "Demo Shop", source = "upi.gpay", rawRef = "sig-1"),
         // Slice 9a

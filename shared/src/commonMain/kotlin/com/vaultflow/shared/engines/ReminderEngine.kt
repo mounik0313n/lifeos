@@ -5,8 +5,11 @@ import com.vaultflow.shared.events.ReminderSnapshot
 import com.vaultflow.shared.model.Actor
 import com.vaultflow.shared.model.CapSource
 import com.vaultflow.shared.model.Id
+import com.vaultflow.shared.life.Med
+import com.vaultflow.shared.life.MedSchedule
 import com.vaultflow.shared.store.Command
 import com.vaultflow.shared.store.EventStore
+import com.vaultflow.shared.store.LifeCommand
 import com.vaultflow.shared.store.VaultFlowDatabase
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -161,7 +164,8 @@ class ReminderEngine(
             onMissedReminder?.invoke(rem.id, scheduledAnchor)
             val rrule = rem.rrule
             if (rrule != null && rem.cancelled == 0L) {
-                val nextMs = Rrule.nextOccurrence(rrule, anchorMs = scheduledAnchor, nowMs = nowMs)
+                val adv = Rrule.advance(rrule, anchorMs = scheduledAnchor, nowMs = nowMs) // COUNT is decremented in the stored rule
+                val nextMs = adv?.nextMs
                 if (nextMs != null) {
                     eventStore.append(
                         commands = listOf(
@@ -170,7 +174,7 @@ class ReminderEngine(
                                 snapshot = ReminderSnapshot(
                                     itemId = rem.item_id,
                                     fireAt = nextMs,
-                                    rrule = rrule,
+                                    rrule = adv.rrule,
                                     channel = rem.channel,
                                     deviceAffinity = rem.device_affinity,
                                     lastFired = nowMs,
@@ -243,7 +247,8 @@ class ReminderEngine(
         val rrule = rem?.rrule
         if (rem != null && rrule != null && rem.cancelled == 0L) {
             // Compute next occurrence strictly from the SCHEDULED fire_at anchor, not firedAtMs.
-            val nextMs = Rrule.nextOccurrence(rrule, anchorMs = scheduledAnchor, nowMs = firedAtMs)
+            val adv = Rrule.advance(rrule, anchorMs = scheduledAnchor, nowMs = firedAtMs) // COUNT is decremented in the stored rule
+            val nextMs = adv?.nextMs
             if (nextMs != null) {
                 eventStore.append(
                     commands = listOf(
@@ -252,7 +257,7 @@ class ReminderEngine(
                             snapshot = ReminderSnapshot(
                                 itemId = rem.item_id,
                                 fireAt = nextMs,
-                                rrule = rrule,
+                                rrule = adv.rrule,
                                 channel = rem.channel,
                                 deviceAffinity = rem.device_affinity,
                                 lastFired = firedAtMs,
@@ -270,13 +275,48 @@ class ReminderEngine(
     }
 
     /**
-     * Notification "Done": cancels the reminder AND (Slice 5a) marks its linked task done via an undoable
-     * `item.updated status open→done`, in the same append transaction. Only for one-shot reminders on an open,
-     * non-deleted task: a recurring reminder's Done cancels the series as before but does not complete the task.
+     * Notification "Done" for ONE occurrence (audit fix 2026-12-25: Done never cancels a recurring series).
+     * - Medication reminder (channel [MedSchedule.CHANNEL]): records `dose.taken` for the slot; the series keeps running.
+     * - Recurring reminder: acknowledges this occurrence only. If it has not fired yet (Done pressed early, ≤ 60 min
+     *   before), the series is advanced past it; otherwise nothing changes (the series already moved on when it fired).
+     * - One-shot reminder: cancels it AND (Slice 5a) marks its open linked task done (undoable), in one transaction.
      */
-    suspend fun markDone(reminderId: String): Unit = lock.withLock {
+    suspend fun markDone(reminderId: String): Unit = markOccurrence(reminderId, taken = true)
+
+    /** Notification "Skip" (medication reminders): records `dose.skipped` for the slot; other reminders behave like Done. */
+    suspend fun markSkipped(reminderId: String): Unit = markOccurrence(reminderId, taken = false)
+
+    private suspend fun markOccurrence(reminderId: String, taken: Boolean): Unit = lock.withLock {
         val rem = queries.selectReminderById(reminderId).executeAsOneOrNull() ?: return@withLock
-        val task = rem.item_id?.takeIf { rem.rrule.isNullOrBlank() }
+        val now = clockNowMs()
+        val snapshot = ReminderSnapshot(rem.item_id, rem.fire_at, rem.rrule, rem.channel, rem.device_affinity, rem.last_fired)
+        if (rem.channel == MedSchedule.CHANNEL) {
+            val seriesTime = MedSchedule.parseReminderId(reminderId)?.second
+            val med = rem.item_id?.let { database.lifeQueries.selectMedicationById(it).executeAsOneOrNull() }?.let(Med::from)
+            val slot = med?.let { MedSchedule.slotForDone(it, now, seriesTime) }
+            val isSeries = seriesTime != null
+            val dose = if (med != null && slot != null) LifeCommand.RecordDose(med.id, slot, taken = taken, at = now) else null
+            val cmds = listOfNotNull(dose, if (isSeries) null else Command.CancelReminder(Id(reminderId), snapshot))
+            if (cmds.isNotEmpty()) eventStore.append(cmds, Actor.USER)
+            if (!isSeries) disarmLocked(reminderId)
+            return@withLock
+        }
+        val rrule = rem.rrule
+        if (!rrule.isNullOrBlank()) {
+            val notFiredYet = rem.last_fired == null || rem.last_fired < rem.fire_at
+            if (notFiredYet && rem.fire_at > now && rem.fire_at - now <= EARLY_DONE_WINDOW_MS) {
+                val adv = Rrule.advance(rrule, anchorMs = rem.fire_at, nowMs = rem.fire_at)
+                if (adv == null) {
+                    eventStore.append(listOf(Command.CancelReminder(Id(reminderId), snapshot)), Actor.USER) // last occurrence
+                    disarmLocked(reminderId)
+                } else {
+                    eventStore.append(listOf(Command.ScheduleReminder(Id(reminderId), snapshot.copy(fireAt = adv.nextMs, rrule = adv.rrule))), Actor.USER)
+                    if (rem.device_affinity == deviceAffinity) armLocked(reminderId, adv.nextMs, alarmClock = true)
+                }
+            }
+            return@withLock
+        }
+        val task = rem.item_id
             ?.let { queries.selectItemById(it).executeAsOneOrNull() }
             ?.takeIf { it.kind == "task" && it.deleted == 0L && it.status != "done" }
         val completeTask = task?.let {
@@ -286,23 +326,7 @@ class ReminderEngine(
                 listOf(CapSource.USER),
             )
         }
-        eventStore.append(
-            commands = listOfNotNull(
-                Command.CancelReminder(
-                    reminderId = Id(reminderId),
-                    snapshot = ReminderSnapshot(
-                        itemId = rem.item_id,
-                        fireAt = rem.fire_at,
-                        rrule = rem.rrule,
-                        channel = rem.channel,
-                        deviceAffinity = rem.device_affinity,
-                        lastFired = rem.last_fired,
-                    ),
-                ),
-                completeTask,
-            ),
-            actor = Actor.USER,
-        )
+        eventStore.append(listOfNotNull(Command.CancelReminder(Id(reminderId), snapshot), completeTask), Actor.USER)
         disarmLocked(reminderId)
     }
 
@@ -368,6 +392,9 @@ class ReminderEngine(
 
         /** A fire more than this far before the reminder's current `fire_at` is stale and ignored. */
         const val EARLY_FIRE_TOLERANCE_MS: Long = 60L * 1000L
+
+        /** A recurring reminder's Done up to this long before its fire time skips that occurrence. */
+        const val EARLY_DONE_WINDOW_MS: Long = 60L * 60L * 1000L
 
         /** Deterministic non-negative FNV-1a 32-bit hash of the reminder ID. */
         fun stableRequestCode(reminderId: String): Int {

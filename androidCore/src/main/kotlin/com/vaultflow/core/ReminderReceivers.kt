@@ -183,6 +183,7 @@ class ReminderActionReceiver : BroadcastReceiver() {
                         when (intent.action) {
                             ACTION_DONE -> engine.markDone(reminderId)
                             ACTION_SNOOZE_10M -> engine.snooze10m(reminderId, nowMs)
+                            ACTION_SKIP -> engine.markSkipped(reminderId) // Life areas: medication "Skipped" (button DEVICE-PENDING)
                         }
                     }
                 } else {
@@ -203,6 +204,7 @@ class ReminderActionReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION_DONE = "com.vaultflow.core.REMINDER_DONE"
         const val ACTION_SNOOZE_10M = "com.vaultflow.core.REMINDER_SNOOZE_10M"
+        const val ACTION_SKIP = "com.vaultflow.core.REMINDER_SKIP"
     }
 }
 

@@ -765,6 +765,14 @@ try {
 } catch {
     Add-Result "Connectors" "FAIL" "$($_.Exception.Message)"
 }
+# ---- Life areas: medication reminders (DEVICE-PENDING: Life screen is in More; no Skip button yet) ----
+# Shared path is covered by LifeFlowE2ETest + Desk `--phase life`. On the phone, the same ReminderEngine
+# handles `med:<id>:<HHmm>` reminders (channel "medication"): Done = dose.taken, series kept.
+# Manual steps (More -> Life, synthetic medication only):
+#   1. Add "Test med" at a time 2 min ahead; 2. wait for the notification; 3. tap Done;
+#   4. `adb shell dumpsys alarm | findstr com.vaultflow.core` still shows the next-day alarm (series kept);
+#   5. reboot -> alarm re-armed (BOOT_COMPLETED rearm).
+Add-Result "Meds reminder: Done logs dose, series kept" "MANUAL" "DEVICE-PENDING: More -> Life -> add a synthetic med 2 min ahead, Done, check the next-day alarm (shared path PASS in LifeFlowE2ETest)"
 
 if ($JsonOut) {
     $Results | ConvertTo-Json -Depth 4 | Set-Content -Path $JsonOut -Encoding UTF8

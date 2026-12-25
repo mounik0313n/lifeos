@@ -195,8 +195,9 @@ class PlanAuditFixesTest {
         assertNotNull(undo)
         assertEquals("open", q.selectItemById("pay").executeAsOne().status, "Completion is undoable")
 
-        // Recurring reminder: Done cancels the series (unchanged behaviour) but does not complete the task.
+        // Recurring reminder (audit fix 2026-12-25): Done acknowledges one occurrence; the series is kept and the task stays open.
         engine.markDone("r-gym")
         assertEquals("open", q.selectItemById("gym").executeAsOne().status)
+        assertEquals(0L, q.selectReminderById("r-gym").executeAsOne().cancelled, "Done must never cancel a recurring series")
     }
 }

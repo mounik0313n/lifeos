@@ -67,6 +67,8 @@ internal class DeskReminders(
         val q = ready.database.vaultFlowQueries
         fun titleOf(reminderId: String): String {
             val itemId = q.selectReminderById(reminderId).executeAsOneOrNull()?.item_id
+            val med = itemId?.let { ready.database.lifeQueries.selectMedicationById(it).executeAsOneOrNull() } // Life areas
+            if (med != null) return "Medication: ${med.name} ${med.dose}".trim() + if (med.with_food != 0L) " (with food)" else ""
             return itemId?.let { q.selectItemById(it).executeAsOneOrNull()?.title }?.ifBlank { null } ?: "Reminder"
         }
         lateinit var engine: ReminderEngine

@@ -14,6 +14,8 @@ import com.vaultflow.shared.guardian.GuardianConfig
 import com.vaultflow.shared.guardian.GuardianEngine
 import com.vaultflow.shared.guardian.GuardianReport
 import com.vaultflow.shared.guardian.SafeModeRule
+import com.vaultflow.shared.life.CoachRules
+import com.vaultflow.shared.life.LifeHub
 import com.vaultflow.shared.rules.DefaultRules
 import com.vaultflow.shared.rules.NudgeSink
 import com.vaultflow.shared.rules.RuleNudge
@@ -32,7 +34,7 @@ class PhoneComposition(
     private val app: Context,
     val runtime: VaultFlowRuntime,
     nodeId: String,
-    reminders: ReminderEngine,
+    private val reminders: ReminderEngine,
     private val scope: CoroutineScope,
     val safeMode: Boolean,
     private val clock: () -> Long = System::currentTimeMillis,
@@ -43,6 +45,10 @@ class PhoneComposition(
     lateinit var connectors: ConnectorService
         private set
     lateinit var rules: RulesEngine
+        private set
+
+    /** Life areas + Coach (null until the DB is ready; medication reminders arm here: affinity "phone"). */
+    @Volatile var life: LifeHub? = null
         private set
 
     val guardian: GuardianEngine = run {
@@ -59,7 +65,12 @@ class PhoneComposition(
         val ready = runtime.awaitReady()
         runtime.attachGuardian(guardian, onLeaveSafeMode = { PhoneStartGuard(app).markCleanStart() })
         connectors = ConnectorService(ready.database, ready.eventStore, clock, listOf(AndroidDeviceConnector(app)), bus)
-        rules = RulesEngine(ready.database, ready.eventStore, clock, AndroidNudgeSink(app), DefaultRules.ALL, deviceAffinity = "phone", onStateChanged = { runtime.refreshState() })
+        rules = RulesEngine(ready.database, ready.eventStore, clock, AndroidNudgeSink(app), DefaultRules.ALL + CoachRules.ALL, deviceAffinity = "phone", onStateChanged = { runtime.refreshState() })
+        life = LifeHub(
+            ready.database, ready.eventStore, clock, "phone",
+            onReminderScheduled = { id, at -> scope.launch { reminders.armSingle(id, at, alarmClock = true) } },
+            onReminderCancelled = { id -> scope.launch { reminders.disarm(id) } },
+        )
         if (!safeMode) {
             rules.attach(bus, scope)
             scope.launch { runCatching { sync.start() } }
@@ -68,12 +79,13 @@ class PhoneComposition(
         PhoneStartGuard(app).markCleanStart()
     }
 
-    /** One periodic cycle (GuardianWorker, every 15 min): Guardian checks + heal, rules time tick, device pull. */
+    /** One periodic cycle (GuardianWorker, every 15 min): Guardian checks + heal, rules time tick, device pull, coach tick. */
     suspend fun periodic(trigger: String): GuardianReport {
         val report = guardian.runCycle(trigger)
         if (!safeMode) {
             runCatching { connectors.pullAll() }
             runCatching { rules.onTimeTick() }
+            runCatching { life?.tick(rules) } // coach: missed-dose / evening / weekly cards + budgeted nudges
         }
         return report
     }

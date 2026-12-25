@@ -43,6 +43,18 @@ import com.vaultflow.shared.events.ReminderCancelledPayload
 import com.vaultflow.shared.events.ReminderFiredPayload
 import com.vaultflow.shared.events.ReminderScheduledPayload
 import com.vaultflow.shared.events.LedgerEntryRecordedPayload
+import com.vaultflow.shared.events.CoachCardDismissedPayload
+import com.vaultflow.shared.events.CoachCardIssuedPayload
+import com.vaultflow.shared.events.DoseSkippedPayload
+import com.vaultflow.shared.events.DoseTakenPayload
+import com.vaultflow.shared.events.LifeFieldPayload
+import com.vaultflow.shared.events.LifeLogAddedPayload
+import com.vaultflow.shared.events.LifeLogRemovedPayload
+import com.vaultflow.shared.events.MedicationAddedPayload
+import com.vaultflow.shared.events.MedicationRemovedPayload
+import com.vaultflow.shared.events.MedicationStoppedPayload
+import com.vaultflow.shared.events.MedicationUpdatedPayload
+import com.vaultflow.shared.events.WellbeingLimitSetPayload
 import com.vaultflow.shared.events.SignalRecordedPayload
 import com.vaultflow.shared.events.SyncAckedPayload
 import com.vaultflow.shared.events.ExternalRunRecordedPayload
@@ -79,6 +91,7 @@ class Projector(
     brainToolsQueries: BrainToolsQueries, // Slice 8d
     selfUpdateQueries: SelfUpdateQueries, // Slice 9c
     connectorsQueries: ConnectorsQueries, // Slice 10
+    lifeQueries: LifeQueries, // Life areas + Coach (2026-12-25)
 ) {
     private val plan = PlanProjector(queries)
     private val goals = GoalsProjector(goalsQueries) // Slice 5a
@@ -89,6 +102,7 @@ class Projector(
     private val brainVersions = BrainVersionProjector(selfUpdateQueries) // Slice 9c
     private val drafts = PlanDraftProjector(brainToolsQueries) // Slice 8d
     private val ledger = LedgerProjector(connectorsQueries) // Slice 10
+    private val life = LifeProjector(lifeQueries) // Life areas + Coach
 
     fun apply(event: Event) {
         when (val payload = event.payload) {
@@ -188,6 +202,11 @@ class Projector(
                 drafts.applyProposed(event.entityId.value, event.hlc, event.caps, payload.snapshot, isUndo = event.undoOf != null)
             is PlanDraftWithdrawnPayload -> drafts.applyWithdrawn(event.entityId.value, event.hlc, event.caps)
             is PlanDraftStatusPayload -> drafts.applyStatus(event.entityId.value, event.hlc, event.caps, payload.after)
+            // Life areas + Coach (medications, doses, wellbeing limits, coach cards).
+            is MedicationAddedPayload, is MedicationRemovedPayload, is MedicationUpdatedPayload, is MedicationStoppedPayload,
+            is DoseTakenPayload, is DoseSkippedPayload, is WellbeingLimitSetPayload,
+            is CoachCardIssuedPayload, is CoachCardDismissedPayload,
+            is LifeLogAddedPayload, is LifeLogRemovedPayload -> life.apply(event)
             // Irreversible events with no read model. Listed explicitly (no `else`) so a new
             // payload type without a projection is a compile error, not a silent no-op.
             is CaptureReceivedPayload, is ActionRejectedPayload, is SyncAckedPayload, is ExternalRunRecordedPayload -> Unit
@@ -202,6 +221,7 @@ class Projector(
         plan.clear()
         signals.clear()
         ledger.clear() // Slice 10
+        life.clear() // Life areas + Coach
         goals.clear()
         memory.clear() // Slice 9b
         queries.deleteAllCards()
@@ -228,7 +248,10 @@ class Projector(
     }
 
     fun getGoalsFieldValue(payload: FieldUpdatePayload, entityId: String, field: String): JsonElement? =
-        goals.currentFieldValue(payload, entityId, field)
+        if (payload is LifeFieldPayload) life.currentFieldValue(entityId, field) else goals.currentFieldValue(payload, entityId, field)
+
+    /** Life areas: current daily limit of a wellbeing category (undo conflict check). */
+    fun getWellbeingLimit(category: String): Int? = life.currentLimit(category)
 
     fun getMemoryArchived(target: String, entityId: String): Boolean = memory.currentArchived(target, entityId)
 
