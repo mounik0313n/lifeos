@@ -53,7 +53,7 @@ class WhisperCppStt(
             "-m", s.modelPath,
             "-f", wav.absolutePath,
             "-l", s.language.ifBlank { "auto" },
-            "-t", s.threads.coerceIn(1, 32).toString(),
+            "-t", s.threads.coerceIn(1, MAX_WHISPER_THREADS).toString(),
             "-ojf",
             "-of", outBase.absolutePath,
             "-np",
@@ -124,6 +124,8 @@ class WhisperCppStt(
     }
 
     companion object {
+        /** Wave 2 (heat): whisper-cli CPU threads cap. */
+        const val MAX_WHISPER_THREADS = 6
         const val PREFIX = "vf-voice-"
 
         /**

@@ -14,7 +14,16 @@ import com.vaultflow.shared.brain.llm.ModelStatus
 import com.vaultflow.shared.brain.llm.ServerStatus
 import com.vaultflow.shared.store.BrainQueries
 import java.io.File
+import com.vaultflow.shared.brain.llm.LlmExecutor
+import com.vaultflow.shared.brain.llm.LlmRequest
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -32,7 +41,7 @@ class DeskBrainControl(
     private val settings: BrainSettings,
     private val manifest: ModelManifest,
     private val brainQueries: suspend () -> BrainQueries,
-    clockNowMs: () -> Long = System::currentTimeMillis,
+    private val clockNowMs: () -> Long = System::currentTimeMillis,
     log: (String) -> Unit = {},
     /** OS boundary of the llama-server child (real by default; tests fake the process, never the gates). */
     launchEnv: LlamaLaunchEnv = LlamaLaunchEnv(),
@@ -51,6 +60,53 @@ class DeskBrainControl(
     )
     val manager: LlamaServerManager = LlamaServerManager(settings, health = { executor.health() }, env = launchEnv)
 
+    /** Wave 2 (heat): true after [unloadIfIdle] stopped the server; the next LLM call wakes it ([awakeExecutor]). */
+    @Volatile
+    var idleUnloaded: Boolean = false
+        private set
+
+    @Volatile
+    private var lastUseMs: Long = clockNowMs()
+    private val idleScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var idleJob: Job? = null
+
+    /**
+     * Executor the planner/reader use: wakes an idle-unloaded server (status "waking up", start + warm-up) before
+     * the call, and records use for the idle timer. Never wakes a server the owner stopped.
+     */
+    val awakeExecutor: LlmExecutor = object : LlmExecutor {
+        override val modelName: String get() = executor.modelName
+
+        override suspend fun generate(request: LlmRequest): LlmResult {
+            if (idleUnloaded && !manager.isOwnedAlive) {
+                _status.update { it.copy(server = ServerStatus.STARTING, detail = WAKING_UP) }
+                start()
+            }
+            lastUseMs = clockNowMs()
+            return executor.generate(request).also { lastUseMs = clockNowMs() }
+        }
+    }
+
+    /** Stops our server once it has been idle for `idleUnloadMinutes`; returns true when it unloaded. */
+    suspend fun unloadIfIdle(): Boolean {
+        val idleMs = settings.idleUnloadMinutes * 60_000L
+        if (idleMs <= 0L || !manager.isOwnedAlive || clockNowMs() - lastUseMs < idleMs) return false
+        lock.withLock { withContext(Dispatchers.IO) { manager.stop() } }
+        idleUnloaded = true
+        _status.update { it.copy(server = ServerStatus.OFFLINE, attached = false, detail = IDLE_UNLOADED) }
+        return true
+    }
+
+    private fun startIdleWatch() {
+        if (settings.idleUnloadMinutes <= 0 || idleJob?.isActive == true) return
+        idleJob = idleScope.launch {
+            while (isActive) {
+                delay(IDLE_CHECK_MS)
+                unloadIfIdle()
+            }
+        }
+    }
+
     /** Wiring handed to `VaultFlowRuntime` (Flow B). */
     fun wiring(
         /** Slice 8d: EXTERNAL-local ids configured by the owner (Desk settings); shown to the planner only if any. */
@@ -58,7 +114,7 @@ class DeskBrainControl(
         clock: () -> Long = System::currentTimeMillis,
     ): BrainWiring {
         val planner = LlmPlanner(
-            executor,
+            awakeExecutor,
             clock,
             maxTokens = LlmPlanner.DESK_MAX_TOKENS,
             budgetMs = LlmPlanner.DESK_BUDGET_MS,
@@ -71,7 +127,7 @@ class DeskBrainControl(
         warmPlanner = planner
         return BrainWiring(
             planner = planner,
-            reader = LlmReader(executor),
+            reader = LlmReader(awakeExecutor),
             control = this,
             skill = SkillRegistry.ASSISTANT_DESK,
         )
@@ -99,12 +155,16 @@ class DeskBrainControl(
             _status.update { it.copy(server = ServerStatus.FAILED, detail = "model_${model.name.lowercase()}") }
             return _status.value
         }
-        _status.update { it.copy(server = ServerStatus.STARTING, detail = null) }
+        val waking = idleUnloaded
+        idleUnloaded = false
+        _status.update { it.copy(server = ServerStatus.STARTING, detail = if (waking) WAKING_UP else null) }
         when (val r = withContext(Dispatchers.IO) { manager.start() }) {
             is ServerStart.Started -> {
                 // Overnight round: prime the planner prefix in llama-server's KV cache so the first Ask is warm.
                 lastWarmUpMs = (warmPlanner ?: (wiring().planner as LlmPlanner)).warmUp()
                 val warm = lastWarmUpMs?.let { ";warm_ms=$it" } ?: ""
+                lastUseMs = clockNowMs()
+                startIdleWatch()
                 _status.update { it.copy(server = ServerStatus.READY, attached = false, detail = "load_ms=${r.loadMs}$warm") }
             }
             is ServerStart.Failed -> _status.update { it.copy(server = ServerStatus.FAILED, attached = false, detail = LlamaServerManager.describe(r.code)) }
@@ -113,6 +173,7 @@ class DeskBrainControl(
     }
 
     override suspend fun stop(): BrainStatus = lock.withLock {
+        idleUnloaded = false // an owner Stop is not an idle unload: no auto-wake
         val stopped = withContext(Dispatchers.IO) { manager.stop() }
         if (stopped) {
             _status.update { it.copy(server = ServerStatus.OFFLINE, attached = false, detail = null) }
@@ -130,6 +191,7 @@ class DeskBrainControl(
 
     /** Stops an owned server synchronously (shutdown hook / window close). */
     fun shutdown() {
+        idleScope.cancel()
         manager.stop()
     }
 
@@ -161,6 +223,12 @@ class DeskBrainControl(
         }
         _status.update { it.copy(model = model, detail = if (model == ModelStatus.VERIFIED) it.detail else check::class.simpleName) }
         return model
+    }
+
+    companion object {
+        const val WAKING_UP = "waking up"
+        const val IDLE_UNLOADED = "idle_unloaded (wakes on next Ask)"
+        const val IDLE_CHECK_MS = 60_000L
     }
 
     private fun onLlmResult(r: LlmResult) {

@@ -279,7 +279,10 @@ object DeskQaHarness {
 
     private fun model(profile: File, outDir: File) = runBlocking {
         val dbRef = arrayOfNulls<VaultFlowDatabase>(1)
-        val brain = DeskBrainControl(BrainSettingsStore.loadOrCreate(profile), ModelManifest.bundled(), brainQueries = { checkNotNull(dbRef[0]).brainQueries })
+        val brain = DeskBrainControl(
+            BrainSettingsStore.loadOrCreate(profile), ModelManifest.bundled(), brainQueries = { checkNotNull(dbRef[0]).brainQueries },
+            log = { if (it.startsWith("llm ")) println("QA_LLM $it") }, // wave 2: prompt_tok / gen_tok per call (no content)
+        )
         val emb = DeskEmbedderControl(EmbedderSettingsStore.loadOrCreate(profile), ModelManifest.bundled(), brainQueries = { checkNotNull(dbRef[0]).brainQueries })
         try {
             val factory = DesktopDbFactory(baseDir = profile)

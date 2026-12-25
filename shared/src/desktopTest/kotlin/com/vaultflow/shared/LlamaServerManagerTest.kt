@@ -57,7 +57,7 @@ class LlamaServerManagerTest {
         assertEquals("127.0.0.1", cmd[cmd.indexOf("--host") + 1])
         assertEquals("18999", cmd[cmd.indexOf("--port") + 1])
         assertEquals("99", cmd[cmd.indexOf("-ngl") + 1])
-        assertEquals("8192", cmd[cmd.indexOf("-c") + 1])
+        assertEquals("16384", cmd[cmd.indexOf("-c") + 1])
         assertTrue(cmd[cmd.indexOf("-m") + 1].endsWith("m.gguf"))
         assertTrue("--no-slots" in cmd && "--no-webui" in cmd)
         assertFalse(cmd.any { it.startsWith("--api-key") }, "the key goes in the environment, never argv")

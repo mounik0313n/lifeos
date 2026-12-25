@@ -146,7 +146,7 @@ class LlmPlannerTest {
         assertTrue(g.contains("root ::="))
         for (sig in ToolSignatures.EXPOSED) assertTrue(g.contains("step-" + sig.tool.replace('_', '-')), sig.tool)
         assertFalse(g.contains("run-script") || g.contains("open-workspace"))
-        assertTrue(g.contains("{0,11}"), "max 12 steps encoded in grammar")
+        assertTrue(g.contains("p12 ::=") && !g.contains("p13 ::="), "max 12 positional steps encoded in grammar")
     }
 
     @Test

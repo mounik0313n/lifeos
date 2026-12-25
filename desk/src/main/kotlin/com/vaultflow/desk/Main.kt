@@ -157,7 +157,7 @@ fun main(args: Array<String>) {
         safeMode = safeMode,
         chat = if (safeMode) null else DeskServiceHooks(
             watch = chatWatch,
-            healthy = { brainControl.executor.health() },
+            healthy = { brainControl.idleUnloaded || brainControl.executor.health() }, // wave 2: idle unload is on purpose
             restart = { brainControl.start().server == ServerStatus.READY },
             degrade = { runtime.setBrainDegraded(true) },
             recover = { runtime.setBrainDegraded(false) },

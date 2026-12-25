@@ -50,7 +50,7 @@ class BrainE2ETest {
     )
 
     private fun requestOf(prompt: String): String =
-        prompt.substringAfterLast("REQUEST:").substringBefore("<|im_end|>").trim()
+        prompt.substringAfterLast("REQUEST:").substringBefore("<|im_end|>").substringBefore("\nHINT:").trim()
 
     @Test
     fun askToCommitToApprovalToUndoThroughRealExecutor() = runBlockingTest {

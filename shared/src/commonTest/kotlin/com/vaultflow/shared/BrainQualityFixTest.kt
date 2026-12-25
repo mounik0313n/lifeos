@@ -498,7 +498,8 @@ class BrainQualityFixTest {
         assertTrue(com.vaultflow.shared.brain.RoutingHints.hint("block 2 hours of deep work tomorrow morning")!!.contains("propose_plan"))
         assertTrue(com.vaultflow.shared.brain.RoutingHints.hint("move my gym block to evening")!!.startsWith("move_block"))
         assertTrue(com.vaultflow.shared.brain.RoutingHints.hint("what goals am I working on?")!!.contains("CONTEXT"))
-        assertEquals(null, com.vaultflow.shared.brain.RoutingHints.hint("remind me tomorrow at 5pm to call mom"))
+        // wave 2: "remind me X" must create (QA: the model sometimes only searched).
+        assertTrue(com.vaultflow.shared.brain.RoutingHints.hint("remind me tomorrow at 5pm to call mom")!!.startsWith("create_item"))
     }
 
     @Test

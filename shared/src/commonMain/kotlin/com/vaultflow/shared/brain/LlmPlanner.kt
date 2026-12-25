@@ -161,7 +161,7 @@ Rules:
     }
 
     /** ~6k tokens of prompt at ~3 chars/token (ids tokenize badly), leaving room for the 768-token plan. */
-    const val PROMPT_CHAR_BUDGET = 17_500 // overnight round: 19k overflowed the 8192-token window in real-model QA
+    const val PROMPT_CHAR_BUDGET = 19_000 // wave 2: ctx 16k (q8_0 KV); overflow also caught by the context_full retry
     const val MIN_FEW_SHOTS = 4
 
     fun nowLine(nowMs: Long): String {
@@ -210,6 +210,11 @@ object FewShots {
             """{"steps":[{"id":"s1","tool":"create_item","args":{"kind":"task","title":"Plumber ki call","due":"repu 5 gantalaki"}},""" +
                 """{"id":"s2","tool":"create_reminder","args":{"at":"repu 5 gantalaki","item":"${'$'}s1.id"}}],""" +
                 """"reply":"Sare, gurtu chestanu."}""",
+        ),
+        Example(
+            "$NOW\n${EMPTY}REQUEST: ఈ రోజు నా షెడ్యూల్ ఏంటి?",
+            """{"steps":[{"id":"s1","tool":"list_day","args":{"day":"today"}}],""" +
+                """"reply":"ఇదిగో మీ రోజు."}""",
         ),
         Example(
             "$NOW\n${EMPTY}REQUEST: remind me in 30 minutes to take the medicine",

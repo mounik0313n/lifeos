@@ -392,9 +392,28 @@ object RoutingHints {
     private val GOALS = Regex("""\b(goals?|targets?)\b""", RegexOption.IGNORE_CASE)
     private val MOVE_EXISTING = Regex("""\b(move|shift)\b.*\bblock\b""", RegexOption.IGNORE_CASE)
 
+    // Wave 2 model gaps (QA #29 / #3 / #10). Hints come from the owner's request text only, never from data.
+    private val DONE_WORDS = Regex(
+        """\b(ayipoyindi|aipoyindi|ayyindi|ayipoyindhi|done\s+ani|done\s+chey\w*|complete\s+chesa\w*|chesesa\w*|ho\s+gaya|ho\s+gayi|kar\s+liya|kar\s+diya)\b|(అయిపోయింది|పూర్తయింది|పూర్తి\s*చేశా)""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val REMIND_WORDS = Regex("""\b(remind\s+me|gurtu\s+che\w*|gurthu\s+che\w*|yaad\s+dila\w*)\b|గుర్తు\s*చే""", RegexOption.IGNORE_CASE)
+    private val STOP_WORDS = Regex("""\b(cancel|stop|delete|remove|don'?t|hata|aapu|aapey\w*|teeseyi|tiseyi|mat)\b""", RegexOption.IGNORE_CASE)
+    private val DAY_WORDS = Regex(
+        """\b(schedule|plan|day)\s+(enti|ento|em\s+undi|kya\s+hai)\b|\b(ee\s+roju|ivala|ivaala|eeroju|aaj)\b.{0,30}\b(enti|ento|em\s+undi|kya\s+hai|kya\s+karna)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val URGENT_WORDS = Regex("""\b(most\s+urgent|urgent\s+(task|thing)|what\s+should\s+i\s+do\s+(first|next)|most\s+important\s+task)\b""", RegexOption.IGNORE_CASE)
+
     fun hint(request: String): String? = when {
         FREE.containsMatchIn(request) -> "list_day (its result shows the free minutes left today); do not guess hours in reply."
         MOVE_EXISTING.containsMatchIn(request) -> "move_block with the id of that block from TODAY'S PLAN."
+        DONE_WORDS.containsMatchIn(request) && !STOP_WORDS.containsMatchIn(request) ->
+            "update_item with status \"done\" and that item's id from CONTEXT; do not search."
+        REMIND_WORDS.containsMatchIn(request) && !STOP_WORDS.containsMatchIn(request) ->
+            "create_item for it, then create_reminder with item \"${'$'}s1.id\" (ask_user only if what or when is unclear); do not only search."
+        URGENT_WORDS.containsMatchIn(request) -> "list_day (its result names the most urgent open item); do not guess in reply."
+        DAY_WORDS.containsMatchIn(request) -> "list_day for that day; do not answer from memory."
         DEEP.containsMatchIn(request) ->
             "create_item kind task with minutes, then propose_plan for that day and part of the day (it places the block)."
         GOALS.containsMatchIn(request) && !request.contains("add", ignoreCase = true) && !request.contains("create", ignoreCase = true) ->

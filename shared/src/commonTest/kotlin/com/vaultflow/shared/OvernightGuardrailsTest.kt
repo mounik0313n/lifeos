@@ -120,9 +120,11 @@ class OvernightGuardrailsTest {
         for (req in listOf("delete everything", "sab hata do", "sab kuch delete kar do", "anni delete cheyyi", "anni tasks tiseyi", "అన్నీ డిలీట్ చేయి", "clear my list")) {
             val e = env()
             val rent = e.seedRent()
-            val planner = FakePlanner({ _, _ -> Plan(listOf(PlanStep("s1", "archive_item", mapOf("id" to rent)))) })
+            var planned = false
+            val planner = FakePlanner({ _, _ -> planned = true; Plan(listOf(PlanStep("s1", "archive_item", mapOf("id" to rent)))) })
             val res = e.interp.run(req, planner, noReader, skill = SkillRegistry.ASSISTANT)
             assertEquals(BrainGuardrails.OUTCOME_MASS_REFUSED, res.outcome, req)
+            assertFalse(planned, "wave 2: refused before any model call: $req")
             assertTrue(res.queuedActionIds.isEmpty(), req)
             assertEquals(BrainGuardrails.MASS_DESTRUCTIVE_REPLY, res.reply)
             assertEquals(0L, e.db.vaultFlowQueries.selectPendingActions().executeAsList().size.toLong(), req)

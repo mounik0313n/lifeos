@@ -93,9 +93,17 @@ class LlamaServerManager(
         "-ngl", settings.gpuLayers.toString(),
         "-c", settings.contextSize.toString(),
         "-np", "1",
+        "-t", settings.threads.coerceIn(1, MAX_THREADS).toString(),
         "--no-slots",
         "--no-webui",
-    ) + sanitizeExtraArgs(settings.extraArgs)
+    ) + kvCacheArgs() + sanitizeExtraArgs(settings.extraArgs)
+
+    /** Wave 2: quantized KV cache (pinned build b13368 supports `-ctk`/`-ctv`; V quantization needs flash attention). */
+    private fun kvCacheArgs(): List<String> {
+        val t = settings.kvCacheType.trim()
+        if (t.isEmpty() || t !in KV_CACHE_TYPES) return emptyList()
+        return listOf("-ctk", t, "-ctv", t, "-fa", "on")
+    }
 
     fun launchEnvironment(apiKey: String): Map<String, String> = mapOf(API_KEY_ENV to apiKey)
 
@@ -181,6 +189,9 @@ class LlamaServerManager(
             return out
         }
 
+        /** Wave 2 (heat): never more CPU threads than this, whatever brain.json says. */
+        const val MAX_THREADS = 6
+        val KV_CACHE_TYPES = setOf("f16", "q8_0", "q4_0")
         const val POLL_MS = 500L
         const val API_KEY_ENV = "LLAMA_API_KEY"
         const val PORT_IN_USE = "port_in_use_by_foreign_server"

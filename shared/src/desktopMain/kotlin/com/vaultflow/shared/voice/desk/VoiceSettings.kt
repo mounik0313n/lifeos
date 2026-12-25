@@ -20,7 +20,7 @@ data class VoiceSettings(
     val vadModelId: String = VoiceManifest.MODEL_SILERO_VAD,
     /** whisper `-l` value: `auto` detects English / Hindi (Hinglish) per utterance. */
     val language: String = "auto",
-    val threads: Int = 8,
+    val threads: Int = 6, // wave 2 (heat): was 8; WhisperCppStt caps at 6
     /** Shrink whisper's 30 s encoder window to the utterance length (`-ac`); big latency win for short speech. */
     val adaptiveAudioCtx: Boolean = true,
     val timeoutSec: Int = 60,

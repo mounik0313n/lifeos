@@ -264,24 +264,34 @@ chr ::= [^"\\\x7F\x00-\x1F] | "\\" (["\\/bfnrt] | "u" [0-9a-fA-F] [0-9a-fA-F] [0
 stepid ::= "\"s" [1-9] [0-9]? "\""
 """
 
+    /**
+     * Wave 2: positional steps. Step k has id "sk" and its string args may reference only `$s1`..`$s(k-1)`:
+     * a `$s` that is not followed by an earlier step number cannot be generated, so forward and self references
+     * are impossible at generation time. [StaticPlanChecker] still re-checks every plan.
+     */
     fun plannerGbnf(signatures: List<ToolSignature> = ToolSignatures.EXPOSED): String = buildString {
+        val max = StaticPlanChecker.MAX_STEPS
         append("root ::= \"{\" ws \"\\\"steps\\\":\" ws steps \",\" ws \"\\\"reply\\\":\" ws str ws \"}\"\n")
-        append("steps ::= \"[\" ws ( step ( \",\" ws step ){0,")
-        append(StaticPlanChecker.MAX_STEPS - 1)
-        append("} )? ws \"]\"\n")
-        append("step ::= ")
-        append(signatures.joinToString(" | ") { ruleName(it.tool) })
-        append('\n')
-        for (sig in signatures) {
-            append(ruleName(sig.tool)).append(" ::= \"{\" ws \"\\\"id\\\":\" ws stepid \",\" ws ")
-            append("\"\\\"tool\\\":\" ws \"\\\"").append(sig.tool).append("\\\"\" \",\" ws ")
-            append("\"\\\"args\\\":\" ws \"{\" ws ")
-            sig.args.forEachIndexed { idx, a ->
-                val kv = "\"\\\"${a.name}\\\":\" ws ${valueRule(sig, a)}"
-                val piece = if (idx == 0) kv else "\",\" ws $kv"
-                if (a.required || idx == 0) append(piece).append(' ') else append("( ").append(piece).append(" )? ")
+        append("steps ::= \"[\" ws ")
+        for (k in 1..max) append(if (k == 1) "( p1 " else "( \",\" ws p$k ")
+        repeat(max) { append(")? ") }
+        append("ws \"]\"\n")
+        for (k in 1..max) {
+            append("p$k ::= ").append(signatures.joinToString(" | ") { ruleName(it.tool) + "-$k" }).append('\n')
+            for (sig in signatures) {
+                append(ruleName(sig.tool)).append("-$k ::= \"{\" ws \"\\\"id\\\":\" ws \"\\\"s$k\\\"\" \",\" ws ")
+                append("\"\\\"tool\\\":\" ws \"\\\"").append(sig.tool).append("\\\"\" \",\" ws ")
+                append("\"\\\"args\\\":\" ws \"{\" ws ")
+                sig.args.forEachIndexed { idx, a ->
+                    val kv = "\"\\\"${a.name}\\\":\" ws ${valueRule(sig, a, k)}"
+                    val piece = if (idx == 0) kv else "\",\" ws $kv"
+                    if (a.required || idx == 0) append(piece).append(' ') else append("( ").append(piece).append(" )? ")
+                }
+                append("ws \"}\" ws \"}\"\n")
             }
-            append("ws \"}\" ws \"}\"\n")
+            append(refStringRules(k))
+        }
+        for (sig in signatures) {
             for (a in sig.args) {
                 val values = a.enumValues ?: continue
                 append(enumRuleName(sig, a)).append(" ::= ")
@@ -290,7 +300,34 @@ stepid ::= "\"s" [1-9] [0-9]? "\""
             }
         }
         append(COMMON.trimStart())
+        append(REF_COMMON.trimStart())
     }
+
+    /** `strK`: a JSON string whose `$s<n>` references name only steps 1..k-1. */
+    internal fun refStringRules(k: Int): String = buildString {
+        val refs = refNumbers(k - 1)
+        append("str$k ::= \"\\\"\" chr$k* tail$k? \"\\\"\"\n")
+        append("chr$k ::= plainchr | \"\$\" nons")
+        if (refs != null) append(" | \"\$s\" ").append(refs).append(" nondigit")
+        append('\n')
+        append("tail$k ::= \"\$\"")
+        if (refs != null) append(" | \"\$s\" ").append(refs)
+        append('\n')
+    }
+
+    /** Grammar for the step numbers 1..n (null when n == 0). */
+    internal fun refNumbers(n: Int): String? = when {
+        n <= 0 -> null
+        n <= 9 -> "[1-$n]"
+        else -> "( [1-9] | \"1\" [0-${n - 10}] )"
+    }
+
+    private const val REF_COMMON = """
+esc ::= "\\" (["\\/bfnrt] | "u" [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F])
+plainchr ::= [^"\\$\x7F\x00-\x1F] | esc
+nons ::= [^s"\\$\x7F\x00-\x1F] | esc
+nondigit ::= [^0-9"\\$\x7F\x00-\x1F] | esc
+"""
 
     /** Flat JSON object with exactly [fields] (string values, `""` when unknown). */
     fun objectGbnf(fields: List<String>): String = buildString {
@@ -308,6 +345,6 @@ stepid ::= "\"s" [1-9] [0-9]? "\""
     private fun enumRuleName(sig: ToolSignature, a: ToolArg): String =
         "enum-" + sig.tool.replace('_', '-') + "-" + a.name.replace('_', '-')
 
-    private fun valueRule(sig: ToolSignature, a: ToolArg): String =
-        if (a.enumValues != null) enumRuleName(sig, a) else "str"
+    private fun valueRule(sig: ToolSignature, a: ToolArg, k: Int): String =
+        if (a.enumValues != null) enumRuleName(sig, a) else "str$k"
 }

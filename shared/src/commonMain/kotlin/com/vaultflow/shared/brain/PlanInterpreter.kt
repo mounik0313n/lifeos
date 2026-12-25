@@ -200,6 +200,17 @@ class PlanInterpreter(
         val runId = Id.uuidv7(startMs)
         val inputHash = sha256Hex(request)
 
+        // Wave 2: a mass-destructive request is refused before any model call (QA #30 burned a 6 s planner timeout).
+        // Refusing writes nothing, so acting on the owner's own words here is safe.
+        if (BrainGuardrails.isMassDestructive(request)) {
+            val trace = listOf(StepTrace("guard", "mass_destructive", "deny", "HIGH", emptyList(), "mass destructive request"))
+            val latency = recordRun(runId, skill, skillVer, "guard", inputHash, "{}", trace, BrainGuardrails.OUTCOME_MASS_REFUSED, startMs)
+            return AgentRunResult(
+                runId, BrainGuardrails.OUTCOME_MASS_REFUSED, trace, emptyList(), emptyList(), 0,
+                latencyMs = latency, reply = BrainGuardrails.MASS_DESTRUCTIVE_REPLY,
+            )
+        }
+
         // 1. Build USER-only planner context from real read model rows.
         val trustedContext = plannerContext(startMs)
 
