@@ -1,0 +1,90 @@
+package com.vaultflow.shared.ui
+
+import com.vaultflow.shared.events.EventCodec
+import com.vaultflow.shared.night.NightRunView
+import com.vaultflow.shared.night.PackEntry
+
+/** Slice 9b: Night Mind / Memory / Backup section + Morning Pack. */
+data class NightUiState(
+    val available: Boolean = false,
+    val running: Boolean = false,
+    val lastRun: NightRunView? = null,
+    val backups: List<BackupUiModel> = emptyList(),
+    val backupAvailable: Boolean = false,
+    val recoveryRecipient: String? = null,
+    val identityPath: String? = null,
+    /** Only filled after an explicit "Reveal recovery key" action; cleared on Hide. */
+    val revealedIdentity: String? = null,
+    val episodes: List<EpisodeUiModel> = emptyList(),
+    val facts: List<FactUiModel> = emptyList(),
+    val message: String? = null,
+    val undo: PlanUndoPrompt? = null,
+)
+
+data class BackupUiModel(
+    val id: String,
+    val file: String,
+    val day: String,
+    val createdAt: Long,
+    val size: Long,
+    val drillStatus: String?,
+    val drillAt: Long?,
+    val drillDetail: String?,
+)
+
+data class EpisodeUiModel(
+    val id: String,
+    val day: String,
+    val summary: String,
+    val summarizer: String,
+    val importance: Double,
+    val sensitivity: String,
+    val caps: List<String>,
+    val archived: Boolean,
+    val archiveReason: String?,
+)
+
+data class FactUiModel(
+    val id: String,
+    val subject: String,
+    val predicate: String,
+    val obj: String,
+    val confidence: Double,
+    val status: String,
+    val superseded: Boolean,
+    val caps: List<String>,
+    val archived: Boolean,
+)
+
+data class MorningPackUiModel(
+    val day: String,
+    val kind: String,
+    val builtAt: Long,
+    val entries: List<PackEntry>,
+)
+
+/** Provenance badge text for a caps list: "you" when entirely USER, else the untrusted sources. */
+fun provenanceBadge(caps: List<String>): String {
+    if (caps.isNotEmpty() && caps.all { it == "USER" }) return "you"
+    val other = caps.filter { it != "USER" }.map { it.substringBefore(':') }.distinct()
+    return if (other.isEmpty()) "unknown" else other.joinToString("+").lowercase()
+}
+
+fun decodeCapsTags(raw: String?): List<String> = EventCodec.decodeCaps(raw).map { it.tag }
+
+sealed interface NightIntent : VaultFlowIntent {
+    /** Same as the `/goodnight` command. [force] = "Run again" for a day that already ran. */
+    data class Goodnight(val force: Boolean = false) : NightIntent
+    data object BackupNow : NightIntent
+    data class RunRestoreDrill(val backupId: String?) : NightIntent
+    data object RevealRecoveryKey : NightIntent
+    data object HideRecoveryKey : NightIntent
+    data class SetFactArchived(val factId: String, val archived: Boolean) : NightIntent
+    data class SetEpisodeArchived(val episodeId: String, val archived: Boolean) : NightIntent
+    data class Undo(val prompt: PlanUndoPrompt) : NightIntent
+    data object DismissMorningPack : NightIntent
+    data object DismissMessage : NightIntent
+}
+
+/** Command-bar / Ask text that triggers the night run (Desk hotkey bar). */
+const val GOODNIGHT_COMMAND = "/goodnight"

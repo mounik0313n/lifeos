@@ -1,6 +1,7 @@
 package com.vaultflow.shared.engines
 
 import com.vaultflow.shared.model.CapSource
+import com.vaultflow.shared.night.GoodnightResult
 import com.vaultflow.shared.store.PlanEditResult
 import com.vaultflow.shared.store.VaultFlowRuntime
 
@@ -12,6 +13,7 @@ sealed interface DeskCommand {
     data object Focus : DeskCommand
     data object Done : DeskCommand
     data class Ask(val text: String) : DeskCommand
+    data object Goodnight : DeskCommand // Slice 9b `/goodnight`
 
     /** Slice 10 (Desk voice): start a toggle-mode voice recording from the bar. */
     data object Voice : DeskCommand
@@ -30,6 +32,7 @@ object DeskCommandParser {
             "focus" -> DeskCommand.Focus
             "done" -> DeskCommand.Done
             "ask" -> DeskCommand.Ask(rest)
+            "goodnight" -> DeskCommand.Goodnight // Slice 9b
             "voice" -> DeskCommand.Voice
             else -> DeskCommand.Unknown(name)
         }
@@ -98,11 +101,16 @@ class DeskCommandHandler(
                 else -> DeskCommandResult(bridge(cmd.text), ok = true, close = false)
             }
         }
+        DeskCommand.Goodnight -> when (val out = runtime.goodnight()) { // Slice 9b
+            null -> DeskCommandResult("Night Mind not available here.", ok = false, close = false)
+            is GoodnightResult.Ran -> DeskCommandResult("Night run: ${out.run.status}", ok = true, close = true)
+            is GoodnightResult.AlreadyRan -> DeskCommandResult("Tonight already ran (${out.run.status}).", ok = true, close = true)
+        }
         DeskCommand.Voice -> {
             val bridge = voiceBridge
             if (bridge == null) DeskCommandResult("Voice is not available here.", ok = false, close = false) else DeskCommandResult(bridge(), ok = true, close = false)
         }
-        is DeskCommand.Unknown -> DeskCommandResult("Unknown command /${cmd.name}. Try /plan /focus /done /ask /voice", ok = false, close = false)
+        is DeskCommand.Unknown -> DeskCommandResult("Unknown command /${cmd.name}. Try /plan /focus /done /ask /goodnight /voice", ok = false, close = false)
     }
 
     companion object {

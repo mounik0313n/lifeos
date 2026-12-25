@@ -1,0 +1,340 @@
+package com.vaultflow.shared.night
+
+import com.vaultflow.shared.brain.Reader
+import com.vaultflow.shared.brain.UnconfiguredReader
+import com.vaultflow.shared.events.EventCodec
+import com.vaultflow.shared.jobs.ClaimedJob
+import com.vaultflow.shared.jobs.JobDep
+import com.vaultflow.shared.jobs.JobOutcome
+import com.vaultflow.shared.jobs.JobRunner
+import com.vaultflow.shared.jobs.JobSpec
+import com.vaultflow.shared.jobs.JobStatus
+import com.vaultflow.shared.memory.ConsolidationReport
+import com.vaultflow.shared.memory.MemoryConsolidator
+import com.vaultflow.shared.store.EventStore
+import com.vaultflow.shared.store.VaultFlowDatabase
+import kotlin.time.TimeSource
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.datetime.DatePeriod
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.plus
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.put
+
+/** The night DAG (ARCHITECTURE §11), in display order. */
+object NightSteps {
+    const val INGEST = "A1-ingest"
+    const val PHONE_SYNC = "A2-phone-sync"
+    const val WORK_TIMELINE = "A3-work-timeline"
+    const val STATS = "B-stats"
+    const val EMBED = "C-embed"
+    const val MEMORY = "D-memory"
+    const val ANTICIPATE = "E-anticipate"
+    const val JUDGE = "F-judge"
+    const val RETRAIN = "G-reflex-retrain"
+    const val EVAL_GATES = "H-eval-gates"
+    const val BACKUP = "I-backup"
+    const val MORNING_PACK = "J-morning-pack"
+    const val REPORT = "K-night-report"
+
+    val LABELS: Map<String, String> = linkedMapOf(
+        INGEST to "Ingest + normalize",
+        PHONE_SYNC to "Phone delta sync",
+        WORK_TIMELINE to "Desk work timeline",
+        STATS to "Stats",
+        EMBED to "Embed new items",
+        MEMORY to "Memory consolidate",
+        ANTICIPATE to "Anticipate (plan preview)",
+        JUDGE to "Judge yesterday's runs",
+        RETRAIN to "Retrain Reflex",
+        EVAL_GATES to "Eval gates",
+        BACKUP to "Backup + restore drill",
+        MORNING_PACK to "Morning Pack",
+        REPORT to "Night report",
+    )
+
+    fun specs(input: String): List<JobSpec> {
+        fun s(kind: String, vararg deps: JobDep, max: Int = 3) = JobSpec(kind, input, deps.toList(), maxAttempts = max)
+        fun soft(k: String) = JobDep(k, soft = true)
+        return listOf(
+            s(INGEST),
+            s(PHONE_SYNC, max = 1),
+            s(WORK_TIMELINE),
+            s(STATS, JobDep(INGEST), soft(WORK_TIMELINE)),
+            s(EMBED, soft(INGEST), soft(PHONE_SYNC)),
+            s(MEMORY, JobDep(INGEST), soft(PHONE_SYNC)),
+            s(ANTICIPATE, soft(STATS), soft(MEMORY)),
+            s(JUDGE, soft(MEMORY), max = 1),
+            s(RETRAIN, soft(EMBED)),
+            s(EVAL_GATES, soft(JUDGE), soft(RETRAIN), max = 1),
+            s(BACKUP, soft(STATS), soft(EMBED), soft(MEMORY), soft(ANTICIPATE), soft(RETRAIN), soft(EVAL_GATES), max = 2),
+            s(MORNING_PACK, soft(STATS), soft(MEMORY), soft(ANTICIPATE), soft(BACKUP)),
+            s(REPORT, soft(MORNING_PACK), soft(BACKUP), soft(EVAL_GATES)),
+        )
+    }
+}
+
+data class NightStepView(
+    val kind: String,
+    val label: String,
+    val status: String,
+    val summary: String,
+    val ms: Long?,
+    val attempts: Int,
+    val error: String?,
+)
+
+data class NightRunView(
+    val id: String,
+    val day: String,
+    val trigger: String,
+    val status: String,
+    val startedAt: Long,
+    val finishedAt: Long?,
+    val steps: List<NightStepView>,
+)
+
+sealed interface GoodnightResult {
+    data class Ran(val run: NightRunView) : GoodnightResult
+    data class AlreadyRan(val run: NightRunView) : GoodnightResult
+}
+
+@Serializable
+private data class NightReport(val status: String, val counts: Map<String, Int>, val failed: List<String>)
+
+/**
+ * Runs the night DAG as `local_jobs` through [JobRunner]. Every step is deterministic code; the only LLM
+ * use is the quarantined Reader inside step D. Unwired pieces report `unavailable`, later-slice slots
+ * (F judge, H eval gates) report `not_implemented` — never "done".
+ */
+class NightMindRunner(
+    private val database: VaultFlowDatabase,
+    private val eventStore: EventStore,
+    private val reader: Reader,
+    private val wiring: NightWiring,
+    node: String,
+    private val clockNowMs: () -> Long,
+    val jobRunner: JobRunner = JobRunner(database, node, clockNowMs),
+    private val idleSleep: suspend (Long) -> Unit = { delay(it) },
+) {
+    private val n = database.nightQueries
+    private val mutex = Mutex()
+    private val packs = MorningPackBuilder(database)
+    private val previews = PlanPreviewBuilder(database)
+
+    /** "Goodnight" / night-window trigger. Same day twice is a no-op unless [force] ("Run again"). */
+    suspend fun goodnight(trigger: String, force: Boolean = false): GoodnightResult = mutex.withLock {
+        val now = clockNowMs()
+        val day = NightWindow.nightDay(now)
+        val runs = n.selectNightRunsForDay(day.toString()).executeAsList()
+        val last = runs.lastOrNull()
+        if (last != null && !force && last.finished_at != null) return@withLock GoodnightResult.AlreadyRan(view(last.id)!!)
+        val dagId = if (last != null && (force && last.finished_at != null)) "night:$day/r${runs.size}" else last?.id ?: "night:$day"
+        n.insertNightRunIfAbsent(dagId, day.toString(), trigger, now)
+        n.reopenNightRun(dagId)
+        jobRunner.enqueueDag(dagId, day.toString(), NightSteps.specs(dagId))
+        drain(dagId, day)
+        GoodnightResult.Ran(view(dagId)!!)
+    }
+
+    /** Crash-resume: every run without `finished_at` continues where it stopped (expired leases are reclaimed). */
+    suspend fun resumeUnfinished(): List<String> = mutex.withLock {
+        val ids = n.selectUnfinishedNightRuns().executeAsList()
+        for (r in ids) {
+            jobRunner.enqueueDag(r.id, r.day, NightSteps.specs(r.id)) // idempotent; restores missing rows only
+            drain(r.id, LocalDate.parse(r.day))
+        }
+        ids.map { it.id }
+    }
+
+    fun latest(): NightRunView? = n.selectLatestNightRun().executeAsOneOrNull()?.let { view(it.id) }
+
+    fun view(runId: String): NightRunView? {
+        val r = n.selectNightRunById(runId).executeAsOneOrNull() ?: return null
+        val jobs = jobRunner.jobs(runId).associateBy { it.kind }
+        val steps = NightSteps.LABELS.map { (kind, label) ->
+            val j = jobs[kind]
+            val rep = j?.result?.let { decodeReport(it) }
+            NightStepView(kind, label, j?.status ?: "missing", rep?.summary ?: "", rep?.ms, j?.attempts?.toInt() ?: 0, j?.err)
+        }
+        return NightRunView(r.id, r.day, r.trigger, r.status, r.started_at, r.finished_at, steps)
+    }
+
+    private suspend fun drain(dagId: String, day: LocalDate) {
+        jobRunner.runDag(dagId, idleSleep) { job -> runStep(job, day) }
+        val jobs = jobRunner.jobs(dagId)
+        if (!jobs.all { it.status in JobStatus.TERMINAL }) return // still leased elsewhere / waiting: stays unfinished
+        val failed = jobs.filter { it.status == JobStatus.FAILED || it.status == JobStatus.SKIPPED }.map { it.kind }
+        val status = if (failed.isEmpty()) "ok" else if (failed.size == jobs.size) "failed" else "partial"
+        val report = NightReport(status, jobs.groupingBy { it.status }.eachCount(), failed)
+        n.finishNightRun(clockNowMs(), status, EventCodec.json.encodeToString(NightReport.serializer(), report), dagId)
+    }
+
+    private suspend fun runStep(job: ClaimedJob, day: LocalDate): JobOutcome {
+        val mark = TimeSource.Monotonic.markNow()
+        val results = jobRunner.jobs(job.dagId).filter { it.status in JobStatus.TERMINAL && it.result != null }
+            .associate { it.kind to decodeReport(it.result!!) }
+        val outcome = withLockRetry { step(job.kind, day, NightContext(day.toString(), job.dagId, results)) }
+        val ms = mark.elapsedNow().inWholeMilliseconds
+        fun enc(summary: String, data: JsonObject = JsonObject(emptyMap())) =
+            EventCodec.json.encodeToString(StepReport.serializer(), StepReport(summary, ms, data))
+        return when (outcome) {
+            is StepOutcome.Done -> JobOutcome.Done(enc(outcome.summary, outcome.data))
+            is StepOutcome.Unavailable -> JobOutcome.Unavailable(enc(outcome.reason))
+            is StepOutcome.NotImplemented -> JobOutcome.NotImplemented(enc(outcome.reason))
+        }
+    }
+
+    /**
+     * SQLite reports SQLITE_BUSY at once (no busy wait) when two deferred transactions on different
+     * connections both try to upgrade to a write lock, e.g. a night step's event append racing the
+     * runtime's background Reflex/indexing writes. That is transient: retry the step in place a few
+     * times before letting the job fail into the queue's backoff. Every step is idempotent (deterministic
+     * ids, LWW events), so a retry after partial progress is safe. Other errors propagate unchanged.
+     */
+    private suspend fun <T> withLockRetry(block: suspend () -> T): T {
+        var attempt = 0
+        while (true) {
+            try {
+                return block()
+            } catch (e: Exception) {
+                val msg = e.message.orEmpty()
+                val busy = msg.contains("SQLITE_BUSY") || msg.contains("database is locked")
+                if (!busy || attempt >= LOCK_RETRIES) throw e
+                attempt++
+                delay(LOCK_RETRY_BASE_MS * attempt)
+            }
+        }
+    }
+
+    private suspend fun step(kind: String, day: LocalDate, ctx: NightContext): StepOutcome = when (kind) {
+        NightSteps.INGEST -> {
+            val recs = ActivityIngest.records(database, day)
+            val byKind = recs.groupingBy { it.kind }.eachCount()
+            StepOutcome.Done(
+                "${recs.size} activities on $day",
+                buildJsonObject {
+                    put("activities", recs.size)
+                    put("untrusted", recs.count { r -> r.caps.any { it != "USER" } })
+                    put("byKind", EventCodec.json.encodeToJsonElement(byKind))
+                },
+            )
+        }
+        NightSteps.PHONE_SYNC -> StepOutcome.Unavailable("phone sync transport not wired (Slice 7 PARTIAL); Desk-only night")
+        NightSteps.WORK_TIMELINE -> WorkDaySummary.summarize(database, day, clockNowMs())
+        NightSteps.STATS -> NightStats.compute(
+            database, day, ActivityIngest.records(database, day), NightStats.workMinutesOf(ctx.results[NightSteps.WORK_TIMELINE]),
+        )
+        NightSteps.EMBED -> {
+            val res = wiring.embedder.embedPending(MAX_EMBED)
+            when {
+                res == null -> StepOutcome.Unavailable("no embedder configured on this device")
+                res.notReady -> StepOutcome.Unavailable("embedder not ready (${res.failure}); ${res.pending} item(s) pending")
+                // A real indexing failure fails the job (retried with backoff), never "done".
+                res.failure != null -> error("embed failed: ${res.failure}")
+                else -> StepOutcome.Done(
+                    "embedded ${res.embedded} item(s), ${res.pending} pending",
+                    buildJsonObject { put("embedded", res.embedded); put("pending", res.pending) },
+                )
+            }
+        }
+        NightSteps.MEMORY -> {
+            val session = wiring.brainSession
+            val llm = if (session != null) runCatching { session.acquire() }.getOrDefault(false) else reader !is UnconfiguredReader
+            try {
+                val rep = MemoryConsolidator(database, eventStore, reader, clockNowMs).consolidate(
+                    day.toString(), ActivityIngest.records(database, day), llmUsable = llm && reader !is UnconfiguredReader,
+                )
+                StepOutcome.Done(memorySummary(rep), EventCodec.json.encodeToJsonElement(ConsolidationReport.serializer(), rep) as JsonObject)
+            } finally {
+                if (session != null) runCatching { session.release() }
+            }
+        }
+        NightSteps.ANTICIPATE -> {
+            val p = previews.preview(day.plus(DatePeriod(days = 1)))
+            StepOutcome.Done(
+                "preview ${p.blocks.size} block(s) for ${p.day}, ${p.notTodayCount} not today (not committed)",
+                buildJsonObject { put("preview", EventCodec.json.encodeToJsonElement(PlanPreview.serializer(), p)) },
+            )
+        }
+        NightSteps.JUDGE -> StepOutcome.NotImplemented("judge not implemented (Slice 9c)")
+        NightSteps.RETRAIN -> when (val s = wiring.reflexTrainer.trainAll()) {
+            null -> StepOutcome.Unavailable("Reflex trainer not configured on this device")
+            else -> StepOutcome.Done(s)
+        }
+        NightSteps.EVAL_GATES -> StepOutcome.NotImplemented("eval gates not implemented (Slice 9c)")
+        NightSteps.BACKUP -> {
+            val b = wiring.backup
+            if (b == null) {
+                StepOutcome.Unavailable("backup not available on this device")
+            } else {
+                val now = clockNowMs()
+                val info = b.backup(day.toString(), now)
+                val lastDrill = n.selectLatestDrillAt().executeAsOne().last_at
+                val drill = if (lastDrill == null || now - lastDrill >= DRILL_EVERY_MS) b.restoreDrill(info.id, now) else null
+                if (drill != null && !drill.ok) error("restore drill failed: ${drill.detail}")
+                StepOutcome.Done(
+                    "backup ${info.size} bytes" + (drill?.let { "; restore drill OK (${it.tablesCompared} tables, ${it.nodesCompared} chain heads)" } ?: "; drill not due"),
+                    buildJsonObject {
+                        put("backupId", info.id)
+                        put("size", info.size)
+                        put("drill", drill?.ok?.toString() ?: "not_due")
+                    },
+                )
+            }
+        }
+        NightSteps.MORNING_PACK -> {
+            val preview = ctx.results[NightSteps.ANTICIPATE]?.data?.get("preview")?.let {
+                runCatching { EventCodec.json.decodeFromJsonElement(PlanPreview.serializer(), it) }.getOrNull()
+            }
+            val packDay = day.plus(DatePeriod(days = 1))
+            val entries = packs.build(packDay, MorningPackKind.FULL, clockNowMs(), ctx.results[NightSteps.STATS], preview)
+            StepOutcome.Done(
+                "pack for $packDay: ${entries.size} entries",
+                buildJsonObject {
+                    put("entries", entries.size)
+                    put("byKind", EventCodec.json.encodeToJsonElement(entries.groupingBy { it.kind }.eachCount()))
+                },
+            )
+        }
+        NightSteps.REPORT -> {
+            val jobs = jobRunner.jobs(ctx.dagId)
+            val bad = jobs.filter { it.status == JobStatus.FAILED || it.status == JobStatus.SKIPPED }.map { it.kind }
+            val now = clockNowMs()
+            val metric = EventCodec.json.encodeToString(
+                NightReport.serializer(),
+                NightReport(if (bad.isEmpty()) "ok" else "partial", jobs.groupingBy { it.status }.eachCount(), bad),
+            )
+            n.upsertHealth(COMPONENT, if (bad.isEmpty()) now else n.selectHealth(COMPONENT).executeAsOneOrNull()?.last_ok, if (bad.isEmpty()) null else "failed:" + bad.joinToString(","), metric, now)
+            StepOutcome.Done(if (bad.isEmpty()) "all steps terminal, none failed" else "failed/skipped: ${bad.joinToString()}")
+        }
+        else -> error("unknown night step $kind")
+    }
+
+    private fun memorySummary(r: ConsolidationReport): String = buildString {
+        append("${r.recorded} episode(s) (${r.readerSummaries} LLM, ${r.deterministicSummaries} deterministic")
+        if (r.readerFailures > 0) append(", LLM failed")
+        if (!r.llmUsable) append(", LLM offline")
+        append("); facts +${r.factsAsserted} reinforced ${r.factsReinforced} superseded ${r.factsSuperseded} alt ${r.factsAlt}")
+        if (r.archivedDecay + r.archivedGovernance > 0) append("; archived ${r.archivedDecay} decay ${r.archivedGovernance} governance")
+    }
+
+    companion object {
+        const val COMPONENT = "night_mind"
+        const val MAX_EMBED = 500
+        const val LOCK_RETRIES = 5
+        const val LOCK_RETRY_BASE_MS = 300L
+        const val DRILL_EVERY_MS = 7 * 24 * 3_600_000L
+        const val TRIGGER_GOODNIGHT = "goodnight"
+        const val TRIGGER_WINDOW = "window"
+        const val TRIGGER_SELFTEST = "selftest"
+
+        fun decodeReport(raw: String): StepReport =
+            runCatching { EventCodec.json.decodeFromString(StepReport.serializer(), raw) }.getOrDefault(StepReport(raw.take(200)))
+    }
+}

@@ -30,6 +30,8 @@ captures/
 *.sqlite
 *.age
 /backups/
+backup-identity.txt
+AGE-SECRET-KEY*
 
 # IntelliJ IDEA / Android Studio
 .idea/

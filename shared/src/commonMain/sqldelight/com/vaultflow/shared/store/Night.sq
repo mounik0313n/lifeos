@@ -1,0 +1,173 @@
+-- Slice 9b Night Mind (ARCHITECTURE §11), Morning Pack, backups (§19).
+-- DEVICE-LOCAL TABLES: NOT event-sourced, NOT synced, NOT wiped by rebuildProjections().
+-- Migration for existing devices: 5.sqm. The job queue itself uses the existing `local_jobs` table.
+
+-- One row per Night Mind DAG run (id = dag id, e.g. `night:2026-12-25`).
+CREATE TABLE local_night_runs (
+    id TEXT PRIMARY KEY NOT NULL,
+    day TEXT NOT NULL,
+    trigger TEXT NOT NULL,
+    started_at INTEGER NOT NULL,
+    finished_at INTEGER,
+    -- running | ok | partial | failed
+    status TEXT NOT NULL,
+    report TEXT
+);
+
+-- Morning Pack per IST day (device-local cache of read models + night results; entries carry caps).
+CREATE TABLE local_morning_pack (
+    day TEXT PRIMARY KEY NOT NULL,
+    built_at INTEGER NOT NULL,
+    -- full (built by Night Mind step J) | lite (dead-man rule: no pack by 06:15)
+    kind TEXT NOT NULL,
+    entries TEXT NOT NULL,
+    dismissed_at INTEGER
+);
+
+-- Encrypted backups written by Desk (`VACUUM INTO` → age). `manifest` holds row counts per table and
+-- the hash-chain head per node at backup time (no content), used by the restore drill.
+CREATE TABLE local_backups (
+    id TEXT PRIMARY KEY NOT NULL,
+    file TEXT NOT NULL,
+    day TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    size INTEGER NOT NULL,
+    sha256 TEXT NOT NULL,
+    recipient TEXT NOT NULL,
+    manifest TEXT NOT NULL,
+    drill_status TEXT,
+    drill_at INTEGER,
+    drill_detail TEXT,
+    removed INTEGER NOT NULL DEFAULT 0
+);
+
+-- ---- local_jobs (job queue, §11) ----
+insertJobIfAbsent:
+INSERT OR IGNORE INTO local_jobs(id, dag_id, kind, input, deps, node_affinity, status, lease_owner, lease_until, attempts, max_attempts, budget, result, err, idem_key)
+VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, 0, ?, ?, NULL, NULL, ?);
+
+selectJobById:
+SELECT * FROM local_jobs WHERE id = ?;
+
+selectJobByIdemKey:
+SELECT * FROM local_jobs WHERE idem_key = ?;
+
+selectJobsForDag:
+SELECT * FROM local_jobs WHERE dag_id = ? ORDER BY id ASC;
+
+selectClaimCandidate:
+SELECT id FROM local_jobs
+WHERE dag_id = ? AND status IN ('ready', 'running')
+  AND (node_affinity IS NULL OR node_affinity = ?)
+  AND (lease_until IS NULL OR lease_until < ?)
+  AND attempts < max_attempts
+ORDER BY id ASC LIMIT 1;
+
+-- Atomic claim: succeeds only while the job is still ready or its lease has expired.
+claimJob:
+UPDATE local_jobs SET status = 'running', lease_owner = ?, lease_until = ?, attempts = attempts + 1
+WHERE id = ? AND status IN ('ready', 'running') AND (lease_until IS NULL OR lease_until < ?) AND attempts < max_attempts;
+
+heartbeatJob:
+UPDATE local_jobs SET lease_until = ? WHERE id = ? AND lease_owner = ? AND status = 'running';
+
+finishJob:
+UPDATE local_jobs SET status = ?, result = ?, err = NULL, lease_owner = NULL, lease_until = NULL
+WHERE id = ? AND lease_owner = ? AND status = 'running';
+
+retryJob:
+UPDATE local_jobs SET status = 'ready', err = ?, lease_owner = NULL, lease_until = ?
+WHERE id = ? AND lease_owner = ? AND status = 'running';
+
+failJob:
+UPDATE local_jobs SET status = 'failed', err = ?, lease_owner = NULL, lease_until = NULL
+WHERE id = ? AND (lease_owner = ? OR lease_owner IS NULL) AND status IN ('running', 'ready');
+
+setJobStatus:
+UPDATE local_jobs SET status = ?, err = ? WHERE id = ?;
+
+-- Running jobs whose lease expired after their last allowed attempt (crashed every time).
+selectExhaustedJobs:
+SELECT * FROM local_jobs
+WHERE dag_id = ? AND status IN ('running', 'ready') AND attempts >= max_attempts
+  AND (lease_until IS NULL OR lease_until < ?);
+
+selectNextLeaseExpiry:
+SELECT MIN(lease_until) AS next_at FROM local_jobs
+WHERE dag_id = ? AND status IN ('ready', 'running') AND lease_until IS NOT NULL;
+
+-- ---- local_night_runs ----
+insertNightRunIfAbsent:
+INSERT OR IGNORE INTO local_night_runs(id, day, trigger, started_at, finished_at, status, report)
+VALUES (?, ?, ?, ?, NULL, 'running', NULL);
+
+finishNightRun:
+UPDATE local_night_runs SET finished_at = ?, status = ?, report = ? WHERE id = ?;
+
+reopenNightRun:
+UPDATE local_night_runs SET finished_at = NULL, status = 'running' WHERE id = ?;
+
+selectNightRunById:
+SELECT * FROM local_night_runs WHERE id = ?;
+
+selectLatestNightRun:
+SELECT * FROM local_night_runs ORDER BY started_at DESC, id DESC LIMIT 1;
+
+selectNightRunsForDay:
+SELECT * FROM local_night_runs WHERE day = ? ORDER BY started_at ASC, id ASC;
+
+selectUnfinishedNightRuns:
+SELECT * FROM local_night_runs WHERE finished_at IS NULL ORDER BY started_at ASC;
+
+-- ---- local_morning_pack ----
+upsertMorningPack:
+INSERT INTO local_morning_pack(day, built_at, kind, entries, dismissed_at) VALUES (?, ?, ?, ?, NULL)
+ON CONFLICT(day) DO UPDATE SET built_at = excluded.built_at, kind = excluded.kind, entries = excluded.entries;
+
+selectMorningPack:
+SELECT * FROM local_morning_pack WHERE day = ?;
+
+dismissMorningPack:
+UPDATE local_morning_pack SET dismissed_at = ? WHERE day = ?;
+
+-- ---- local_backups ----
+insertBackup:
+INSERT OR REPLACE INTO local_backups(id, file, day, created_at, size, sha256, recipient, manifest, drill_status, drill_at, drill_detail, removed)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, 0);
+
+selectBackups:
+SELECT * FROM local_backups WHERE removed = 0 ORDER BY created_at DESC, id DESC;
+
+selectBackupById:
+SELECT * FROM local_backups WHERE id = ?;
+
+markBackupRemoved:
+UPDATE local_backups SET removed = 1 WHERE id = ?;
+
+recordDrill:
+UPDATE local_backups SET drill_status = ?, drill_at = ?, drill_detail = ? WHERE id = ?;
+
+selectLatestDrillAt:
+SELECT MAX(drill_at) AS last_at FROM local_backups WHERE drill_status IS NOT NULL;
+
+-- ---- local_health (night report) ----
+upsertHealth:
+INSERT OR REPLACE INTO local_health(component, last_ok, last_err, metric_json, at) VALUES (?, ?, ?, ?, ?);
+
+selectHealth:
+SELECT * FROM local_health WHERE component = ?;
+
+-- ---- events (night ingest, backup manifest) ----
+selectEventsBetweenHlc:
+SELECT * FROM events WHERE hlc >= ? AND hlc < ? ORDER BY hlc ASC, id ASC;
+
+selectChainHeads:
+SELECT e.node, e.seq, e.hash FROM events e
+WHERE e.seq = (SELECT MAX(x.seq) FROM events x WHERE x.node = e.node)
+ORDER BY e.node ASC;
+
+countEvents:
+SELECT COUNT(*) FROM events;
+
+selectEventByNodeSeq:
+SELECT id, hash FROM events WHERE node = ? AND seq = ?;

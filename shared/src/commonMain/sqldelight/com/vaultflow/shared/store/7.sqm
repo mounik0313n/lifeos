@@ -1,0 +1,69 @@
+-- Slice 9b (schema v8): memory tiers (episodes, facts: event-sourced read models) + device-local Night Mind tables
+-- (local_night_runs, local_morning_pack, local_backups). Additive only; local_jobs already exists.
+CREATE TABLE IF NOT EXISTS episodes (
+    id TEXT PRIMARY KEY NOT NULL,
+    day TEXT NOT NULL DEFAULT '',
+    summary TEXT NOT NULL DEFAULT '',
+    entities TEXT NOT NULL DEFAULT '[]',
+    source_ids TEXT NOT NULL DEFAULT '[]',
+    caps TEXT NOT NULL DEFAULT '[]',
+    emb_id TEXT,
+    importance REAL NOT NULL DEFAULT 0,
+    sensitivity TEXT NOT NULL DEFAULT 'normal',
+    summarizer TEXT NOT NULL DEFAULT '',
+    recorded_at INTEGER NOT NULL DEFAULT 0,
+    archived INTEGER NOT NULL DEFAULT 0,
+    archive_reason TEXT,
+    field_hlc TEXT NOT NULL DEFAULT '{}'
+);
+
+CREATE TABLE IF NOT EXISTS facts (
+    id TEXT PRIMARY KEY NOT NULL,
+    subject TEXT NOT NULL DEFAULT '',
+    predicate TEXT NOT NULL DEFAULT '',
+    object TEXT NOT NULL DEFAULT '',
+    confidence REAL NOT NULL DEFAULT 0,
+    source_ids TEXT NOT NULL DEFAULT '[]',
+    caps TEXT NOT NULL DEFAULT '[]',
+    first_seen INTEGER NOT NULL DEFAULT 0,
+    last_seen INTEGER NOT NULL DEFAULT 0,
+    superseded_by TEXT,
+    sensitivity TEXT NOT NULL DEFAULT 'normal',
+    status TEXT NOT NULL DEFAULT 'active',
+    archived INTEGER NOT NULL DEFAULT 0,
+    archive_reason TEXT,
+    field_hlc TEXT NOT NULL DEFAULT '{}'
+);
+
+CREATE TABLE IF NOT EXISTS local_night_runs (
+    id TEXT PRIMARY KEY NOT NULL,
+    day TEXT NOT NULL,
+    trigger TEXT NOT NULL,
+    started_at INTEGER NOT NULL,
+    finished_at INTEGER,
+    status TEXT NOT NULL,
+    report TEXT
+);
+
+CREATE TABLE IF NOT EXISTS local_morning_pack (
+    day TEXT PRIMARY KEY NOT NULL,
+    built_at INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    entries TEXT NOT NULL,
+    dismissed_at INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS local_backups (
+    id TEXT PRIMARY KEY NOT NULL,
+    file TEXT NOT NULL,
+    day TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    size INTEGER NOT NULL,
+    sha256 TEXT NOT NULL,
+    recipient TEXT NOT NULL,
+    manifest TEXT NOT NULL,
+    drill_status TEXT,
+    drill_at INTEGER,
+    drill_detail TEXT,
+    removed INTEGER NOT NULL DEFAULT 0
+);

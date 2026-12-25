@@ -12,6 +12,7 @@ enum class VaultFlowTab {
     ASK,
     GOALS, // Slice 5a
     VAULT, // Slice 9a
+    NIGHT, // Slice 9b
 }
 
 data class ItemUiModel(
@@ -122,6 +123,9 @@ data class VaultFlowUiState(
     val ask: AskUiState = AskUiState(),
     val goals: GoalsUiState = GoalsUiState(), // Slice 5a
     val vault: VaultUiState = VaultUiState(), // Slice 9a
+    val night: NightUiState = NightUiState(), // Slice 9b
+    /** Slice 9b: today's Morning Pack, null when none or dismissed for the day. */
+    val morningPack: MorningPackUiModel? = null,
 )
 
 sealed interface VaultFlowIntent {
