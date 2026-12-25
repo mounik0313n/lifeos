@@ -6,9 +6,10 @@ import app.cash.sqldelight.db.SqlDriver
 import com.vaultflow.shared.store.AndroidDbFactory
 import com.vaultflow.shared.store.DbProbe
 import com.vaultflow.shared.store.VaultFlowDatabase
+import kotlinx.coroutines.runBlocking
 
 /**
- * Debug-only SQLCipher + FTS5 + JSON probe.
+ * Debug-only SQLCipher + FTS5 + JSON + EventStore probe.
  * Uses a throwaway database deleted immediately after the run.
  * Logs per-step PASS/FAIL lines under VF_DB_PROBE; stack traces only in src/debug.
  */
@@ -32,23 +33,24 @@ class DebugProbeApplication : Application() {
         var writeOk = false
         var fts5Ok = false
         var jsonOk = false
+        var appendOk = false
+        var undoRedoOk = false
+        var replayOk = false
+        var chainOk = false
+        var reopenOk = false
         var headerOk = false
         var cleanupOk = false
 
         try {
-            // 1. Ensure parent databases/ directory exists on fresh installs.
             val parent = dbFile.parentFile
             dirOk = parent != null && (parent.isDirectory || parent.mkdirs())
             Log.i(TAG, "DIR=${status(dirOk)}")
 
-            // 2. Open lazy AndroidSqliteDriver backed by SQLCipher.
             val factory = AndroidDbFactory(this)
             driver = factory.createDriver(dbName)
             openOk = true
             Log.i(TAG, "OPEN=PASS")
 
-            // 3. Force DB creation and a real write BEFORE reading the raw file header
-            //    (AndroidSqliteDriver is lazy: the file does not exist until first write).
             val db = VaultFlowDatabase(driver)
             db.vaultFlowQueries.insertCard(
                 id = "probe-card-1",
@@ -57,22 +59,41 @@ class DebugProbeApplication : Application() {
                 severity = "info",
                 created_at = 0L,
             )
-            val cardCount = db.vaultFlowQueries.selectAllCards().executeAsList().size
-            writeOk = cardCount == 1
+            writeOk = db.vaultFlowQueries.selectAllCards().executeAsList().size == 1
             Log.i(TAG, "WRITE=${status(writeOk)}")
 
-            // 4. Verify FTS5 and JSON while driver is open.
             val probeReport = DbProbe.runChecks(driver, encryptedHeaderOk = false)
             fts5Ok = probeReport.fts5Ok
             jsonOk = probeReport.jsonOk
             Log.i(TAG, "FTS5=${status(fts5Ok)}")
             Log.i(TAG, "JSON=${status(jsonOk)}")
 
-            // 5. Close driver so SQLCipher flushes/releases the file before reading raw bytes.
+            val evReport = runBlocking { DbProbe.runEventStoreChecks(db) }
+            appendOk = evReport.appendOk
+            undoRedoOk = evReport.undoRedoKeepsEditOk
+            replayOk = evReport.replayEqualsLiveOk
+            chainOk = evReport.chainVerifyOk
+            Log.i(TAG, "APPEND=${status(appendOk)}")
+            Log.i(TAG, "UNDO_REDO_KEEPS_EDIT=${status(undoRedoOk)}")
+            Log.i(TAG, "REPLAY_EQUALS_LIVE=${status(replayOk)}")
+            Log.i(TAG, "CHAIN_VERIFY=${status(chainOk)}")
+
+            // Close and reopen the probe DB to verify persistence across reopen.
             driver.close()
             driver = null
 
-            // 6. Inspect raw first 16 bytes — must NOT be plaintext "SQLite format 3\0".
+            val reopenedDriver = factory.createDriver(dbName)
+            driver = reopenedDriver
+            val reopenedItem = VaultFlowDatabase(reopenedDriver)
+                .vaultFlowQueries
+                .selectItemById("probe-item-1")
+                .executeAsOneOrNull()
+            reopenOk = reopenedItem != null && reopenedItem.title == "Edited"
+            Log.i(TAG, "REOPEN_KEEPS_DATA=${status(reopenOk)}")
+
+            driver.close()
+            driver = null
+
             val header = dbFile.inputStream().use { inp ->
                 ByteArray(16).also { buf ->
                     val read = inp.read(buf)
@@ -84,20 +105,25 @@ class DebugProbeApplication : Application() {
             headerOk = DbProbe.isEncryptedHeader(header)
             Log.i(TAG, "SQLCIPHER_HEADER=${status(headerOk)}")
         } catch (t: Throwable) {
-            // Stack trace logging is strictly in src/debug and contains no user data.
             Log.e(TAG, "EXCEPTION=${t::class.java.name}: ${t.message}", t)
             if (!dirOk) Log.e(TAG, "DIR=FAIL")
             if (!openOk) Log.e(TAG, "OPEN=FAIL")
             if (!writeOk) Log.e(TAG, "WRITE=FAIL")
             if (!fts5Ok) Log.e(TAG, "FTS5=FAIL")
             if (!jsonOk) Log.e(TAG, "JSON=FAIL")
+            if (!appendOk) Log.e(TAG, "APPEND=FAIL")
+            if (!undoRedoOk) Log.e(TAG, "UNDO_REDO_KEEPS_EDIT=FAIL")
+            if (!replayOk) Log.e(TAG, "REPLAY_EQUALS_LIVE=FAIL")
+            if (!chainOk) Log.e(TAG, "CHAIN_VERIFY=FAIL")
+            if (!reopenOk) Log.e(TAG, "REOPEN_KEEPS_DATA=FAIL")
             if (!headerOk) Log.e(TAG, "SQLCIPHER_HEADER=FAIL")
         } finally {
             runCatching { driver?.close() }
             runCatching { deleteDatabase(dbName) }
             cleanupOk = !dbFile.exists()
             Log.i(TAG, "CLEANUP=${status(cleanupOk)}")
-            val overallOk = dirOk && openOk && writeOk && fts5Ok && jsonOk && headerOk && cleanupOk
+            val overallOk = dirOk && openOk && writeOk && fts5Ok && jsonOk &&
+                appendOk && undoRedoOk && replayOk && chainOk && reopenOk && headerOk && cleanupOk
             if (overallOk) {
                 Log.i(TAG, "OVERALL=PASS")
             } else {

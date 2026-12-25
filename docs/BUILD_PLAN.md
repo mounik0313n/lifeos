@@ -195,9 +195,8 @@ DONE WHEN: connectors ingest minimized synthetic/device signals with OTP/PIN dro
 round-trip works offline on phone.
 
 ## H1 — Key wrapping + app lock + FLAG_SECURE (§2.4, §19)
-SQLCipher is already wired from Slice 2. H1 adds key wrapping (Android Keystore/StrongBox; Desk
-DPAPI/Keychain), biometric/device-credential lock, 15-min auto-lock, `FLAG_SECURE` on sensitive screens.
-DONE WHEN: DB unreadable by a normal SQLite browser; app locks after timeout and requires auth.
+SQLCipher is already wired from Slice 2. Rekey migration required: the dev passphrase is in git history, so H1 must `PRAGMA rekey` existing DBs to the Keystore-wrapped raw 256-bit key (migration + test). H1 also adds key wrapping (Android Keystore/StrongBox; Desk DPAPI/Keychain), biometric/device-credential lock, 15-min auto-lock, and `FLAG_SECURE` on sensitive screens.
+DONE WHEN: DB rekey migration test passes; DB unreadable by a normal SQLite browser; app locks after timeout and requires auth.
 
 ## H2 — Guardian full (probes, safe mode, chaos) (§14, §20)
 Heartbeats, invariants, incidents (`local_health`, `local_incidents`), repair ladder, safe mode after

@@ -279,20 +279,132 @@ abstract class VerifyNoPrereleaseDepsTask : DefaultTask() {
 
     @TaskAction
     fun verify() {
-        val prerelease = Regex("(?i)(alpha|beta|rc|dev|eap|snapshot|-m\\d)")
-        val violations = resolvedCoordinates.get()
-            .filter { coord ->
-                val parts = coord.split("|")
-                val version = parts.lastOrNull() ?: ""
-                prerelease.containsMatchIn(version)
-            }
-            .sorted()
-            .distinct()
+        val violations = GuardChecks.findPrereleaseViolations(resolvedCoordinates.get())
         if (violations.isNotEmpty()) {
             throw GradleException(
                 "FORBIDDEN pre-release dependency versions detected:\n" +
                     violations.joinToString("\n") { "  - $it" },
             )
+        }
+    }
+}
+
+abstract class VerifyNoTelemetryDepsTask : DefaultTask() {
+    @get:Input
+    abstract val resolvedCoordinates: org.gradle.api.provider.ListProperty<String>
+
+    @TaskAction
+    fun verify() {
+        val violations = GuardChecks.findTelemetryViolations(resolvedCoordinates.get())
+        if (violations.isNotEmpty()) {
+            throw GradleException(
+                "FORBIDDEN telemetry/analytics/crash-reporting dependencies detected:\n" +
+                    violations.joinToString("\n") { "  - $it" },
+            )
+        }
+    }
+}
+
+abstract class VerifyGradleWrapperJarTask : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val wrapperJar: RegularFileProperty
+
+    @get:Input
+    abstract val expectedSha256: Property<String>
+
+    @TaskAction
+    fun verify() {
+        val file = wrapperJar.get().asFile
+        if (!file.isFile) {
+            throw GradleException("Gradle wrapper JAR missing: ${file.absolutePath}")
+        }
+        val actual = GuardChecks.sha256Hex(file.readBytes())
+        val expected = expectedSha256.get().lowercase()
+        if (actual != expected) {
+            throw GradleException(
+                "Gradle wrapper JAR SHA-256 mismatch!\n" +
+                    "  file:     ${file.absolutePath}\n" +
+                    "  expected: $expected\n" +
+                    "  actual:   $actual",
+            )
+        }
+    }
+}
+
+object GuardChecks {
+    private val PRERELEASE_REGEX = Regex("(?i)(alpha|beta|rc|dev|eap|snapshot|-m\\d)")
+
+    val TELEMETRY_DENY_PREFIXES: List<String> = listOf(
+        "com.google.firebase:",
+        "com.google.android.gms:play-services-measurement",
+        "com.google.android.gms:play-services-analytics",
+        "com.crashlytics.",
+        "io.sentry:",
+        "com.bugsnag:",
+        "com.mixpanel.",
+        "com.amplitude:",
+        "com.segment.",
+        "com.flurry.",
+        "com.microsoft.appcenter:",
+        "com.datadoghq:",
+        "com.newrelic.",
+        "io.opentelemetry:",
+        "org.posthog:",
+        "com.onesignal:",
+        "com.braze:",
+        "com.appsflyer:",
+        "com.adjust.",
+        "com.branch.",
+    )
+
+    fun findPrereleaseViolations(coordinates: List<String>): List<String> =
+        coordinates
+            .filter { coord ->
+                val version = coord.substringAfterLast('|')
+                PRERELEASE_REGEX.containsMatchIn(version)
+            }
+            .sorted()
+            .distinct()
+
+    fun findTelemetryViolations(coordinates: List<String>): List<String> =
+        coordinates
+            .filter { coord ->
+                val parts = coord.split("|")
+                val groupModule = if (parts.size >= 2) parts[1] else coord
+                TELEMETRY_DENY_PREFIXES.any { prefix ->
+                    groupModule.startsWith(prefix, ignoreCase = true)
+                }
+            }
+            .sorted()
+            .distinct()
+
+    fun sha256Hex(bytes: ByteArray): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    /** Self-tests verifying all three dependency/wrapper guards fail closed on bad inputs. */
+    fun verifySelfTests() {
+        val badTelemetry = listOf("runtimeClasspath|com.google.firebase:firebase-analytics|22.0.0")
+        if (findTelemetryViolations(badTelemetry).isEmpty()) {
+            throw GradleException("Guard self-test FAILED: telemetry guard missed firebase-analytics")
+        }
+        val badPrerelease = listOf("runtimeClasspath|org.example:demo|1.2.3-alpha01")
+        if (findPrereleaseViolations(badPrerelease).isEmpty()) {
+            throw GradleException("Guard self-test FAILED: prerelease guard missed 1.2.3-alpha01")
+        }
+        val cleanDeps = listOf("runtimeClasspath|org.jetbrains.kotlinx:kotlinx-coroutines-core|1.11.0")
+        if (findTelemetryViolations(cleanDeps).isNotEmpty()) {
+            throw GradleException("Guard self-test FAILED: telemetry guard falsely flagged clean dep")
+        }
+        if (findPrereleaseViolations(cleanDeps).isNotEmpty()) {
+            throw GradleException("Guard self-test FAILED: prerelease guard falsely flagged clean dep")
+        }
+        val sampleHash = sha256Hex("vaultflow-wrapper-check".toByteArray(Charsets.UTF_8))
+        val tamperedHash = sha256Hex("vaultflow-wrapper-TAMPERED".toByteArray(Charsets.UTF_8))
+        if (sampleHash == tamperedHash) {
+            throw GradleException("Guard self-test FAILED: sha256Hex collision on tampered input")
         }
     }
 }

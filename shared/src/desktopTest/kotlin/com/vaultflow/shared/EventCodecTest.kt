@@ -1,0 +1,85 @@
+package com.vaultflow.shared
+
+import com.vaultflow.shared.events.ActionRejectedPayload
+import com.vaultflow.shared.events.CaptureReceivedPayload
+import com.vaultflow.shared.events.EventCodec
+import com.vaultflow.shared.events.EventPayload
+import com.vaultflow.shared.events.FieldChange
+import com.vaultflow.shared.events.ItemCreatedPayload
+import com.vaultflow.shared.events.ItemDeletedPayload
+import com.vaultflow.shared.events.ItemSnapshot
+import com.vaultflow.shared.events.ItemUpdatedPayload
+import com.vaultflow.shared.events.ReminderCancelledPayload
+import com.vaultflow.shared.events.ReminderFiredPayload
+import com.vaultflow.shared.events.ReminderScheduledPayload
+import com.vaultflow.shared.events.ReminderSnapshot
+import com.vaultflow.shared.events.SyncAckedPayload
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonPrimitive
+
+class EventCodecTest {
+
+    private val allSamples: List<EventPayload> = listOf(
+        ItemCreatedPayload(ItemSnapshot(kind = "task", title = "Alpha", body = "Body", priority = 2)),
+        ItemDeletedPayload(ItemSnapshot(kind = "task", title = "Alpha", body = "Body", priority = 2)),
+        ItemUpdatedPayload(mapOf("title" to FieldChange(JsonPrimitive("Old"), JsonPrimitive("New")))),
+        ReminderScheduledPayload(ReminderSnapshot(itemId = "it-1", fireAt = 1_798_000_000_000L, rrule = "DAILY")),
+        ReminderCancelledPayload(ReminderSnapshot(itemId = "it-1", fireAt = 1_798_000_000_000L)),
+        CaptureReceivedPayload(raw = "buy milk kal 5 baje", source = "widget"),
+        ReminderFiredPayload(reminderId = "rem-1", firedAt = 1_798_000_000_500L),
+        ActionRejectedPayload(actionId = "act-1", reason = "policy_denied"),
+        SyncAckedPayload(peerNode = "desk01", maxHlc = "001798000000000-00000-desk01", maxSeq = 7L),
+    )
+
+    @Test
+    fun roundTripAllEventPayloadSubtypes() {
+        for (payload in allSamples) {
+            val encoded = EventCodec.encodePayload(payload)
+            val decoded = EventCodec.decodePayload(encoded)
+            assertEquals(payload, decoded, "Round-trip failed for ${payload::class.simpleName}")
+            val jsonObj = EventCodec.decodePayloadObject(encoded)
+            assertEquals(payload.typeName, jsonObj["type"]?.jsonPrimitive?.content)
+        }
+    }
+
+    @Test
+    fun everyPayloadSubtypeHasSerialNameAnnotationMatchingTypeName() {
+        val sampleByClass = allSamples.associateBy { it::class.java }
+        // Verify every direct/indirect sealed subtype of EventPayload has @SerialName.
+        val concreteSubtypes = collectConcreteSubtypes(EventPayload::class.java)
+        assertTrue(concreteSubtypes.isNotEmpty(), "Expected EventPayload subclasses")
+        for (cls in concreteSubtypes) {
+            val serialName = cls.getAnnotation(SerialName::class.java)
+            assertNotNull(serialName, "EventPayload subtype ${cls.name} is missing @SerialName annotation")
+            assertTrue(serialName.value.isNotBlank(), "@SerialName on ${cls.name} must not be blank")
+            val sample = sampleByClass[cls]
+            assertNotNull(sample, "EventCodecTest.allSamples is missing a sample for ${cls.name}")
+            assertEquals(serialName.value, sample.typeName)
+        }
+    }
+
+    private fun collectConcreteSubtypes(root: Class<*>): List<Class<*>> {
+        val result = mutableListOf<Class<*>>()
+        val queue = ArrayDeque<Class<*>>()
+        queue.add(root)
+        val visited = mutableSetOf<Class<*>>()
+        while (queue.isNotEmpty()) {
+            val current = queue.removeFirst()
+            if (!visited.add(current)) continue
+            val permitted = current.permittedSubclasses
+            if (permitted != null) {
+                for (sub in permitted) {
+                    queue.add(sub)
+                }
+            } else if (!current.isInterface) {
+                result.add(current)
+            }
+        }
+        return result
+    }
+}

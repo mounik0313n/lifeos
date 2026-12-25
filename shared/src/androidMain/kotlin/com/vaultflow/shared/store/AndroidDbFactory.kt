@@ -15,6 +15,9 @@ class AndroidDbFactory(
 
     override fun createDriver(dbName: String, passphrase: String): SqlDriver {
         val factory = SupportOpenHelperFactory(passphrase.encodeToByteArray())
+        // AndroidSqliteDriver delegates schema versioning to SupportSQLiteOpenHelper
+        // using VaultFlowDatabase.Schema.version (PRAGMA user_version):
+        // onCreate runs only when version == 0; onUpgrade runs when oldVersion < newVersion.
         return AndroidSqliteDriver(
             schema = VaultFlowDatabase.Schema,
             context = context,

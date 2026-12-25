@@ -35,7 +35,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\install-hooks.ps1
 ```
 
 ## Release Signing
-See [SIGNING.md](SIGNING.md). Development uses **debug builds only** until hardening phase H3. `check` and debug builds work without the keystore; `assembleRelease` and `installRelease` fail closed if `C:\Dev\lifeos-keys\signing.properties` is missing.
+See [SIGNING.md](SIGNING.md). Development uses **debug builds only** until hardening phase H3. `check` works without the keystore; `assembleDebug`, `installDebug`, `assembleRelease`, and `installRelease` fail closed if `C:\Dev\lifeos-keys\signing.properties` is missing (debug variants are signed with the persistent keystore so H3 is an in-place upgrade).
 
 ## Common Commands
 - Run all checks: `.\gradlew.bat check`

@@ -182,6 +182,9 @@ interface EventStore {
 - **Clock-skew guard:** events with `wallMs > now + 24h` are quarantined (not applied) and emit a warning card.
 - **Projector** is a pure function `(readModelState, event) → mutations` and derives **all** timestamps (`updated_at`, etc.) from event HLC, never from `now()`. Running it over the whole log from zero (in any order) must give the same synced read models. `rebuildProjections()` never wipes `local_*` tables. Guardian checks this every week.
 - **Field-level last-writer-wins:** each item keeps `field_hlc`. An update to a field is applied only if `event.hlc > field_hlc[field]`. Deletes are tombstones, never physical row deletes.
+- **`ItemDeleted` & undo-generated `ItemCreated` rule:** `ItemDeleted` affects **only** the `deleted` field (LWW); its snapshot is informational. An `ItemCreated` produced by undo (`undo_of != null`) affects **only** `deleted = 0`. This guarantees undo/redo of create never clobbers later field edits, and stale deletes never overwrite newer edits.
+- **Reminder LWW rule:** reminders track `field_hlc` per field (`itemId`, `fireAt`, `rrule`, `channel`, `deviceAffinity`, `cancelled`). Cancel sets `cancelled = 1` (tombstone, never physical delete); undo-generated schedule sets only `cancelled = 0`; `last_fired` is merged by `max`. `ReminderFired` arriving before `ReminderScheduled` inserts a placeholder row so `last_fired` is never lost.
+- **Undo conflict warnings:** undo conflicts are recorded in device-local `local_warnings` (`kind = 'undo_conflict'`), never written directly into synced `cards`, so they survive `rebuildProjections()`.
 
 ### 2.4 Keys
 ```

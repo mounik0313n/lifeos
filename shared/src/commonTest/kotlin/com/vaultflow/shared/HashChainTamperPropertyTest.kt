@@ -10,7 +10,6 @@ import com.vaultflow.shared.model.Hlc
 import io.kotest.property.Arb
 import io.kotest.property.arbitrary.int
 import io.kotest.property.arbitrary.string
-import io.kotest.property.checkAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -26,8 +25,9 @@ class HashChainTamperPropertyTest {
         var count = 0
         println("HashChainTamperPropertyTest.detectsAnySingleByteTamperReorderOrNonTailDeletion seed=$seed")
 
-        checkAll(
+        seededCheckAll(
             iterations = 1000,
+            seed = seed,
             titleArb, countArb, byteIdxArb,
         ) { title, n, rawIdx ->
             val chain = mutableListOf<RawEventRecord>()

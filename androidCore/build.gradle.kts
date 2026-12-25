@@ -1,4 +1,5 @@
 plugins {
+    id("vaultflow.common-guards")
     id("vaultflow.android.app-common")
     id("vaultflow.android.core-guards")
     alias(libs.plugins.composeCompiler)

@@ -16,7 +16,6 @@ import io.kotest.property.arbitrary.int
 import io.kotest.property.arbitrary.long
 import io.kotest.property.arbitrary.of
 import io.kotest.property.arbitrary.string
-import io.kotest.property.checkAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -35,8 +34,9 @@ class EventInversePropertyTest {
         var count = 0
         println("EventInversePropertyTest.payloadDoubleInverseIsIdentityAndStateRoundTrips seed=$seed")
 
-        checkAll(
+        seededCheckAll(
             iterations = 1000,
+            seed = seed,
             kindArb, titleArb, bodyArb, priorityArb, fireAtArb,
         ) { kind, title, body, priority, fireAt ->
             // 1. Payload-level double inverse identity

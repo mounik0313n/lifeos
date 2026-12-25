@@ -11,7 +11,6 @@ import com.vaultflow.shared.store.RemoteApplyOutcome
 import io.kotest.property.Arb
 import io.kotest.property.arbitrary.long
 import io.kotest.property.arbitrary.of
-import io.kotest.property.checkAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -26,8 +25,9 @@ class SkewQuarantinePropertyTest {
         var count = 0
         println("SkewQuarantinePropertyTest.futureSkewQuarantinesNodeAndHoldsLaterEvents seed=$seed")
 
-        checkAll(
+        seededCheckAll(
             iterations = 1000,
+            seed = seed,
             skewDeltaArb, nodeArb,
         ) { delta, remoteNode ->
             val nowMs = 1_798_000_000_000L

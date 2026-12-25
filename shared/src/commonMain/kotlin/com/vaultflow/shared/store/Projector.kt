@@ -34,20 +34,34 @@ class Projector(private val queries: VaultFlowQueries) {
 
     fun apply(event: Event) {
         when (val payload = event.payload) {
-            is ItemCreatedPayload -> applyItemSnapshot(
-                id = event.entityId.value,
-                hlc = event.hlc,
-                envelopeCaps = event.caps,
-                snapshot = payload.snapshot,
-                deleted = 0L,
-            )
-            is ItemDeletedPayload -> applyItemSnapshot(
-                id = event.entityId.value,
-                hlc = event.hlc,
-                envelopeCaps = event.caps,
-                snapshot = payload.snapshot,
-                deleted = 1L,
-            )
+            is ItemCreatedPayload -> {
+                if (event.undoOf != null) {
+                    // Undo-generated ItemCreated affects ONLY deleted = 0 (preserves later edits).
+                    applyItemUpdate(
+                        id = event.entityId.value,
+                        hlc = event.hlc,
+                        envelopeCaps = event.caps,
+                        changes = mapOf("deleted" to FieldChange(null, JsonPrimitive(0L))),
+                    )
+                } else {
+                    applyItemSnapshot(
+                        id = event.entityId.value,
+                        hlc = event.hlc,
+                        envelopeCaps = event.caps,
+                        snapshot = payload.snapshot,
+                        deleted = 0L,
+                    )
+                }
+            }
+            is ItemDeletedPayload -> {
+                // ItemDeleted affects ONLY the deleted field (LWW); its snapshot is informational.
+                applyItemUpdate(
+                    id = event.entityId.value,
+                    hlc = event.hlc,
+                    envelopeCaps = event.caps,
+                    changes = mapOf("deleted" to FieldChange(null, JsonPrimitive(1L))),
+                )
+            }
             is ItemUpdatedPayload -> applyItemUpdate(
                 id = event.entityId.value,
                 hlc = event.hlc,
@@ -56,11 +70,14 @@ class Projector(private val queries: VaultFlowQueries) {
             )
             is ReminderScheduledPayload -> applyReminderScheduled(
                 id = event.entityId.value,
+                hlc = event.hlc,
                 snapshot = payload.snapshot,
+                isUndo = event.undoOf != null,
             )
-            is ReminderCancelledPayload -> {
-                queries.deleteReminderById(event.entityId.value)
-            }
+            is ReminderCancelledPayload -> applyReminderCancelled(
+                id = event.entityId.value,
+                hlc = event.hlc,
+            )
             is ReminderFiredPayload -> applyReminderFired(
                 id = payload.reminderId,
                 firedAt = payload.firedAt,
@@ -215,30 +232,104 @@ class Projector(private val queries: VaultFlowQueries) {
 
     private fun applyReminderScheduled(
         id: String,
+        hlc: Hlc,
         snapshot: com.vaultflow.shared.events.ReminderSnapshot,
+        isUndo: Boolean,
     ) {
-        queries.upsertReminder(
+        val changes = if (isUndo) {
+            mapOf("cancelled" to FieldChange(null, JsonPrimitive(0L)))
+        } else {
+            mapOf(
+                "itemId" to FieldChange(null, snapshot.itemId?.let(::JsonPrimitive)),
+                "fireAt" to FieldChange(null, JsonPrimitive(snapshot.fireAt)),
+                "rrule" to FieldChange(null, snapshot.rrule?.let(::JsonPrimitive)),
+                "channel" to FieldChange(null, JsonPrimitive(snapshot.channel)),
+                "deviceAffinity" to FieldChange(null, JsonPrimitive(snapshot.deviceAffinity)),
+                "cancelled" to FieldChange(null, JsonPrimitive(0L)),
+            )
+        }
+        applyReminderUpdate(
             id = id,
-            item_id = snapshot.itemId,
-            fire_at = snapshot.fireAt,
-            rrule = snapshot.rrule,
-            channel = snapshot.channel,
-            device_affinity = snapshot.deviceAffinity,
-            last_fired = snapshot.lastFired,
+            hlc = hlc,
+            changes = changes,
+            firedAt = snapshot.lastFired,
+        )
+    }
+
+    private fun applyReminderCancelled(id: String, hlc: Hlc) {
+        applyReminderUpdate(
+            id = id,
+            hlc = hlc,
+            changes = mapOf("cancelled" to FieldChange(null, JsonPrimitive(1L))),
+            firedAt = null,
         )
     }
 
     private fun applyReminderFired(id: String, firedAt: Long) {
-        val existing = queries.selectReminderById(id).executeAsOneOrNull() ?: return
-        val newLastFired = existing.last_fired?.let { maxOf(it, firedAt) } ?: firedAt
+        val existing = queries.selectReminderById(id).executeAsOneOrNull()
+        val newLastFired = existing?.last_fired?.let { maxOf(it, firedAt) } ?: firedAt
         queries.upsertReminder(
-            id = existing.id,
-            item_id = existing.item_id,
-            fire_at = existing.fire_at,
-            rrule = existing.rrule,
-            channel = existing.channel,
-            device_affinity = existing.device_affinity,
+            id = id,
+            item_id = existing?.item_id,
+            fire_at = existing?.fire_at ?: 0L,
+            rrule = existing?.rrule,
+            channel = existing?.channel ?: "notification",
+            device_affinity = existing?.device_affinity ?: "phone",
             last_fired = newLastFired,
+            cancelled = existing?.cancelled ?: 0L,
+            field_hlc = existing?.field_hlc ?: "{}",
+        )
+    }
+
+    private fun applyReminderUpdate(
+        id: String,
+        hlc: Hlc,
+        changes: Map<String, FieldChange>,
+        firedAt: Long?,
+    ) {
+        val existing = queries.selectReminderById(id).executeAsOneOrNull()
+        val hlcText = hlc.toFixedWidth()
+        val fieldHlc = existing?.let { decodeFieldHlc(it.field_hlc).toMutableMap() } ?: mutableMapOf()
+
+        var itemId = existing?.item_id
+        var fireAt = existing?.fire_at ?: 0L
+        var rrule = existing?.rrule
+        var channel = existing?.channel ?: "notification"
+        var deviceAffinity = existing?.device_affinity ?: "phone"
+        var cancelled = existing?.cancelled ?: 0L
+        val lastFired = when {
+            existing?.last_fired != null && firedAt != null -> maxOf(existing.last_fired, firedAt)
+            existing?.last_fired != null -> existing.last_fired
+            else -> firedAt
+        }
+
+        for ((field, change) in changes) {
+            val prevHlc = fieldHlc[field]
+            if (prevHlc == null || hlcText > prevHlc) {
+                val value = change.after
+                when (field) {
+                    "itemId" -> itemId = value.asNullableString()
+                    "fireAt" -> fireAt = value.asLongOrNull() ?: 0L
+                    "rrule" -> rrule = value.asNullableString()
+                    "channel" -> channel = value.asStringOrEmpty().ifEmpty { "notification" }
+                    "deviceAffinity" -> deviceAffinity = value.asStringOrEmpty().ifEmpty { "phone" }
+                    "cancelled" -> cancelled = value.asLongOrNull() ?: 0L
+                }
+                fieldHlc[field] = hlcText
+            }
+        }
+
+        val sortedFieldHlc = fieldHlc.entries.sortedBy { it.key }.associate { it.key to it.value }
+        queries.upsertReminder(
+            id = id,
+            item_id = itemId,
+            fire_at = fireAt,
+            rrule = rrule,
+            channel = channel,
+            device_affinity = deviceAffinity,
+            last_fired = lastFired,
+            cancelled = cancelled,
+            field_hlc = encodeFieldHlc(sortedFieldHlc),
         )
     }
 
