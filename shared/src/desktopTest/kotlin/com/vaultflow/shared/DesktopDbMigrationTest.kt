@@ -486,6 +486,46 @@ class DesktopDbMigrationTest {
         }
     }
 
+    @Test
+    fun previousVersionMigratesToLatestKeepingAllRowsAndAddsSyncTables() = runBlockingTest {
+        // Slice 7b: local_sync_identity + local_sync_peer_secrets (device-local, additive).
+        val dir = createTempDirectory("vf-desk-migrate-sync-").toFile()
+        try {
+            val factory = DesktopDbFactory(dir)
+            val name = "migrate-sync.db"
+            val d1 = factory.createDriver(name)
+            val db1 = VaultFlowDatabase(d1)
+            val store1 = EventStore(db1, node = "desk01", clockNowMs = { 1_798_000_000_000L })
+            store1.append(listOf(Command.CreateItem(Id("keep-sync"), ItemSnapshot(kind = "task", title = "Survives sync migration"))), Actor.USER)
+            db1.vaultFlowQueries.upsertSyncPeer("n_oldpeer", "ab".repeat(32), null, 4L, 1L)
+            val eventsBefore = store1.readAllRawEvents()
+            for (t in listOf("local_sync_identity", "local_sync_peer_secrets")) d1.execute(null, "DROP TABLE $t", 0)
+            d1.execute(null, "PRAGMA user_version = ${VaultFlowDatabase.Schema.version - 1}", 0)
+            d1.close()
+
+            val d2 = factory.createDriver(name)
+            try {
+                assertEquals(VaultFlowDatabase.Schema.version, userVersion(d2))
+                val db = VaultFlowDatabase(d2)
+                assertEquals("Survives sync migration", db.vaultFlowQueries.selectItemById("keep-sync").executeAsOne().title)
+                assertEquals(4L, db.vaultFlowQueries.selectSyncPeerByNode("n_oldpeer").executeAsOne().last_ack_seq)
+                val store2 = EventStore(db, node = "desk01", clockNowMs = { 1_798_000_100_000L })
+                assertEquals(eventsBefore, store2.readAllRawEvents())
+                val ring = com.vaultflow.shared.sync.SyncKeyring(db, "desk01", { 1_798_000_100_000L })
+                val pub = ring.staticPublicHex()
+                assertEquals(pub, ring.staticPublicHex(), "identity is created once and reused")
+                ring.storePairedPeer("n_newpeer", "cd".repeat(32), com.vaultflow.shared.sync.SyncKeyring.randomPsk(), "192.168.1.9:47811")
+                store2.rebuildProjections()
+                assertEquals(listOf("n_newpeer"), ring.pairedPeers().map { it.node }, "sync tables survive rebuildProjections()")
+                assertEquals(pub, ring.staticPublicHex())
+            } finally {
+                d2.close()
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     private suspend fun assertSlice6TablesWork(db: VaultFlowDatabase, store: EventStore) {
         store.append(
             listOf(
@@ -555,6 +595,6 @@ class DesktopDbMigrationTest {
         )
 
         /** Schema version after the latest migration (Slice 9c: 9.sqm migrates 9 -> 10). Bump with every new .sqm. */
-        const val EXPECTED_SCHEMA_VERSION = 10L
+        const val EXPECTED_SCHEMA_VERSION = 11L // 10.sqm = Slice 7b sync
     }
 }

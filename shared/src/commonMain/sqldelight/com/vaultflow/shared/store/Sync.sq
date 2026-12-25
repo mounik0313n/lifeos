@@ -1,0 +1,57 @@
+-- Slice 7b: in-app sync (ARCHITECTURE §9). Migration for existing devices: 11.sqm (additive only; 9.sqm/10.sqm are reserved for 9c/H2).
+--
+-- local_sync_identity      DEVICE-LOCAL: this node's Noise X25519 static key (one row, slot = 1). Lives in the
+--                          SQLCipher DB; H1 wraps it with Keystore/DPAPI (§2.4). Never synced, never logged.
+-- local_sync_peer_secrets  DEVICE-LOCAL: per-peer session PSK chosen at pairing (sent once inside the Noise
+--                          channel) + the peer's listener hint ("ip:port", empty for a phone). The one-time
+--                          pairing PSK is never stored anywhere: it lives in memory for <= 10 min.
+-- Neither table is event-sourced, synced, or touched by rebuildProjections().
+
+CREATE TABLE local_sync_identity (
+    slot INTEGER PRIMARY KEY NOT NULL,
+    node TEXT NOT NULL,
+    static_priv BLOB NOT NULL,
+    static_pub TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+
+CREATE TABLE local_sync_peer_secrets (
+    node TEXT PRIMARY KEY NOT NULL,
+    session_psk BLOB NOT NULL,
+    lan_hint TEXT NOT NULL,
+    paired_at INTEGER NOT NULL
+);
+
+selectIdentity:
+SELECT * FROM local_sync_identity WHERE slot = 1;
+
+insertIdentityIfAbsent:
+INSERT OR IGNORE INTO local_sync_identity(slot, node, static_priv, static_pub, created_at) VALUES (1, ?, ?, ?, ?);
+
+upsertPeerSecret:
+INSERT OR REPLACE INTO local_sync_peer_secrets(node, session_psk, lan_hint, paired_at) VALUES (?, ?, ?, ?);
+
+selectPeerSecret:
+SELECT * FROM local_sync_peer_secrets WHERE node = ?;
+
+deletePeerSecret:
+DELETE FROM local_sync_peer_secrets WHERE node = ?;
+
+selectPairedPeers:
+SELECT p.node, p.pubkey, p.last_ack_hlc, p.last_ack_seq, p.last_seen, s.lan_hint, s.paired_at
+FROM local_sync_peers p JOIN local_sync_peer_secrets s ON s.node = p.node
+ORDER BY s.paired_at ASC, p.node ASC;
+
+selectPeerNodeByPubkey:
+SELECT p.node FROM local_sync_peers p JOIN local_sync_peer_secrets s ON s.node = p.node
+WHERE lower(p.pubkey) = lower(?);
+
+deleteSyncPeer:
+DELETE FROM local_sync_peers WHERE node = ?;
+
+-- Conflict notes (§9): this node's own recent field changes to one entity.
+selectLocalEventsForEntity:
+SELECT * FROM events WHERE entity = ? AND entity_id = ? AND node = ? ORDER BY seq DESC LIMIT 50;
+
+selectActiveWarningsByKind:
+SELECT * FROM local_warnings WHERE kind = ? AND resolved_at IS NULL ORDER BY created_at ASC, id ASC;

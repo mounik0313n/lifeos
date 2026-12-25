@@ -9,6 +9,8 @@ import com.vaultflow.shared.brain.desk.EmbedderSettingsStore
 import com.vaultflow.shared.brain.embed.RetrievalWiring
 import com.vaultflow.shared.brain.desk.ModelManifest
 import com.vaultflow.shared.brain.desk.ProcessExternalActions
+import com.vaultflow.desk.sync.DeskSyncService
+import com.vaultflow.desk.sync.DeskSyncSettingsStore
 import com.vaultflow.shared.store.DesktopDbFactory
 import com.vaultflow.shared.store.VaultFlowDatabase
 import com.vaultflow.shared.store.VaultFlowRuntime
@@ -30,8 +32,10 @@ import kotlinx.coroutines.launch
  * Slice 9b: Night Mind ([deskNightWiring]: age backup + restore drill, brain session, 23:30–05:00 watcher).
  * Slice 10: [DeskVoice] (whisper.cpp STT as a pinned local subprocess, SAPI TTS via JNA COM, `voice.json`)
  * feeds voice transcripts into the same capture / `runAgentRequest` paths; hotkey hold = push-to-talk.
+ * Slice 7b: [DeskSyncService] (LAN sync listener bound to ONE owner-chosen site-local IPv4 interface,
+ * OFF until enabled in the Sync tab; QR / code pairing; 15 min / 5 s-after-write / syncNow triggers) is
+ * attached to the runtime as its SyncTrigger; Night Mind calls `runtime.syncNow("night_start")`.
  * `--selftest` runs [DeskSelfTest] instead (always with `--profile <temp dir>`).
- * Desk opens no LAN listener in this slice; the only socket is the brain's loopback client.
  */
 fun main(args: Array<String>) {
     if ("--selftest" in args) exitProcess(DeskSelfTest.run(args))
@@ -92,9 +96,18 @@ fun main(args: Array<String>) {
         voice = voice,
     )
     controller.start()
+    val sync = DeskSyncService(
+        runtime = runtime,
+        nodeId = nodeId,
+        settingsStore = DeskSyncSettingsStore(profileDir),
+        scope = appScope,
+        clockNowMs = clock,
+    ).also { s -> Runtime.getRuntime().addShutdownHook(Thread { s.shutdown() }) }
+    appScope.launch { sync.start() }
 
     application {
-        DeskApp(runtime, controller, notices, voice, onQuit = {
+        DeskApp(runtime, controller, notices, voice, sync, appScope, onQuit = {
+            sync.shutdown()
             voice.shutdown()
             controller.shutdown()
             brainControl.shutdown()

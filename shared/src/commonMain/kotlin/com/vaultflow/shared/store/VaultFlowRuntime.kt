@@ -39,7 +39,9 @@ import com.vaultflow.shared.brain.PlanInterpreter
 import com.vaultflow.shared.brain.Planner
 import com.vaultflow.shared.brain.Reader
 import com.vaultflow.shared.capture.CaptureHandler
+import com.vaultflow.shared.sync.SyncNowReport
 import com.vaultflow.shared.sync.SyncSession
+import com.vaultflow.shared.sync.SyncTrigger
 import com.vaultflow.shared.capture.DateParser
 import com.vaultflow.shared.engines.DayPlanner
 import com.vaultflow.shared.engines.DayProfile
@@ -213,6 +215,7 @@ class VaultFlowRuntime(
                     node = nodeId,
                     clockNowMs = clockNowMs,
                     ioDispatcher = ioDispatcher,
+                    onLocalAppend = ::onLocalAppendForSync, // Slice 7b (in-app sync block)
                 )
                 val parts9a = buildRetrievalParts(db) // Slice 9a
                 val handler = CaptureHandler(
@@ -506,6 +509,31 @@ class VaultFlowRuntime(
         awaitReady()
         return stateMutex.withLock { checkNotNull(syncSession) }
     }
+
+    // ---- in-app sync ----
+    // Slice 7b. The platform composition root (Desk: DeskSyncService) owns transport, pairing and the
+    // SyncCoordinator and attaches it here as a SyncTrigger. The runtime only forwards local writes
+    // (debounced sync) and exposes syncNow() for Night Mind (9b: `runtime.syncNow("night_start")`).
+    private val syncTriggerRef = MutableStateFlow<SyncTrigger?>(null)
+
+    fun attachSyncTrigger(trigger: SyncTrigger?) {
+        syncTriggerRef.value = trigger
+    }
+
+    /** Sync with every reachable paired peer now. Returns `sync_disabled` when no sync is attached. */
+    suspend fun syncNow(reason: String): SyncNowReport =
+        syncTriggerRef.value?.syncNow(reason) ?: SyncNowReport.disabled(reason)
+
+    /** Called by the transport after remote events were applied: refresh UI + index new items. */
+    fun onRemoteEventsApplied() {
+        refreshState()
+        if (retrieval != null) scheduleIndexing()
+    }
+
+    private fun onLocalAppendForSync() {
+        syncTriggerRef.value?.onLocalWrite(clockNowMs())
+    }
+    // ---- end in-app sync ----
 
     // ---- Plan tab (Slice 5b, Flow E) ----
 
@@ -1136,6 +1164,7 @@ class VaultFlowRuntime(
             reflexTrainer = if (w.reflexTrainer === NotInstalledReflexTrainer) RuntimeNightReflexTrainer() else w.reflexTrainer,
             brainSession = w.brainSession,
             autoWindow = w.autoWindow,
+            syncNow = w.syncNow ?: { reason -> syncNow(reason) }, // Slice 7b (in-app sync block)
         )
     }
 

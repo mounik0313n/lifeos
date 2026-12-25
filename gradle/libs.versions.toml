@@ -17,6 +17,8 @@ kotlincrypto-sha2 = "0.8.0"
 kotest = "6.3.0"
 bouncycastle = "1.87"
 jna = "5.19.1"
+# Slice 7b: QR rendering for Desk pairing (pure Java core only; no ML Kit / Play services).
+zxing = "3.5.4"
 
 [libraries]
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "androidx-activity" }
@@ -44,6 +46,7 @@ kotest-property = { module = "io.kotest:kotest-property", version.ref = "kotest"
 bouncycastle-bcprov = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bouncycastle" }
 jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
 jna-platform = { module = "net.java.dev.jna:jna-platform", version.ref = "jna" }
+zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 
 [plugins]
 androidApplication = { id = "com.android.application", version.ref = "agp" }

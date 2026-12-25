@@ -44,7 +44,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  * `vault` real EmbeddingGemma indexing + hybrid retrieval eval + Reflex calibration (Slice 9a, VaultSelfTest.kt;
  * `--with-chat` also loads the chat model to measure VRAM side by side) ·
  * `night` real Night Mind run + backup + restore drill (Slice 9b, NightSelfTest.kt) ·
- * `voice` routing + real SAPI TTS + pinned whisper files; with files: SAPI→WAV→whisper latency/RTF + voice E2E (Slice 10).
+ * `voice` routing + real SAPI TTS + pinned whisper files; with files: SAPI→WAV→whisper latency/RTF + voice E2E (Slice 10) ·
+ * `sync` real two-process Desk<->Desk sync over Noise/TCP on 127.0.0.1 (Slice 7b, sync/SyncSelfTest.kt).
  */
 internal object DeskSelfTest {
     fun run(args: Array<String>): Int {
@@ -65,6 +66,9 @@ internal object DeskSelfTest {
             1
         }
         if (phase == 7) return probePhase7()
+        // Slice 7b: two-process LAN-sync selftest (loopback mode; sync-a / sync-b sub-profiles).
+        if (phaseIdx >= 0 && args.getOrNull(phaseIdx + 1) == "sync") return com.vaultflow.desk.sync.SyncSelfTest.runParent(profileDir)
+        if (phaseIdx >= 0 && args.getOrNull(phaseIdx + 1) == "sync-peer") return com.vaultflow.desk.sync.SyncSelfTest.runPeer(profileDir)
         val dbFile = File(profileDir, "vaultflow.db")
         val nodeId = DeskProfile.loadOrCreateNodeId(profileDir)
         val factory = DesktopDbFactory(baseDir = profileDir)

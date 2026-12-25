@@ -77,6 +77,8 @@ class EventStore(
     private val clockNowMs: () -> Long,
     private val upcasters: UpcasterRegistry = UpcasterRegistry(),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    /** Slice 7b: called after a local append committed at least one event (sync write trigger). */
+    private val onLocalAppend: (() -> Unit)? = null,
 ) {
     private val queries = database.vaultFlowQueries
     val projector = Projector(
@@ -97,6 +99,7 @@ class EventStore(
                     results.add(appendSingleInTx(cmd, actor, sagaId))
                 }
             }
+            if (onLocalAppend != null && results.any { it is AppendOutcome.Applied }) runCatching { onLocalAppend.invoke() }
             results
         }
     }
