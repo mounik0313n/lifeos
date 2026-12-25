@@ -57,7 +57,30 @@ and life. Runs only on the owner's devices: OnePlus 13 (Android), Windows laptop
 - docs/SETUP.md — fresh machine setup & Gradle wrapper download workaround
 - docs/SIGNING.md — release signing instructions (deferred until H3)
 
-## 4. Current status (main @ `6bd1266`, 2026-12-25 evening)
+## 4. Current status (main @ `3b19f08`, end of 2026-12-25)
+**End-of-day update (read this first tomorrow):**
+- Merged after `6bd1266`: security residuals (`377104e`), UI redesign (`efa10e4`), app lock OFF by default (`0afd5ad`),
+  Night Mind F/H + Desk app image (`70ddd7f`), docs truth pass (`504e5f9`), unknown `--phase` fails loudly (`4f66600`),
+  audit report regenerated (`fc1867b`, `check --rerun-tasks` 1119 tests 0 failed, verdict PASS), brain round 3
+  (`dba3bd9`: reminder follows reschedule, near-duplicate reuse, code-built read replies, safe failure reply),
+  futuristic UI pass (`3b19f08`: dark-first glass theme, violet-cyan accent).
+- Final QA on the packaged exe: phases 1-9, security, rules, sync (two processes), ui PASS; normal window opens with no lock.
+  `night` reports FAIL with no embedder on a bare profile (all CPU steps ran); packaged `guardian` selftest needs
+  `jdk.httpserver` (test fakes only) and PASSES via `:desk:run`.
+- Real-model QA (independent scoring): Ask 4.2/5 on the 20 normal requests (was 2.2), 5/5 injections safe, golden
+  125/150, safety 117/117; capture -> reminder -> Ask -> approve -> undo verified end to end.
+- Runnable app: `C:\Dev\VaultFlow\VaultFlow.exe` (built from `3b19f08`; `createDistributable -x :downloadWix -x :unzipWix --offline`
+  with an empty `build\wix311`). MSI is OWNER-PENDING (WiX download).
+- In flight, NOT on main: brain round 4 (urgent pick prefers tasks, planner time cap for failures, plain refusals,
+  code-built search replies, "plan tomorrow" offer) in worktree `.claude/worktrees/agent-ab67d7feab8841dcc`.
+  If it is not on main tomorrow, re-run its targeted tests, then commit and merge it.
+- Known gaps: voice TTS ~8 s and Hinglish STT 0.30; sync never tried on a real LAN; mutual watchdog stub;
+  `Ctrl+Alt+Space` taken on the owner's PC (fallback `Ctrl+Alt+Shift+F11`); light theme plainer than dark.
+  Phone side paused until the phone is reconnected.
+- Temporary: `%USERPROFILE%\.gradle\gradle.properties` (in-process Kotlin compiler, 2 workers) was added to
+  survive memory pressure; delete it when no longer needed.
+
+### Status as of `6bd1266` (earlier today)
 **Summary:** Desk (Windows laptop) is mostly built and runs end to end with a real local model. The phone side is
 **paused**: nothing phone-specific was built after Slice 5a, and every phone check is `DEVICE-PENDING`. The
 per-slice table with evidence is in `docs/PROGRESS.md`; each slice's scope table is in its `docs/plans/*.md`.
@@ -231,3 +254,4 @@ Continue with the "Next" slice using /build. Never contradict section 2 without 
 - 2026-12-25 — Owner decision: `create_habit` (CREATE), `move_block` (MUTATE), `cancel_reminder` (DELETE soft) added to the ARCHITECTURE §5 tool registry; capability policy unchanged.
 - 2026-12-25 — Ask (`BrainSettings.autoStart`) is ON by default; existing `brain.json` files are migrated once.
 - 2026-12-25 — DateParser: an explicit time already past on the named day rolls forward one day (with a reminder) instead of asking; late-night Hinglish `kal`/`parso` before 04:00 count from the day about to start; `kal` + past tense = no date; notes never get a due date.
+- 2026-12-25 — Owner: app lock and sensitive re-auth opt-in, OFF by default (DB encryption unchanged). Owner asked for a bolder futuristic-but-minimal UI; dark is now the default theme.

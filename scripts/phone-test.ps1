@@ -121,7 +121,17 @@ function Broadcast-Debug($Action) {
 function Get-RemindersDump {
     adb logcat -c | Out-Null
     Broadcast-Debug "com.vaultflow.core.debug.DUMP_REMINDERS"
-    $log = (adb logcat -d -s VF_DEBUG:I) -join "`n"
+    # The dump is asynchronous (the receiver queries the DB off the main thread). Reading logcat
+    # immediately raced it and made reminders look MISSING / not cancelled. Wait (<= 5 s) until the
+    # receiver's REMINDER_COUNT=N line and all N REMINDER rows are in the log.
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $log = ""
+    while ($sw.ElapsedMilliseconds -lt 5000) {
+        $log = (adb logcat -d -s VF_DEBUG:I) -join "`n"
+        $cm = [regex]::Match($log, 'REMINDER_COUNT=(\d+)')
+        if ($cm.Success -and ([regex]::Matches($log, 'REMINDER id=').Count -ge [int]$cm.Groups[1].Value)) { break }
+        Start-Sleep -Milliseconds 150
+    }
     $list = @()
     $pattern = 'REMINDER id=([^\s]+) reqCode=(\d+) fireAt=(\d+) ist="([^"]+)" itemId=([^\s]+) affinity=([^\s]+) cancelled=(\d+) rrule=([^\s]+) fired=(\d+)'
     foreach ($m in [regex]::Matches($log, $pattern)) {
@@ -402,16 +412,23 @@ try {
         $expectUtc = [datetime]::SpecifyKind($expectIst.AddHours(-5.5), [DateTimeKind]::Utc)
         $expectUtcMs = ([datetimeoffset]$expectUtc).ToUnixTimeMilliseconds()
         Submit-CaptureText $spec.Text
-        Start-Sleep -Milliseconds 400
-        $after = Get-RemindersDump
-        $newRem = $after | Where-Object { $beforeIds -notcontains $_.Id -and $_.Cancelled -eq 0 } | Select-Object -First 1
+        # Poll (up to 5 s) instead of one fixed 400 ms look, and report how long the reminder took to
+        # appear, so a slow write shows up as a measured delay rather than an ambiguous MISSING.
+        $pollSw = [System.Diagnostics.Stopwatch]::StartNew()
+        $newRem = $null
+        while ($null -eq $newRem -and $pollSw.ElapsedMilliseconds -lt 5000) {
+            Start-Sleep -Milliseconds 250
+            $after = Get-RemindersDump
+            $newRem = $after | Where-Object { $beforeIds -notcontains $_.Id -and $_.Cancelled -eq 0 } | Select-Object -First 1
+        }
+        $appearMs = $pollSw.ElapsedMilliseconds
         if ($null -eq $newRem) {
-            $e2eDetails += "'$($spec.Text)': exp=$($expectIst.ToString('dd/MM HH:mm')) act=MISSING"
+            $e2eDetails += "'$($spec.Text)': exp=$($expectIst.ToString('dd/MM HH:mm')) act=MISSING after ${appearMs}ms"
         } else {
             Track-Reminder $newRem
             $diffSec = [math]::Abs(($newRem.FireAt - $expectUtcMs) / 1000.0)
             if ($diffSec -le $spec.TolSec) { $e2eMatched++ }
-            $e2eDetails += "'$($spec.Text)': exp=$($expectIst.ToString('dd/MM HH:mm')) act=$($newRem.Ist) diff=$([math]::Round($diffSec))s"
+            $e2eDetails += "'$($spec.Text)': exp=$($expectIst.ToString('dd/MM HH:mm')) act=$($newRem.Ist) diff=$([math]::Round($diffSec))s seen_after=${appearMs}ms"
         }
     }
     Add-Result "Reminder DateParser E2E (4/4)" ($(if ($e2eMatched -eq 4) { "PASS" } else { "FAIL" })) "$e2eMatched/4 | $($e2eDetails -join '; ')"
