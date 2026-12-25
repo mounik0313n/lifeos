@@ -7,6 +7,4 @@
 DayPlanner # Temporary: will be wired into VaultFlowRuntime & PlanTab when completing Slice 5b.
 WorkSensor # Temporary: will be wired into Desk composition root when completing Slice 6.
 SyncSession # Temporary: will be wired into androidCore & Desk composition roots when completing Slice 7.
-PlannerContextBuilder # Temporary: will be wired into VaultFlowRuntime/Interpreter when completing Slice 8b.
-StaticPlanChecker # Temporary: will be wired into Interpreter & VaultFlowRuntime when completing Slice 8b.
-CapabilityPolicy # Temporary: will be wired into Interpreter & VaultFlowRuntime when completing Slice 8b.
+FakePlanner # Test and offline fallback boundary fake used until real LlmExecutor wiring in Slice 8a/8c.

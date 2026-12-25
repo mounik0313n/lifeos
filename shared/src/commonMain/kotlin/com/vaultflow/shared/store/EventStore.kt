@@ -1,6 +1,9 @@
 package com.vaultflow.shared.store
 
+import com.vaultflow.shared.events.ActionDecidedPayload
+import com.vaultflow.shared.events.ActionQueuedPayload
 import com.vaultflow.shared.events.ActionRejectedPayload
+import com.vaultflow.shared.events.AgentRunRecordedPayload
 import com.vaultflow.shared.events.CaptureReceivedPayload
 import com.vaultflow.shared.events.ChainVerificationResult
 import com.vaultflow.shared.events.Event
@@ -337,6 +340,53 @@ class EventStore(
                 sagaId = sagaId,
                 payload = SyncAckedPayload(cmd.peerNode, cmd.maxHlc, cmd.maxSeq),
             )
+            is Command.QueueAction -> writeEvent(
+                nowMs = nowMs,
+                entity = ENTITY_ACTION,
+                entityId = cmd.actionId,
+                actor = actor,
+                caps = cmd.caps,
+                undoOf = null,
+                sagaId = sagaId,
+                payload = ActionQueuedPayload(
+                    runId = cmd.runId,
+                    planStep = cmd.planStep,
+                    tool = cmd.tool,
+                    argsJson = cmd.argsJson,
+                    diff = cmd.diff,
+                    risk = cmd.risk,
+                    expiresAt = cmd.expiresAt,
+                ),
+            )
+            is Command.DecideAction -> writeEvent(
+                nowMs = nowMs,
+                entity = ENTITY_ACTION,
+                entityId = cmd.actionId,
+                actor = actor,
+                caps = cmd.caps,
+                undoOf = null,
+                sagaId = sagaId,
+                payload = ActionDecidedPayload(cmd.actionId.value, cmd.status),
+            )
+            is Command.RecordAgentRun -> writeEvent(
+                nowMs = nowMs,
+                entity = ENTITY_AGENT_RUN,
+                entityId = cmd.runId,
+                actor = actor,
+                caps = cmd.caps,
+                undoOf = null,
+                sagaId = sagaId,
+                payload = AgentRunRecordedPayload(
+                    skill = cmd.skill,
+                    skillVer = cmd.skillVer,
+                    model = cmd.model,
+                    inputHash = cmd.inputHash,
+                    planJson = cmd.planJson,
+                    traceJson = cmd.traceJson,
+                    outcome = cmd.outcome,
+                    latencyMs = cmd.latencyMs,
+                ),
+            )
             is Command.Undo -> appendUndoInTx(cmd.targetEventId, actor, sagaId, nowMs)
         }
     }
@@ -568,6 +618,7 @@ class EventStore(
         const val ENTITY_REMINDER = "reminder"
         const val ENTITY_CAPTURE = "capture"
         const val ENTITY_ACTION = "action"
+        const val ENTITY_AGENT_RUN = "agent_run"
         const val ENTITY_SYNC = "sync"
     }
 }

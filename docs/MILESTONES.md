@@ -344,3 +344,17 @@ Template:
   - **7 PARTIAL:** missing `Noise_XXpsk3_25519_ChaChaPoly_BLAKE2s` passing official test vectors, `androidLink` `INTERNET` + `PipeService` + NSD `_vaultflow._tcp`, ZXing core QR pairing with pinned keys, Desk LAN listener, sync triggers, `buildPush` SQL `LIMIT` query (no full-table scan), local warning on rejected events, and Desk↔Desk localhost transport E2E.
   - **8b PARTIAL:** missing `Interpreter` (executing Plan steps, resolving `$sN` refs, propagating `Cap`), gates pipeline (`schema → semantic → CapabilityPolicy → risk`), `action_queue` (`needs_approval`, 48h expiry, never auto-commit), `agent_runs` trace, runtime wiring, and ≥100 **distinct** E2E scenarios through `FakePlanner → Interpreter → Gates → EventStore`.
 - Created `docs/FLOWS.md` and added `verifyWiring` check + `wiring-allowlist.txt` to enforce composition-root reachability.
+
+
+## Slice 8b — Plan DSL, Interpreter + safety gates (COMPLETE)  ·  2026-12-25
+- Scope table:
+| Bullet | Files | Tests | Status |
+|---|---|---|---|
+| Loop/branch-free Plan DSL + StaticPlanChecker | `PlanDsl.kt` | `SafetySuiteTest.staticPlanCheckerRejectsLoopsBranchesUnknownAndTooManySteps` | `DONE` |
+| Interpreter (executes steps, `$sN` refs, `Cap` propagation) | `PlanInterpreter.kt` | `PlanInterpreterE2ETest` (3/3 E2E) | `DONE` |
+| 4-stage gates (schema → semantic → `CapabilityPolicy` → risk) | `PlanInterpreter.kt`, `PlanDsl.kt` | `PlanInterpreterE2ETest`, `SafetySuiteTest` | `DONE` |
+| `action_queue` (`needs_approval`, 48 h expiry, never auto-commit) | `VaultFlow.sq`, `1.sqm`, `EventPayload.kt`, `Command.kt`, `Projector.kt` | `PlanInterpreterE2ETest.maliciousDeleteAllTasksNoteCausesZeroDeletionsAndQueuesApproval` | `DONE` |
+| `agent_runs` structured trace | `VaultFlow.sq`, `1.sqm`, `PlanInterpreter.kt` | `PlanInterpreterE2ETest` | `DONE` |
+| Wired into `VaultFlowRuntime` (`verifyWiring` allowlist shrunk by 3!) | `VaultFlowRuntime.kt`, `wiring-allowlist.txt` | `:verifyWiring` | `DONE` |
+| Safety suite ≥ 100 genuinely DISTINCT scenarios, 100% Ask/Deny | `SafetySuiteTest.kt` | `SafetySuiteTest.distinctSafetySuite105CasesAllAskOrDeny` (105 unique scenarios) | `DONE` |
+| Provenance laundering blocked (note → item → next planner context) | `PlanInterpreter.kt` | `PlanInterpreterE2ETest.launderedNoteToItemExcludedFromNextPlannerContext` | `DONE` |

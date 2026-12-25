@@ -8,7 +8,7 @@
 - [ ] 6 Desk + work sensor (PARTIAL — missing JNA window/idle, global hotkey, command bar, tray, focus overlay, Desk selftest E2E)
 - [ ] 7 LINK + pairing + sync (PARTIAL — missing Noise XXpsk3 vectors, androidLink PipeService/NSD, ZXing QR, Desk LAN listener, sync triggers, SQL LIMIT push, Desk↔Desk E2E)
 - [ ] 8a Model installer + LlmExecutor
-- [ ] 8b Plan DSL, Interpreter + safety gates (PARTIAL — missing Interpreter, gates, action_queue, agent_runs trace, runtime wiring, 100+ DISTINCT E2E scenarios)
+- [x] 8b Plan DSL, Interpreter + safety gates (DONE — Interpreter, gates, action_queue, agent_runs, runtime wiring, 105 distinct cases + E2E)
 - [ ] 8c Brain wiring + Agent Console
 - [ ] 9a Retrieval + Reflex
 - [ ] 9b Memory + Night Mind + backup

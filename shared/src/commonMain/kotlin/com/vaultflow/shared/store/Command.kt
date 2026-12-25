@@ -63,6 +63,37 @@ sealed interface Command {
         val caps: List<CapSource> = listOf(CapSource.USER),
     ) : Command
 
+    data class QueueAction(
+        val actionId: Id,
+        val runId: String,
+        val planStep: String,
+        val tool: String,
+        val argsJson: String,
+        val diff: String,
+        val risk: String,
+        val expiresAt: Long,
+        val caps: List<CapSource>,
+    ) : Command
+
+    data class DecideAction(
+        val actionId: Id,
+        val status: String,
+        val caps: List<CapSource> = listOf(CapSource.USER),
+    ) : Command
+
+    data class RecordAgentRun(
+        val runId: Id,
+        val skill: String,
+        val skillVer: String,
+        val model: String,
+        val inputHash: String,
+        val planJson: String,
+        val traceJson: String,
+        val outcome: String,
+        val latencyMs: Long,
+        val caps: List<CapSource> = listOf(CapSource.USER),
+    ) : Command
+
     /** Submits the pure payload inverse() of a prior Undoable event via EventStore.append(). */
     data class Undo(
         val targetEventId: Id,

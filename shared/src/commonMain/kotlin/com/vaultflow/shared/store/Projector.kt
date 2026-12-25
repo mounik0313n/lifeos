@@ -1,5 +1,8 @@
 package com.vaultflow.shared.store
 
+import com.vaultflow.shared.events.ActionDecidedPayload
+import com.vaultflow.shared.events.ActionQueuedPayload
+import com.vaultflow.shared.events.AgentRunRecordedPayload
 import com.vaultflow.shared.events.Event
 import com.vaultflow.shared.events.EventCodec
 import com.vaultflow.shared.events.FieldChange
@@ -82,6 +85,51 @@ class Projector(private val queries: VaultFlowQueries) {
                 id = payload.reminderId,
                 firedAt = payload.firedAt,
             )
+            is ActionQueuedPayload -> queries.upsertActionQueue(
+                id = event.entityId.value,
+                run_id = payload.runId,
+                plan_step = payload.planStep,
+                tool = payload.tool,
+                args = payload.argsJson,
+                caps = EventCodec.encodeCaps(event.caps),
+                diff = payload.diff,
+                risk = payload.risk,
+                status = "needs_approval",
+                created_at = event.hlc.wallMs,
+                decided_at = null,
+                expires_at = payload.expiresAt,
+            )
+            is ActionDecidedPayload -> {
+                val existing = queries.selectActionQueueById(payload.actionId).executeAsOneOrNull()
+                if (existing != null) {
+                    queries.upsertActionQueue(
+                        id = existing.id,
+                        run_id = existing.run_id,
+                        plan_step = existing.plan_step,
+                        tool = existing.tool,
+                        args = existing.args,
+                        caps = existing.caps,
+                        diff = existing.diff,
+                        risk = existing.risk,
+                        status = payload.status,
+                        created_at = existing.created_at,
+                        decided_at = event.hlc.wallMs,
+                        expires_at = existing.expires_at,
+                    )
+                }
+            }
+            is AgentRunRecordedPayload -> queries.insertAgentRun(
+                id = event.entityId.value,
+                skill = payload.skill,
+                skill_ver = payload.skillVer,
+                model = payload.model,
+                input_hash = payload.inputHash,
+                plan = payload.planJson,
+                trace = payload.traceJson,
+                outcome = payload.outcome,
+                latency_ms = payload.latencyMs,
+                at = event.hlc.wallMs,
+            )
             else -> Unit // Irreversible non-projected events (CaptureReceived, ActionRejected, SyncAcked)
         }
     }
@@ -93,6 +141,8 @@ class Projector(private val queries: VaultFlowQueries) {
         queries.deleteAllReminders()
         queries.deleteAllPlanBlocks()
         queries.deleteAllCards()
+        queries.deleteAllActionQueue()
+        queries.deleteAllAgentRuns()
     }
 
     fun getItemFieldValue(itemId: String, field: String): JsonElement? {

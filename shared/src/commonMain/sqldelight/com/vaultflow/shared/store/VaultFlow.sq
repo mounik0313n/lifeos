@@ -76,6 +76,34 @@ CREATE TABLE cards (
     created_at INTEGER NOT NULL
 );
 
+CREATE TABLE action_queue (
+    id TEXT PRIMARY KEY NOT NULL,
+    run_id TEXT NOT NULL,
+    plan_step TEXT NOT NULL,
+    tool TEXT NOT NULL,
+    args TEXT NOT NULL,
+    caps TEXT NOT NULL,
+    diff TEXT NOT NULL,
+    risk TEXT NOT NULL,
+    status TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    decided_at INTEGER,
+    expires_at INTEGER NOT NULL
+);
+
+CREATE TABLE agent_runs (
+    id TEXT PRIMARY KEY NOT NULL,
+    skill TEXT NOT NULL,
+    skill_ver TEXT NOT NULL,
+    model TEXT NOT NULL,
+    input_hash TEXT NOT NULL,
+    plan TEXT NOT NULL,
+    trace TEXT NOT NULL,
+    outcome TEXT NOT NULL,
+    latency_ms INTEGER NOT NULL,
+    at INTEGER NOT NULL
+);
+
 -- DEVICE-LOCAL TABLES (NOT event-sourced, NOT synced, NOT wiped by rebuildProjections())
 CREATE TABLE local_alarm_registry (
     reminder_id TEXT PRIMARY KEY NOT NULL,
@@ -329,3 +357,31 @@ SELECT * FROM local_alarm_registry ORDER BY reminder_id ASC;
 
 deleteLocalAlarmById:
 DELETE FROM local_alarm_registry WHERE reminder_id = ?;
+
+-- QUERIES: action_queue
+upsertActionQueue:
+INSERT OR REPLACE INTO action_queue(id, run_id, plan_step, tool, args, caps, diff, risk, status, created_at, decided_at, expires_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+selectActionQueueById:
+SELECT * FROM action_queue WHERE id = ?;
+
+selectPendingActions:
+SELECT * FROM action_queue WHERE status = 'needs_approval' ORDER BY created_at ASC, id ASC;
+
+selectAllActions:
+SELECT * FROM action_queue ORDER BY created_at ASC, id ASC;
+
+deleteAllActionQueue:
+DELETE FROM action_queue;
+
+-- QUERIES: agent_runs
+insertAgentRun:
+INSERT OR REPLACE INTO agent_runs(id, skill, skill_ver, model, input_hash, plan, trace, outcome, latency_ms, at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+selectAllAgentRuns:
+SELECT * FROM agent_runs ORDER BY at DESC, id ASC;
+
+deleteAllAgentRuns:
+DELETE FROM agent_runs;

@@ -529,20 +529,38 @@ abstract class VerifyWiringTask : DefaultTask() {
             }
         }
 
-        val unwired = mutableListOf<String>()
-        sharedRoot.walkTopDown()
-            .filter { it.isFile && it.extension == "kt" }
-            .forEach { file ->
-                val rel = file.relativeTo(sharedRoot).invariantSeparatorsPath
-                file.readLines(Charsets.UTF_8).forEach { line ->
-                    val m = declRegex.find(line) ?: return@forEach
-                    val className = m.groupValues[1]
-                    if (className in allowlist) return@forEach
-                    if (!Regex("""\b$className\b""").containsMatchIn(consumerCorpus)) {
-                        unwired.add("$className ($rel)")
-                    }
+        val sharedFiles = sharedRoot.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
+        val declToSource = mutableMapOf<String, String>()
+        val declToRel = mutableMapOf<String, String>()
+        for (file in sharedFiles) {
+            val rel = file.relativeTo(sharedRoot).invariantSeparatorsPath
+            val text = file.readText(Charsets.UTF_8)
+            file.readLines(Charsets.UTF_8).forEach { line ->
+                val m = declRegex.find(line) ?: return@forEach
+                val className = m.groupValues[1]
+                declToSource[className] = text
+                declToRel[className] = rel
+            }
+        }
+
+        // BFS transitive reachability from composition roots (androidCore, androidLink, desk, VaultFlowRuntime).
+        val reachable = mutableSetOf<String>()
+        val frontier = ArrayDeque<String>()
+        frontier.add(consumerCorpus)
+        while (frontier.isNotEmpty()) {
+            val text = frontier.removeFirst()
+            for ((name, source) in declToSource) {
+                if (name !in reachable && Regex("""\b$name\b""").containsMatchIn(text)) {
+                    reachable.add(name)
+                    frontier.add(source)
                 }
             }
+        }
+
+        val unwired = declToRel.keys
+            .filter { it !in reachable && it !in allowlist }
+            .sorted()
+            .map { "$it (${declToRel.getValue(it)})" }
 
         if (unwired.isNotEmpty()) {
             throw GradleException(

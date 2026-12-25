@@ -1,5 +1,9 @@
 package com.vaultflow.shared.store
 
+import com.vaultflow.shared.brain.AgentRunResult
+import com.vaultflow.shared.brain.PlanInterpreter
+import com.vaultflow.shared.brain.Planner
+import com.vaultflow.shared.brain.Reader
 import com.vaultflow.shared.capture.CaptureHandler
 import com.vaultflow.shared.capture.DateParser
 import com.vaultflow.shared.events.EventCodec
@@ -79,6 +83,7 @@ class VaultFlowRuntime(
     private val inFlightCaptures = mutableMapOf<String, CompletableDeferred<Id?>>()
     private var readyState: DbState.Ready? = null
     private var captureHandler: CaptureHandler? = null
+    private var planInterpreter: PlanInterpreter? = null
     private var started = false
     private var flushing = false
 
@@ -111,10 +116,17 @@ class VaultFlowRuntime(
                     clockNowMs = clockNowMs,
                     deviceAffinity = deviceAffinity,
                 )
+                val interp = PlanInterpreter(
+                    database = db,
+                    eventStore = store,
+                    clockNowMs = clockNowMs,
+                    deviceAffinity = deviceAffinity,
+                )
                 val r = DbState.Ready(db, store)
                 stateMutex.withLock {
                     readyState = r
                     captureHandler = handler
+                    planInterpreter = interp
                 }
                 _dbState.value = r
                 readyDeferred.complete(r)
@@ -317,6 +329,24 @@ class VaultFlowRuntime(
         )
         refreshStateAwait()
         true
+    }
+
+    suspend fun runAgentRequest(
+        request: String,
+        planner: Planner,
+        reader: Reader,
+    ): AgentRunResult {
+        awaitReady()
+        val interp = stateMutex.withLock { checkNotNull(planInterpreter) }
+        val result = interp.run(request, planner, reader)
+        refreshStateAwait()
+        return result
+    }
+
+    suspend fun expireStaleApprovals(): Int {
+        awaitReady()
+        val interp = stateMutex.withLock { checkNotNull(planInterpreter) }
+        return interp.expireStaleActions()
     }
 
     fun dismissCard(cardId: String) {

@@ -1,6 +1,9 @@
 package com.vaultflow.shared
 
+import com.vaultflow.shared.events.ActionDecidedPayload
+import com.vaultflow.shared.events.ActionQueuedPayload
 import com.vaultflow.shared.events.ActionRejectedPayload
+import com.vaultflow.shared.events.AgentRunRecordedPayload
 import com.vaultflow.shared.events.CaptureReceivedPayload
 import com.vaultflow.shared.events.EventCodec
 import com.vaultflow.shared.events.EventPayload
@@ -34,6 +37,9 @@ class EventCodecTest {
         ReminderFiredPayload(reminderId = "rem-1", firedAt = 1_798_000_000_500L),
         ActionRejectedPayload(actionId = "act-1", reason = "policy_denied"),
         SyncAckedPayload(peerNode = "desk01", maxHlc = "001798000000000-00000-desk01", maxSeq = 7L),
+        ActionQueuedPayload(runId = "run-1", planStep = "s2", tool = "archive_item", argsJson = "{}", diff = "archive", risk = "HIGH", expiresAt = 1_798_172_800_000L),
+        ActionDecidedPayload(actionId = "act-1", status = "expired"),
+        AgentRunRecordedPayload(skill = "general", skillVer = "1", model = "fake", inputHash = "abc", planJson = "{}", traceJson = "[]", outcome = "queued", latencyMs = 12L),
     )
 
     @Test

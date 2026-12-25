@@ -175,3 +175,53 @@ data class SyncAckedPayload(
         const val TYPE_NAME = "sync.acked"
     }
 }
+
+@Serializable
+@SerialName("action.queued")
+data class ActionQueuedPayload(
+    val runId: String,
+    val planStep: String,
+    val tool: String,
+    val argsJson: String,
+    val diff: String,
+    val risk: String,
+    val expiresAt: Long,
+) : IrreversiblePayload {
+    override val typeName: String get() = TYPE_NAME
+
+    companion object {
+        const val TYPE_NAME = "action.queued"
+    }
+}
+
+@Serializable
+@SerialName("action.decided")
+data class ActionDecidedPayload(
+    val actionId: String,
+    val status: String, // "approved" | "rejected" | "expired"
+) : IrreversiblePayload {
+    override val typeName: String get() = TYPE_NAME
+
+    companion object {
+        const val TYPE_NAME = "action.decided"
+    }
+}
+
+@Serializable
+@SerialName("agent.run_recorded")
+data class AgentRunRecordedPayload(
+    val skill: String,
+    val skillVer: String,
+    val model: String,
+    val inputHash: String,
+    val planJson: String,
+    val traceJson: String,
+    val outcome: String,
+    val latencyMs: Long,
+) : IrreversiblePayload {
+    override val typeName: String get() = TYPE_NAME
+
+    companion object {
+        const val TYPE_NAME = "agent.run_recorded"
+    }
+}
