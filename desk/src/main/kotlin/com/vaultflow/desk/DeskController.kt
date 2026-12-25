@@ -58,6 +58,8 @@ internal class DeskController(
     private val notices: DeskNotices,
     private val scope: CoroutineScope,
     private val clockNowMs: () -> Long,
+    /** Slice 10 Desk voice (null in selftests that do not need it). */
+    private val voice: DeskVoice? = null,
 ) {
     val focus = FocusSession(clockNowMs)
 
@@ -81,6 +83,7 @@ internal class DeskController(
         startFocus = { beginFocus(it) },
         askBridge = { q -> askReply(runtime.runAgentRequest(q)) }, // Slice 8a+8c brain (assistant skill)
         onBlockDone = { blockId -> if (focus.activeBlockId == blockId) focus.stop() },
+        voiceBridge = voice?.let { v -> { v.startToggle() } }, // Slice 10: `/voice`
     )
 
     /** Command-bar text for an `/ask` run: the companion reply, or what the brain did / why it could not. */
@@ -238,7 +241,11 @@ internal class DeskController(
         hotkey?.stop()
         hotkey = null
         val spec = HotkeyParser.parse(settings.settings.hotkey) ?: return
-        val hk = GlobalHotkey(spec) { openCommandBar() }
+        // Tap = open the bar; hold = push-to-talk (Slice 10; DeskVoice polls the key state).
+        val hk = GlobalHotkey(spec) {
+            openCommandBar()
+            voice?.onHotkeyPressed(spec.virtualKey)
+        }
         val ok = hk.start()
         hotkey = if (ok) hk else null
         _state.value = _state.value.copy(hotkeyRegistered = ok)

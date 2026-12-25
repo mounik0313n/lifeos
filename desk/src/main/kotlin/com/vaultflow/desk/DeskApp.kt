@@ -1,5 +1,8 @@
 package com.vaultflow.desk
 
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,6 +20,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.ApplicationScope
@@ -26,7 +31,7 @@ import com.vaultflow.shared.store.VaultFlowRuntime
 import com.vaultflow.shared.ui.VaultFlowApp
 import com.vaultflow.shared.ui.VaultFlowIntentHandler
 
-private enum class DeskTab { APP, WORK }
+private enum class DeskTab { APP, WORK, VOICE }
 
 /**
  * Desk UI shell: main window (shared VaultFlowApp + Desk-only Work tab), tray, hotkey command bar
@@ -37,6 +42,7 @@ internal fun ApplicationScope.DeskApp(
     runtime: VaultFlowRuntime,
     controller: DeskController,
     notices: DeskNotices,
+    voice: DeskVoice?,
     onQuit: () -> Unit,
 ) {
     var mainVisible by remember { mutableStateOf(true) }
@@ -58,7 +64,7 @@ internal fun ApplicationScope.DeskApp(
     val trayAvailable = remember { isTraySupported }
 
     if (trayAvailable) {
-        DeskTray(controller, notices, onOpen = { mainVisible = true }, onQuit = onQuit)
+        DeskTray(controller, notices, voice, onOpen = { mainVisible = true }, onQuit = onQuit)
     }
 
     Window(
@@ -83,16 +89,31 @@ internal fun ApplicationScope.DeskApp(
                             Text("Work", fontWeight = if (tab == DeskTab.WORK) FontWeight.Bold else FontWeight.Normal)
                         }
                         TextButton(onClick = { controller.openCommandBar() }) { Text("Command bar") }
+                        if (voice != null) {
+                            TextButton(onClick = { tab = DeskTab.VOICE }) {
+                                Text("Voice", fontWeight = if (tab == DeskTab.VOICE) FontWeight.Bold else FontWeight.Normal)
+                            }
+                            // Slice 10: mic on the Now/app screen. Opens the bar so the recording indicator is visible.
+                            Box(Modifier.padding(start = 8.dp, top = 4.dp)) {
+                                MicButton(voice, Modifier.pointerInput(Unit) {
+                                    awaitEachGesture {
+                                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                        controller.openCommandBar()
+                                    }
+                                })
+                            }
+                        }
                     }
                 }
             }
             when (tab) {
                 DeskTab.APP -> VaultFlowApp(state = state, onIntent = { intentHandler.handle(it) })
                 DeskTab.WORK -> MaterialTheme { Surface { WorkPanel(controller) } }
+                DeskTab.VOICE -> if (voice != null) VoiceTab(voice)
             }
         }
     }
 
-    if (barOpen) CommandBarWindow(controller, notices)
+    if (barOpen) CommandBarWindow(controller, notices, voice)
     FocusOverlayWindow(controller.focus, focusState)
 }

@@ -41,6 +41,7 @@ internal fun blockSummary(block: CurrentBlock?, nowMs: Long): String {
 internal fun ApplicationScope.DeskTray(
     controller: DeskController,
     notices: DeskNotices,
+    voice: DeskVoice?,
     onOpen: () -> Unit,
     onQuit: () -> Unit,
 ) {
@@ -63,11 +64,15 @@ internal fun ApplicationScope.DeskTray(
         }
     }
     val summary = blockSummary(state.currentBlock, now)
+    // Slice 10: voice status in the tooltip (recomposes on voice state / file status changes).
+    val voiceState = voice?.state?.collectAsState()?.value
+    val voiceFiles = voice?.files?.collectAsState()?.value
+    val voiceLine = if (voice != null && (voiceState != null || voiceFiles != null)) " · ${voice.trayStatus()}" else ""
     val nudgeKey = state.lastNudge?.nudgeKey
     Tray(
         icon = VaultFlowTrayIcon,
         state = trayState,
-        tooltip = "VaultFlow · $summary",
+        tooltip = "VaultFlow · $summary$voiceLine",
         onAction = onOpen,
         menu = {
             Item(summary, enabled = false, onClick = {})

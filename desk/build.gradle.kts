@@ -32,7 +32,8 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi)
             // Slice 8a+8c: LlamaCppExecutor uses java.net.http (127.0.0.1 only).
-            modules("java.net.http")
+            // Slice 10: javax.sound (mic) lives in java.desktop (already required by Compose; listed explicitly).
+            modules("java.net.http", "java.desktop")
             packageName = "VaultFlow"
             packageVersion = "0.1.0"
         }

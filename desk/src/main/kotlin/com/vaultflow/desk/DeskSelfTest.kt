@@ -41,7 +41,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  * 8 Desk reminders + work sensor on the real file DB · 9 fresh process: persisted + missed-once ·
  * `brain` real local-model round trip (Slice 8a+8c, BrainSelfTest.kt) ·
  * `vault` real EmbeddingGemma indexing + hybrid retrieval eval + Reflex calibration (Slice 9a, VaultSelfTest.kt;
- * `--with-chat` also loads the chat model to measure VRAM side by side).
+ * `--with-chat` also loads the chat model to measure VRAM side by side) ·
+ * `voice` routing + real SAPI TTS + pinned whisper files; with files: SAPI→WAV→whisper latency/RTF + voice E2E (Slice 10).
  */
 internal object DeskSelfTest {
     fun run(args: Array<String>): Int {
@@ -52,6 +53,7 @@ internal object DeskSelfTest {
                 when (it) {
                     "brain" -> PHASE_BRAIN
                     "vault" -> PHASE_VAULT // Slice 9a
+                    "voice" -> PHASE_VOICE // Slice 10 (VoiceSelfTest.kt)
                     else -> it.toIntOrNull() ?: 1
                 }
             }
@@ -89,6 +91,7 @@ internal object DeskSelfTest {
                 5 -> runBlocking { goalsSelfTestPhase5(db, nodeId) } // Slice 5a (GoalsSelfTest.kt)
                 6 -> goalsSelfTestPhase6(db)
                 PHASE_BRAIN -> runBrainSelfTest(profileDir, db, nodeId) // Slice 8a+8c (BrainSelfTest.kt)
+                PHASE_VOICE -> runVoiceSelfTest(profileDir, db, nodeId) // Slice 10 (VoiceSelfTest.kt)
                 PHASE_VAULT -> runVaultSelfTest(profileDir, db, nodeId, withChat = "--with-chat" in args) // Slice 9a (VaultSelfTest.kt)
                 8 -> runBlocking { deskPhase8(profileDir, nodeId) }
                 9 -> runBlocking { deskPhase9(db, nodeId) }
@@ -107,6 +110,7 @@ internal object DeskSelfTest {
 
     private const val PHASE_BRAIN = 100
     private const val PHASE_VAULT = 101
+    private const val PHASE_VOICE = 102
 
     private fun pass(ok: Boolean) = if (ok) "PASS" else "FAIL"
     private fun code(ok: Boolean) = if (ok) 0 else 1

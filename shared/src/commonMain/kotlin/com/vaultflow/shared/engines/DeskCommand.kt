@@ -12,6 +12,9 @@ sealed interface DeskCommand {
     data object Focus : DeskCommand
     data object Done : DeskCommand
     data class Ask(val text: String) : DeskCommand
+
+    /** Slice 10 (Desk voice): start a toggle-mode voice recording from the bar. */
+    data object Voice : DeskCommand
     data class Unknown(val name: String) : DeskCommand
 }
 
@@ -27,6 +30,7 @@ object DeskCommandParser {
             "focus" -> DeskCommand.Focus
             "done" -> DeskCommand.Done
             "ask" -> DeskCommand.Ask(rest)
+            "voice" -> DeskCommand.Voice
             else -> DeskCommand.Unknown(name)
         }
     }
@@ -51,6 +55,8 @@ class DeskCommandHandler(
     private val startFocus: (FocusTarget) -> Boolean,
     private val askBridge: (suspend (String) -> String)? = null,
     private val onBlockDone: (blockId: String) -> Unit = {},
+    /** Slice 10: starts a voice recording (Desk); null = voice not available on this platform. */
+    private val voiceBridge: (() -> String)? = null,
 ) {
     suspend fun execute(input: String): DeskCommandResult = when (val cmd = DeskCommandParser.parse(input)) {
         DeskCommand.Empty -> DeskCommandResult("Type to capture, or /plan /focus /done /ask", ok = false, close = false)
@@ -92,7 +98,11 @@ class DeskCommandHandler(
                 else -> DeskCommandResult(bridge(cmd.text), ok = true, close = false)
             }
         }
-        is DeskCommand.Unknown -> DeskCommandResult("Unknown command /${cmd.name}. Try /plan /focus /done /ask", ok = false, close = false)
+        DeskCommand.Voice -> {
+            val bridge = voiceBridge
+            if (bridge == null) DeskCommandResult("Voice is not available here.", ok = false, close = false) else DeskCommandResult(bridge(), ok = true, close = false)
+        }
+        is DeskCommand.Unknown -> DeskCommandResult("Unknown command /${cmd.name}. Try /plan /focus /done /ask /voice", ok = false, close = false)
     }
 
     companion object {

@@ -25,6 +25,8 @@ import kotlinx.coroutines.launch
  * passed to the runtime as `brain`; the command bar's `/ask` goes through `runAgentRequest`.
  * Slice 9a: [DeskEmbedderControl] (EmbeddingGemma on a SECOND loopback llama-server, `<profile>/embedder.json`)
  * is passed as `retrieval` for semantic Vault search; without it the Vault falls back to keyword + graph.
+ * Slice 10: [DeskVoice] (whisper.cpp STT as a pinned local subprocess, SAPI TTS via JNA COM, `voice.json`)
+ * feeds voice transcripts into the same capture / `runAgentRequest` paths; hotkey hold = push-to-talk.
  * `--selftest` runs [DeskSelfTest] instead (always with `--profile <temp dir>`).
  * Desk opens no LAN listener in this slice; the only socket is the brain's loopback client.
  */
@@ -67,6 +69,8 @@ fun main(args: Array<String>) {
     }
     appScope.launch { brainControl.initialize() }
     appScope.launch { embedderControl.initialize() }
+    // Slice 10: offline voice (whisper.cpp subprocess + Windows SAPI; <profile>/voice.json).
+    val voice = DeskVoice(profileDir, runtime, appScope, clock).also { it.start() }
     val controller = DeskController(
         runtime = runtime,
         reminders = reminders,
@@ -75,11 +79,13 @@ fun main(args: Array<String>) {
         notices = notices,
         scope = appScope,
         clockNowMs = clock,
+        voice = voice,
     )
     controller.start()
 
     application {
-        DeskApp(runtime, controller, notices, onQuit = {
+        DeskApp(runtime, controller, notices, voice, onQuit = {
+            voice.shutdown()
             controller.shutdown()
             brainControl.shutdown()
             embedderControl.shutdown()
