@@ -1,6 +1,7 @@
 package com.vaultflow.core
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -9,9 +10,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.UserManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import com.vaultflow.shared.engines.DirectBootReconciler
 import com.vaultflow.shared.engines.ReminderEngine
 import com.vaultflow.shared.ui.IstFormatter
 import kotlinx.coroutines.CoroutineScope
@@ -22,20 +25,38 @@ class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val reminderId = intent.getStringExtra(EXTRA_REMINDER_ID) ?: return
         val pending = goAsync()
-        val app = context.applicationContext as VaultFlowApplication
+        val um = context.getSystemService(Context.USER_SERVICE) as UserManager
+        val isUnlocked = um.isUserUnlocked
+        val nowMs = System.currentTimeMillis()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                if (app.ensureUnlockedInit()) {
-                    app.awaitReminderEngine().onFired(reminderId, System.currentTimeMillis())
+                if (isUnlocked) {
+                    val app = context.applicationContext as VaultFlowApplication
+                    if (app.ensureUnlockedInit()) {
+                        app.awaitReminderEngine().onFired(reminderId, nowMs)
+                    }
+                    postNotification(context, reminderId, contentText = "Reminder due")
+                } else {
+                    // Direct-boot locked fire: DB is encrypted/unreadable.
+                    // Record fire in device-protected storage and post a GENERIC notification.
+                    val store = DirectBootAlarmStore(context)
+                    val scheduledAt = store.findById(reminderId)?.fireAtMs
+                    store.recordFire(reminderId, nowMs)
+                    val genericText = if (scheduledAt != null) {
+                        "Due ${IstFormatter.formatShort(scheduledAt)}"
+                    } else {
+                        "Reminder due"
+                    }
+                    postNotification(context, reminderId, contentText = genericText)
+                    Log.i(TAG_REM, "LOCKED_FIRE_RECORDED id=$reminderId")
                 }
-                postNotification(context, reminderId)
             } finally {
                 pending.finish()
             }
         }
     }
 
-    private fun postNotification(context: Context, reminderId: String) {
+    private fun postNotification(context: Context, reminderId: String, contentText: String) {
         if (!hasNotificationPermission(context)) {
             Log.w(TAG_REM, "NOTIF_SKIPPED_NO_PERM id=$reminderId")
             return
@@ -56,9 +77,10 @@ class ReminderReceiver : BroadcastReceiver() {
         val notif = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher)
             .setContentTitle("VaultFlow reminder")
-            .setContentText("Reminder due")
+            .setContentText(contentText)
             .setContentIntent(openPi)
             .setAutoCancel(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .addAction(0, "Done", donePi)
             .addAction(0, "Snooze 10m", snoozePi)
@@ -98,7 +120,9 @@ class ReminderReceiver : BroadcastReceiver() {
                 CHANNEL_ID,
                 "VaultFlow Reminders",
                 NotificationManager.IMPORTANCE_HIGH,
-            )
+            ).apply {
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
             mgr.createNotificationChannel(channel)
         }
 
@@ -124,6 +148,7 @@ class ReminderReceiver : BroadcastReceiver() {
                 .setContentText("Was due $timeLabel")
                 .setContentIntent(openPi)
                 .setAutoCancel(true)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .build()
             mgr.notify(code, notif)
@@ -139,15 +164,28 @@ class ReminderActionReceiver : BroadcastReceiver() {
         mgr.cancel(ReminderEngine.stableRequestCode(reminderId))
 
         val pending = goAsync()
-        val app = context.applicationContext as VaultFlowApplication
+        val um = context.getSystemService(Context.USER_SERVICE) as UserManager
+        val isUnlocked = um.isUserUnlocked
+        val nowMs = System.currentTimeMillis()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                if (app.ensureUnlockedInit()) {
-                    val engine = app.awaitReminderEngine()
-                    when (intent.action) {
-                        ACTION_DONE -> engine.markDone(reminderId)
-                        ACTION_SNOOZE_10M -> engine.snooze10m(reminderId)
+                if (isUnlocked) {
+                    val app = context.applicationContext as VaultFlowApplication
+                    if (app.ensureUnlockedInit()) {
+                        val engine = app.awaitReminderEngine()
+                        when (intent.action) {
+                            ACTION_DONE -> engine.markDone(reminderId)
+                            ACTION_SNOOZE_10M -> engine.snooze10m(reminderId, nowMs)
+                        }
                     }
+                } else {
+                    val token = when (intent.action) {
+                        ACTION_DONE -> DirectBootReconciler.ACTION_DONE
+                        ACTION_SNOOZE_10M -> DirectBootReconciler.ACTION_SNOOZE_10M
+                        else -> return@launch
+                    }
+                    DirectBootAlarmStore(context).recordAction(reminderId, token, nowMs)
+                    Log.i(ReminderReceiver.TAG_REM, "LOCKED_ACTION_QUEUED id=$reminderId action=$token")
                 }
             } finally {
                 pending.finish()
@@ -203,7 +241,7 @@ class SystemEventsReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 if (app.ensureUnlockedInit()) {
-                    app.awaitReminderEngine().rearmAll(System.currentTimeMillis())
+                    app.reconcileAndRearm()
                 }
             } finally {
                 pending.finish()

@@ -349,8 +349,11 @@ try {
 
         Submit-CaptureText "vf survival check in 5 minutes"
         Start-Sleep -Milliseconds 400
-        $survRem = (Get-RemindersDump) | Where-Object { $preRebootIds -notcontains $_.Id -and $_.Cancelled -eq 0 } | Select-Object -First 1
-        Track-Reminder $survRem
+        $preLockedIds = @((Get-RemindersDump) | ForEach-Object { $_.Id })
+        Submit-CaptureText "vf locked fire in 2 minutes"
+        Start-Sleep -Milliseconds 400
+        $lockedRem = (Get-RemindersDump) | Where-Object { $preLockedIds -notcontains $_.Id -and $_.Cancelled -eq 0 } | Select-Object -First 1
+        Track-Reminder $lockedRem
 
         $preMissedIds = @((Get-RemindersDump) | ForEach-Object { $_.Id })
         Submit-CaptureText "vf missed check in 20 seconds"
@@ -366,34 +369,46 @@ try {
             if ($bc -eq "1") { break }
             Start-Sleep -Seconds 2
         }
-        Start-Sleep -Seconds 8
+        Start-Sleep -Seconds 5
 
-        # Path A: LOCKED direct-boot check (device-protected storage re-arm before first unlock)
-        $alarmDumpLocked = (adb shell dumpsys alarm | Select-String $Pkg) -join "`n"
-        $lockedSurvOk = ($null -ne $survRem) -and ($alarmDumpLocked -match "requestCode=$($survRem.ReqCode)|$($survRem.ReqCode)|$($survRem.Id)")
-        Add-Result "Reboot survival (LOCKED direct-boot)" ($(if ($lockedSurvOk) { "PASS" } else { "FAIL" })) ($(if ($null -ne $survRem) { "id=$($survRem.Id) reqCode=$($survRem.ReqCode)" } else { "missing survival reminder" }))
+        # Path A: LOCKED direct-boot FIRING check (generic notification while mKeyguardShowing=true)
+        $lockedStill = Is-KeyguardLocked
+        $lockedNotifOk = $false
+        if ($null -ne $lockedRem) {
+            $fireDeadline = [datetimeoffset]::FromUnixTimeMilliseconds($lockedRem.FireAt + 45000).UtcDateTime
+            while ((Get-Date).ToUniversalTime() -lt $fireDeadline) {
+                $nDump = (adb shell dumpsys notification --noredact | Select-String "VaultFlow reminder") -join "`n"
+                if ($nDump -match "VaultFlow reminder") {
+                    $lockedNotifOk = $true
+                    break
+                }
+                Start-Sleep -Seconds 5
+            }
+        }
+        Add-Result "Reboot LOCKED fire (generic notif)" ($(if ($lockedNotifOk) { "PASS" } else { "FAIL" })) "keyguard=$lockedStill id=$(if ($lockedRem) { $lockedRem.Id } else { 'missing' })"
 
         if (Is-KeyguardLocked) {
-            Write-Host ">>> Please UNLOCK the phone now to test the unlocked BOOT_COMPLETED + missed-reminder path, then press ENTER..." -ForegroundColor Yellow
+            Write-Host ">>> Please UNLOCK the phone now to verify post-unlock reconcile + missed reminder, then press ENTER..." -ForegroundColor Yellow
             Read-Host | Out-Null
             Start-Sleep -Seconds 5
         }
 
-        # Path B: UNLOCKED full DB rearmAll + missed-reminder notification
+        # Path B: UNLOCKED reconcile + missed-reminder notification
         adb shell am broadcast -a android.intent.action.USER_UNLOCKED -p $Pkg | Out-Null
         Start-Sleep -Seconds 8
         $postRems = Get-RemindersDump
-        $alarmDumpUnlocked = (adb shell dumpsys alarm | Select-String $Pkg) -join "`n"
-        $survOk = ($null -ne $survRem) -and ($alarmDumpUnlocked -match "requestCode=$($survRem.ReqCode)|$($survRem.ReqCode)|$($survRem.Id)")
-        Add-Result "Reboot survival (UNLOCKED)" ($(if ($survOk) { "PASS" } else { "FAIL" })) ($(if ($null -ne $survRem) { "id=$($survRem.Id) reqCode=$($survRem.ReqCode)" } else { "missing survival reminder" }))
+
+        $postLocked = if ($null -ne $lockedRem) { $postRems | Where-Object { $_.Id -eq $lockedRem.Id } | Select-Object -First 1 } else { $null }
+        $lockedDupMissed = (adb shell dumpsys notification --noredact | Select-String "Missed VaultFlow reminder") -join "`n"
+        $reconcileOk = ($null -ne $postLocked) -and ($postLocked.Fired -gt 0L)
+        Add-Result "Reboot locked fire reconciled" ($(if ($reconcileOk) { "PASS" } else { "FAIL" })) ($(if ($null -ne $postLocked) { "id=$($lockedRem.Id) fired=$($postLocked.Fired)" } else { "missing locked reminder" }))
 
         $postMissed = if ($null -ne $missedRem) { $postRems | Where-Object { $_.Id -eq $missedRem.Id } | Select-Object -First 1 } else { $null }
-        $missedNotif = (adb shell dumpsys notification --noredact | Select-String "Missed VaultFlow reminder") -join "`n"
-        $missedOk = ($null -ne $postMissed) -and ($postMissed.Fired -gt 0L) -and ($missedNotif -match "Missed VaultFlow reminder")
-        Add-Result "Reboot missed reminder (UNLOCKED)" ($(if ($missedOk) { "PASS" } else { "FAIL" })) ($(if ($null -ne $postMissed) { "id=$($missedRem.Id) fired=$($postMissed.Fired) notif=$($missedNotif -match 'Missed')" } else { "missing missed reminder" }))
+        $missedOk = ($null -ne $postMissed) -and ($postMissed.Fired -gt 0L) -and ($lockedDupMissed -match "Missed VaultFlow reminder")
+        Add-Result "Reboot missed reminder (UNLOCKED)" ($(if ($missedOk) { "PASS" } else { "FAIL" })) ($(if ($null -ne $postMissed) { "id=$($missedRem.Id) fired=$($postMissed.Fired) notif=$($lockedDupMissed -match 'Missed')" } else { "missing missed reminder" }))
     } else {
-        Add-Result "Reboot survival (LOCKED direct-boot)" "SKIP" "-SkipReboot passed"
-        Add-Result "Reboot survival (UNLOCKED)" "SKIP" "-SkipReboot passed"
+        Add-Result "Reboot LOCKED fire (generic notif)" "SKIP" "-SkipReboot passed"
+        Add-Result "Reboot locked fire reconciled" "SKIP" "-SkipReboot passed"
         Add-Result "Reboot missed reminder (UNLOCKED)" "SKIP" "-SkipReboot passed"
     }
 

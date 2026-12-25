@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.os.UserManager
 import androidx.core.content.edit
+import com.vaultflow.shared.engines.DirectBootReconciler
 import com.vaultflow.shared.engines.ReminderEngine
 import com.vaultflow.shared.model.NodeId
 import com.vaultflow.shared.store.AndroidDbFactory
@@ -81,9 +82,30 @@ open class VaultFlowApplication : Application() {
             )
             reminderEngine = engine
             engineDeferred.complete(engine)
-            engine.rearmAll(System.currentTimeMillis())
+            reconcileAndRearm()
         }
         return true
+    }
+
+    suspend fun reconcileAndRearm() {
+        val ready = runtime.awaitReady()
+        val engine = engineDeferred.await()
+        val dps = DirectBootAlarmStore(this)
+        val fires = dps.loadPendingFires()
+        val actions = dps.loadPendingActions()
+        if (fires.isNotEmpty() || actions.isNotEmpty()) {
+            DirectBootReconciler.reconcile(
+                engine = engine,
+                lastFiredLookup = { id ->
+                    ready.database.vaultFlowQueries.selectReminderById(id).executeAsOneOrNull()?.last_fired
+                },
+                fires = fires,
+                actions = actions,
+            )
+            dps.clearPendingFires()
+            dps.clearPendingActions()
+        }
+        engine.rearmAll(System.currentTimeMillis())
     }
 
     suspend fun awaitReminderEngine(): ReminderEngine {

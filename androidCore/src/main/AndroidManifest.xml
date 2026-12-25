@@ -49,10 +49,12 @@
 
         <receiver
             android:name=".ReminderReceiver"
+            android:directBootAware="true"
             android:exported="false" />
 
         <receiver
             android:name=".ReminderActionReceiver"
+            android:directBootAware="true"
             android:exported="false" />
 
         <receiver
