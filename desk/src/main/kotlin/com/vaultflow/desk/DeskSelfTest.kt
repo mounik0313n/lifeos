@@ -39,14 +39,22 @@ import kotlinx.coroutines.withTimeoutOrNull
  * 1/2 capture + reopen · 3/4 plan + lock + reopen (Slice 5b) · 5/6 goals (Slice 5a, GoalsSelfTest.kt) ·
  * 7 real JNA probe + hotkey register/unregister (prints lengths/hashes only, never titles) ·
  * 8 Desk reminders + work sensor on the real file DB · 9 fresh process: persisted + missed-once ·
- * `brain` real local-model round trip (Slice 8a+8c, BrainSelfTest.kt).
+ * `brain` real local-model round trip (Slice 8a+8c, BrainSelfTest.kt) ·
+ * `vault` real EmbeddingGemma indexing + hybrid retrieval eval + Reflex calibration (Slice 9a, VaultSelfTest.kt;
+ * `--with-chat` also loads the chat model to measure VRAM side by side).
  */
 internal object DeskSelfTest {
     fun run(args: Array<String>): Int {
         val profileDir = DeskProfile.resolve(args)
         val phaseIdx = args.indexOf("--phase")
         val phase = if (phaseIdx >= 0 && phaseIdx + 1 < args.size) {
-            args[phaseIdx + 1].let { if (it == "brain") PHASE_BRAIN else it.toIntOrNull() ?: 1 }
+            args[phaseIdx + 1].let {
+                when (it) {
+                    "brain" -> PHASE_BRAIN
+                    "vault" -> PHASE_VAULT // Slice 9a
+                    else -> it.toIntOrNull() ?: 1
+                }
+            }
         } else {
             1
         }
@@ -81,6 +89,7 @@ internal object DeskSelfTest {
                 5 -> runBlocking { goalsSelfTestPhase5(db, nodeId) } // Slice 5a (GoalsSelfTest.kt)
                 6 -> goalsSelfTestPhase6(db)
                 PHASE_BRAIN -> runBrainSelfTest(profileDir, db, nodeId) // Slice 8a+8c (BrainSelfTest.kt)
+                PHASE_VAULT -> runVaultSelfTest(profileDir, db, nodeId, withChat = "--with-chat" in args) // Slice 9a (VaultSelfTest.kt)
                 8 -> runBlocking { deskPhase8(profileDir, nodeId) }
                 9 -> runBlocking { deskPhase9(db, nodeId) }
                 else -> {
@@ -97,6 +106,7 @@ internal object DeskSelfTest {
     }
 
     private const val PHASE_BRAIN = 100
+    private const val PHASE_VAULT = 101
 
     private fun pass(ok: Boolean) = if (ok) "PASS" else "FAIL"
     private fun code(ok: Boolean) = if (ok) 0 else 1

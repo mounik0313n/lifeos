@@ -83,6 +83,7 @@ class VaultFlowIntentHandler(
                 null
             }
             is GoalsIntent -> handleGoalsIntent(runtime, scope, intent) // Slice 5a
+            is VaultIntent -> handleVaultIntent(runtime, scope, intent) // Slice 9a
         }
     }
 

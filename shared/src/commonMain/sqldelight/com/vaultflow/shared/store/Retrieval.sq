@@ -1,0 +1,141 @@
+-- Slice 9a: hybrid retrieval (ARCHITECTURE §12) + Reflex (§13). Migration for existing devices: 6.sqm (schema v6 -> v7).
+--
+-- local_vec_map      DEVICE-LOCAL derived index (spec "vec_map"): float32 LE embeddings of items, keyed by
+--                    (ref_type, ref_id, model) + content_hash of the embedded text. Rebuildable from `items`
+--                    at any time; never event-sourced, never synced, never wiped by rebuildProjections().
+-- local_reflex_heads DEVICE-LOCAL (spec "reflex_heads"): trained weights are a deterministic function of the
+--                    synthetic seed set + labels derived from the event log + this device's feature space.
+-- local_reflex_log   DEVICE-LOCAL inference log (x_hash, head, p, decision). Never raw text.
+-- clarify_cards      SYNCED, event-sourced read model (clarify.requested / clarify.resolved), LWW by HLC.
+
+CREATE TABLE local_vec_map (
+    ref_type TEXT NOT NULL,
+    ref_id TEXT NOT NULL,
+    model TEXT NOT NULL,
+    dims INTEGER NOT NULL,
+    content_hash TEXT NOT NULL,
+    embedding BLOB NOT NULL,
+    indexed_at INTEGER NOT NULL,
+    PRIMARY KEY (ref_type, ref_id, model)
+);
+
+CREATE TABLE local_reflex_heads (
+    name TEXT NOT NULL,
+    feature_space TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    classes TEXT NOT NULL,
+    weights BLOB NOT NULL,
+    temp REAL NOT NULL,
+    tau_auto REAL NOT NULL,
+    tau_ask REAL NOT NULL,
+    metrics TEXT NOT NULL,
+    trained_at INTEGER NOT NULL,
+    PRIMARY KEY (name, feature_space)
+);
+
+CREATE TABLE local_reflex_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    x_hash TEXT NOT NULL,
+    head TEXT NOT NULL,
+    p REAL NOT NULL,
+    decision TEXT NOT NULL,
+    head_version INTEGER NOT NULL,
+    at INTEGER NOT NULL
+);
+
+CREATE TABLE clarify_cards (
+    id TEXT PRIMARY KEY NOT NULL,
+    item_id TEXT NOT NULL DEFAULT '',
+    head TEXT NOT NULL DEFAULT '',
+    question TEXT NOT NULL DEFAULT '',
+    options TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL DEFAULT 'open',
+    choice TEXT,
+    created_at INTEGER NOT NULL DEFAULT 0,
+    field_hlc TEXT NOT NULL DEFAULT '{}'
+);
+
+-- QUERIES: FTS5 (standalone items_fts from VaultFlow.sq), BM25 ascending = best first.
+searchItemsFtsRanked:
+SELECT id, bm25(items_fts) AS score FROM items_fts WHERE items_fts MATCH :query ORDER BY score ASC, id ASC LIMIT :lim;
+
+-- QUERIES: items for retrieval
+selectIndexableItems:
+SELECT id, title, body FROM items WHERE kind != '' AND deleted = 0 ORDER BY updated_at DESC, id ASC;
+
+selectItemsByIds:
+SELECT * FROM items WHERE id IN ? AND kind != '';
+
+selectRecentActiveItems:
+SELECT * FROM items WHERE kind != '' AND deleted = 0 ORDER BY updated_at DESC, id ASC LIMIT ?;
+
+selectActiveItemIdsByProject:
+SELECT id FROM items WHERE project_id = ? AND kind != '' AND deleted = 0 ORDER BY updated_at DESC, id ASC;
+
+selectItemIdsWithActiveReminder:
+SELECT DISTINCT item_id FROM reminders WHERE cancelled = 0 AND item_id IS NOT NULL AND field_hlc LIKE '%"fireAt"%';
+
+-- QUERIES: local_vec_map
+selectVecRowsForModel:
+SELECT ref_id, content_hash, dims, embedding FROM local_vec_map WHERE ref_type = ? AND model = ?;
+
+selectVecHashesForModel:
+SELECT ref_id, content_hash FROM local_vec_map WHERE ref_type = ? AND model = ?;
+
+upsertVec:
+INSERT OR REPLACE INTO local_vec_map(ref_type, ref_id, model, dims, content_hash, embedding, indexed_at)
+VALUES (?, ?, ?, ?, ?, ?, ?);
+
+deleteVec:
+DELETE FROM local_vec_map WHERE ref_type = ? AND ref_id = ? AND model = ?;
+
+countVecForModel:
+SELECT COUNT(*) FROM local_vec_map WHERE ref_type = ? AND model = ?;
+
+-- QUERIES: local_reflex_heads
+upsertReflexHead:
+INSERT OR REPLACE INTO local_reflex_heads(name, feature_space, version, classes, weights, temp, tau_auto, tau_ask, metrics, trained_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+selectReflexHeadsForSpace:
+SELECT * FROM local_reflex_heads WHERE feature_space = ? ORDER BY name ASC;
+
+selectAllReflexHeads:
+SELECT * FROM local_reflex_heads ORDER BY feature_space ASC, name ASC;
+
+-- QUERIES: local_reflex_log
+insertReflexLog:
+INSERT INTO local_reflex_log(x_hash, head, p, decision, head_version, at) VALUES (?, ?, ?, ?, ?, ?);
+
+selectRecentReflexLog:
+SELECT * FROM local_reflex_log ORDER BY id DESC LIMIT ?;
+
+countReflexLog:
+SELECT COUNT(*) FROM local_reflex_log;
+
+-- QUERIES: events for Reflex labels (decoded + upcast in Kotlin)
+selectEventsOfTypes:
+SELECT * FROM events WHERE type IN ? ORDER BY hlc ASC, id ASC;
+
+selectEventByNodeSeq:
+SELECT * FROM events WHERE node = ? AND seq = ?;
+
+-- QUERIES: clarify_cards
+selectClarifyById:
+SELECT * FROM clarify_cards WHERE id = ?;
+
+upsertClarify:
+INSERT OR REPLACE INTO clarify_cards(id, item_id, head, question, options, status, choice, created_at, field_hlc)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+selectOpenClarifyCards:
+SELECT c.* FROM clarify_cards c
+JOIN items i ON i.id = c.item_id
+WHERE c.status = 'open' AND c.field_hlc LIKE '%"req"%' AND i.deleted = 0 AND i.kind != ''
+ORDER BY c.created_at ASC, c.id ASC;
+
+selectAllClarify:
+SELECT * FROM clarify_cards ORDER BY id ASC;
+
+deleteAllClarify:
+DELETE FROM clarify_cards;

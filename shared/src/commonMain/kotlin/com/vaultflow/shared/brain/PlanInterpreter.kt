@@ -6,6 +6,8 @@ import com.vaultflow.shared.model.Actor
 import com.vaultflow.shared.model.CapSource
 import com.vaultflow.shared.model.Id
 import com.vaultflow.shared.model.IstTime
+import com.vaultflow.shared.retrieval.HybridRetriever
+import com.vaultflow.shared.retrieval.RetrievalCaller
 import com.vaultflow.shared.store.AppendOutcome
 import com.vaultflow.shared.store.Command
 import com.vaultflow.shared.store.DayPlanService
@@ -105,6 +107,8 @@ class PlanInterpreter(
     private val eventStore: EventStore,
     private val clockNowMs: () -> Long,
     private val deviceAffinity: String = "phone",
+    /** Slice 9a hybrid retrieval for `search_vault`. Null = legacy keyword scan only. */
+    private val retriever: HybridRetriever? = null,
 ) {
     private val queries = database.vaultFlowQueries
     private val goalsQueries = database.goalsQueries
@@ -363,27 +367,7 @@ class PlanInterpreter(
         args: Map<String, TaggedValue<String>>,
         reader: Reader,
     ): TaggedValue<Map<String, String>> = when (step.tool) {
-        "search_vault" -> {
-            val q = args["query"]?.value.orEmpty().lowercase()
-            val words = q.split(' ', ',').filter { it.length >= 2 }
-            val rows = queries.selectActiveItems().executeAsList()
-            val matches = rows.filter { q.isBlank() || it.title.lowercase().contains(q) || it.body.lowercase().contains(q) }
-                .ifEmpty {
-                    // Fallback: best keyword overlap (LLM queries are often multi-word).
-                    rows.map { r -> r to words.count { w -> "${r.title} ${r.body}".lowercase().contains(w) } }
-                        .filter { it.second > 0 }
-                        .sortedByDescending { it.second }
-                        .map { it.first }
-                }
-            val top = matches.firstOrNull()
-            if (top != null) {
-                val rowCaps = EventCodec.decodeCaps(top.caps).toSet()
-                val text = if (top.body.isNotBlank()) "${top.title}\n${top.body}" else top.title
-                TaggedValue(mapOf("top" to text, "id" to top.id, "title" to top.title), rowCaps)
-            } else {
-                TaggedValue(mapOf("top" to "", "id" to "", "title" to ""), setOf(CapSource.USER))
-            }
-        }
+        "search_vault" -> searchVault(args)
         "get_item" -> {
             val id = args["id"]?.value.orEmpty()
             val row = queries.selectItemById(id).executeAsOneOrNull()
@@ -414,6 +398,52 @@ class PlanInterpreter(
         Effect.CREATE -> if (args.values.any { it.hasUntrusted() }) "MEDIUM" else "LOW"
         Effect.MUTATE, Effect.DELETE -> if (args.values.any { it.hasUntrusted() }) "HIGH" else "MEDIUM"
         Effect.EXTERNAL, Effect.EXTERNAL_LOCAL -> "CRITICAL"
+    }
+
+
+    /**
+     * Slice 9a: hybrid retrieval (FTS5 BM25 + vectors + entity graph, RRF) for the `skill` caller
+     * (normal sensitivity only). The value keeps the top hit's caps (own ∪ graph seeds) merged with the
+     * query's own caps, so anything pulled in by untrusted data stays untrusted. Falls back to the legacy
+     * keyword scan when hybrid finds nothing.
+     */
+    private suspend fun searchVault(args: Map<String, TaggedValue<String>>): TaggedValue<Map<String, String>> {
+        val queryArg = args["query"]
+        val queryCaps = queryArg?.caps.orEmpty()
+        val days = args["days"]?.value?.trim()?.toLongOrNull()?.takeIf { it in 1L..3650L }
+        val r = retriever
+        if (r != null) {
+            val since = days?.let { clockNowMs() - it * DAY_MS }
+            val hit = r.search(queryArg?.value.orEmpty(), RetrievalCaller.skill("search_vault"), sinceMs = since).hits.firstOrNull()
+            if (hit != null) {
+                val text = if (hit.row.body.isNotBlank()) "${hit.row.title}\n${hit.row.body}" else hit.row.title
+                return TaggedValue(mapOf("top" to text, "id" to hit.itemId, "title" to hit.row.title), hit.caps.toSet() + queryCaps)
+            }
+        }
+        val legacy = legacySearch(args)
+        return TaggedValue(legacy.value, legacy.caps + queryCaps)
+    }
+
+    private fun legacySearch(args: Map<String, TaggedValue<String>>): TaggedValue<Map<String, String>> {
+        val q = args["query"]?.value.orEmpty().lowercase()
+        val words = q.split(' ', ',').filter { it.length >= 2 }
+        val rows = queries.selectActiveItems().executeAsList()
+        val matches = rows.filter { q.isBlank() || it.title.lowercase().contains(q) || it.body.lowercase().contains(q) }
+            .ifEmpty {
+                // Fallback: best keyword overlap (LLM queries are often multi-word).
+                rows.map { r -> r to words.count { w -> "${r.title} ${r.body}".lowercase().contains(w) } }
+                    .filter { it.second > 0 }
+                    .sortedByDescending { it.second }
+                    .map { it.first }
+            }
+        val top = matches.firstOrNull()
+        return if (top != null) {
+            val rowCaps = EventCodec.decodeCaps(top.caps).toSet()
+            val text = if (top.body.isNotBlank()) "${top.title}\n${top.body}" else top.title
+            TaggedValue(mapOf("top" to text, "id" to top.id, "title" to top.title), rowCaps)
+        } else {
+            TaggedValue(mapOf("top" to "", "id" to "", "title" to ""), setOf(CapSource.USER))
+        }
     }
 
     private suspend fun recordRun(
@@ -466,5 +496,6 @@ class PlanInterpreter(
 
     companion object {
         const val APPROVAL_EXPIRY_MS: Long = 48L * 60L * 60L * 1000L
+        private const val DAY_MS: Long = 24L * 60L * 60L * 1000L
     }
 }

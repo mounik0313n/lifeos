@@ -106,6 +106,8 @@ fun VaultFlowApp(
                     AskTab(state.ask, onIntent)
                 } else if (state.selectedTab == VaultFlowTab.GOALS) {
                     GoalsTab(state.goals, onIntent) // Slice 5a
+                } else if (state.selectedTab == VaultFlowTab.VAULT) {
+                    VaultTab(state.vault, state.goals.projects, onIntent) // Slice 9a
                 } else if (displayed.isEmpty()) {
                     Text(
                         text = if (state.selectedTab == VaultFlowTab.NOW) {
@@ -184,6 +186,12 @@ private fun HeaderRow(state: VaultFlowUiState, onIntent: (VaultFlowIntent) -> Un
                 Text(
                     text = "Goals",
                     fontWeight = if (state.selectedTab == VaultFlowTab.GOALS) FontWeight.Bold else FontWeight.Normal,
+                )
+            }
+            TextButton(onClick = { onIntent(VaultFlowIntent.SelectTab(VaultFlowTab.VAULT)) }) {
+                Text(
+                    text = "Vault",
+                    fontWeight = if (state.selectedTab == VaultFlowTab.VAULT) FontWeight.Bold else FontWeight.Normal,
                 )
             }
         }

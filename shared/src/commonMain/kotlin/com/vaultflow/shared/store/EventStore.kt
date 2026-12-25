@@ -75,7 +75,7 @@ class EventStore(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
     private val queries = database.vaultFlowQueries
-    val projector = Projector(queries, database.goalsQueries, database.brainQueries, database.workQueries)
+    val projector = Projector(queries, database.goalsQueries, database.brainQueries, database.workQueries, database.retrievalQueries)
     private val writerMutex = Mutex()
 
     suspend fun append(
@@ -464,6 +464,9 @@ class EventStore(
             )
             // Slice 5a: goals / projects / habits / habit check-ins / block progress.
             is GoalsCommand -> writeEvent(nowMs, cmd.entity, cmd.entityId, actor, cmd.caps, null, sagaId, cmd.payload())
+            // Slice 9a: per-command actor (Reflex-filed item inside a user capture batch) + ClarifyCards.
+            is AttributedCommand -> appendSingleInTx(cmd.command, cmd.actor, sagaId)
+            is ClarifyCommand -> writeEvent(nowMs, cmd.entity, cmd.entityId, actor, cmd.caps, null, sagaId, cmd.payload())
             is Command.Undo -> appendUndoInTx(cmd.targetEventId, actor, sagaId, nowMs)
         }
     }

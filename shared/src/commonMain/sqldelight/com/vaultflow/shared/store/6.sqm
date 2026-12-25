@@ -1,0 +1,47 @@
+-- Slice 9a: retrieval + Reflex tables. Additive only (CREATE ... IF NOT EXISTS, no ALTER).
+CREATE TABLE IF NOT EXISTS local_vec_map (
+    ref_type TEXT NOT NULL,
+    ref_id TEXT NOT NULL,
+    model TEXT NOT NULL,
+    dims INTEGER NOT NULL,
+    content_hash TEXT NOT NULL,
+    embedding BLOB NOT NULL,
+    indexed_at INTEGER NOT NULL,
+    PRIMARY KEY (ref_type, ref_id, model)
+);
+
+CREATE TABLE IF NOT EXISTS local_reflex_heads (
+    name TEXT NOT NULL,
+    feature_space TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    classes TEXT NOT NULL,
+    weights BLOB NOT NULL,
+    temp REAL NOT NULL,
+    tau_auto REAL NOT NULL,
+    tau_ask REAL NOT NULL,
+    metrics TEXT NOT NULL,
+    trained_at INTEGER NOT NULL,
+    PRIMARY KEY (name, feature_space)
+);
+
+CREATE TABLE IF NOT EXISTS local_reflex_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    x_hash TEXT NOT NULL,
+    head TEXT NOT NULL,
+    p REAL NOT NULL,
+    decision TEXT NOT NULL,
+    head_version INTEGER NOT NULL,
+    at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS clarify_cards (
+    id TEXT PRIMARY KEY NOT NULL,
+    item_id TEXT NOT NULL DEFAULT '',
+    head TEXT NOT NULL DEFAULT '',
+    question TEXT NOT NULL DEFAULT '',
+    options TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL DEFAULT 'open',
+    choice TEXT,
+    created_at INTEGER NOT NULL DEFAULT 0,
+    field_hlc TEXT NOT NULL DEFAULT '{}'
+);

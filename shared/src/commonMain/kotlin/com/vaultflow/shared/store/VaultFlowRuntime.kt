@@ -1,6 +1,30 @@
 package com.vaultflow.shared.store
 
 import com.vaultflow.shared.brain.AgentRunResult
+import com.vaultflow.shared.brain.embed.EmbedderState
+import com.vaultflow.shared.brain.embed.Embedder
+import com.vaultflow.shared.brain.embed.RetrievalWiring
+import com.vaultflow.shared.brain.reflex.ReflexClassifier
+import com.vaultflow.shared.brain.reflex.ReflexFeatures
+import com.vaultflow.shared.brain.reflex.ReflexHeads
+import com.vaultflow.shared.brain.reflex.ReflexTrainReport
+import com.vaultflow.shared.brain.reflex.ReflexTrainer
+import com.vaultflow.shared.events.FieldChange
+import com.vaultflow.shared.retrieval.EmbeddingIndexer
+import com.vaultflow.shared.retrieval.HybridRetriever
+import com.vaultflow.shared.retrieval.IndexReport
+import com.vaultflow.shared.retrieval.MatchReason
+import com.vaultflow.shared.retrieval.RetrievalCaller
+import com.vaultflow.shared.retrieval.RetrievalHit
+import com.vaultflow.shared.retrieval.RetrievalResult
+import com.vaultflow.shared.retrieval.SemanticState
+import com.vaultflow.shared.retrieval.VectorIndex
+import com.vaultflow.shared.ui.ClarifyUiModel
+import com.vaultflow.shared.ui.VaultMessages
+import com.vaultflow.shared.ui.VaultResultUiModel
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.serialization.json.JsonPrimitive
 import com.vaultflow.shared.brain.ApprovalOutcome
 import com.vaultflow.shared.brain.ApprovalService
 import com.vaultflow.shared.brain.BrainWiring
@@ -108,6 +132,8 @@ class VaultFlowRuntime(
     private val brain: BrainWiring? = null,
     /** Called after undoing a capture cancelled the reminder from the same batch: disarm its alarm. */
     private val onReminderCancelled: ((reminderId: String) -> Unit)? = null,
+    /** Slice 9a: embedder (+ control) for semantic retrieval. Null = keyword + graph retrieval only. */
+    private val retrieval: RetrievalWiring? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val readyDeferred = CompletableDeferred<DbState.Ready>()
@@ -147,17 +173,20 @@ class VaultFlowRuntime(
                     clockNowMs = clockNowMs,
                     ioDispatcher = ioDispatcher,
                 )
+                val parts9a = buildRetrievalParts(db) // Slice 9a
                 val handler = CaptureHandler(
                     eventStore = store,
                     dateParser = dateParser,
                     clockNowMs = clockNowMs,
                     deviceAffinity = deviceAffinity,
+                    reflex = parts9a.classifier,
                 )
                 val interp = PlanInterpreter(
                     database = db,
                     eventStore = store,
                     clockNowMs = clockNowMs,
                     deviceAffinity = deviceAffinity,
+                    retriever = parts9a.retriever,
                 )
                 val sync = SyncSession(
                     localNode = nodeId,
@@ -184,6 +213,7 @@ class VaultFlowRuntime(
                     dayPlanService = dayPlan
                     approvalService = approvals
                     askReadModel = askModel
+                    retrievalParts = parts9a
                 }
                 _dbState.value = r
                 readyDeferred.complete(r)
@@ -196,6 +226,7 @@ class VaultFlowRuntime(
             runCatching { flushPending() }
             runCatching { expireStaleApprovals() }
             refreshStateAwait()
+            startRetrievalBackground() // Slice 9a
         }
     }
 
@@ -270,6 +301,7 @@ class VaultFlowRuntime(
             }
             refreshStateAwait()
             onItemEmitted?.invoke(itemId.value, source)
+            scheduleIndexing() // Slice 9a
             CaptureHandle(
                 captureId = captureId,
                 itemId = itemId,
@@ -336,6 +368,7 @@ class VaultFlowRuntime(
                     if (res.scheduledReminderId != null && res.scheduledFireAt != null) {
                         onReminderScheduled?.invoke(res.scheduledReminderId.value, res.scheduledFireAt)
                     }
+                    scheduleIndexing() // Slice 9a
                 } catch (t: Throwable) {
                     // Re-queue on transient failure so captures are never silently dropped.
                     stateMutex.withLock {
@@ -802,6 +835,225 @@ class VaultFlowRuntime(
 
     // ---- end Slice 5a goals/habits ----
 
+    // ---- Slice 9a retrieval/reflex ----
+
+    /** Everything Slice 9a adds to the runtime, built once in [start]. */
+    private class RetrievalParts(
+        val vectors: VectorIndex,
+        val indexer: EmbeddingIndexer,
+        val retriever: HybridRetriever,
+        val classifier: ReflexClassifier,
+        val trainer: ReflexTrainer,
+    )
+
+    private var retrievalParts: RetrievalParts? = null
+    private var indexJob: Job? = null
+    private var vaultSearchJob: Job? = null
+    private val vaultSearchDebounceMs = 250L
+
+    /** The embedder, only while its control (if any) reports READY: otherwise retrieval is keyword-only. */
+    private fun activeEmbedder(): Embedder? {
+        val w = retrieval ?: return null
+        val e = w.embedder ?: return null
+        val c = w.control ?: return e
+        return if (c.status.value.state == EmbedderState.READY) e else null
+    }
+
+    private fun buildRetrievalParts(db: VaultFlowDatabase): RetrievalParts {
+        val vectors = VectorIndex(db.retrievalQueries)
+        return RetrievalParts(
+            vectors = vectors,
+            indexer = EmbeddingIndexer(db.retrievalQueries, vectors, ::activeEmbedder, clockNowMs),
+            retriever = HybridRetriever(db, vectors, ::activeEmbedder),
+            classifier = ReflexClassifier(db, clockNowMs),
+            trainer = ReflexTrainer(db, clockNowMs),
+        )
+    }
+
+    private suspend fun parts(): RetrievalParts {
+        awaitReady()
+        return stateMutex.withLock { checkNotNull(retrievalParts) }
+    }
+
+    /** After the DB opens: cold-start Reflex training (seed only) if no heads exist, then index. */
+    private fun startRetrievalBackground() {
+        scope.launch {
+            val p = parts()
+            if (!p.classifier.isReady()) {
+                runCatching { p.trainer.trainAll() }
+                p.classifier.reload()
+            }
+            refreshStateAwait()
+            scheduleIndexing(0)
+        }
+        val control = retrieval?.control ?: return
+        scope.launch {
+            control.status.collect { s ->
+                if (s.state == EmbedderState.READY) scheduleIndexing(0)
+                refreshStateAwait()
+            }
+        }
+    }
+
+    /** Debounced background indexing (Flow A step 7: "enqueue Job(embed item)"); never blocks capture. */
+    private fun scheduleIndexing(delayMs: Long = retrieval?.indexDebounceMs ?: 2_000L) {
+        if (retrieval?.embedder == null) return
+        indexJob?.cancel()
+        indexJob = scope.launch {
+            delay(delayMs)
+            indexPending()
+        }
+    }
+
+    /** Night Mind step "C embed new items" and the debounced capture path. Returns items embedded. */
+    suspend fun indexPending(maxItems: Int = Int.MAX_VALUE): Int {
+        val n = parts().indexer.indexPending(maxItems)
+        if (n > 0) refreshStateAwait()
+        return n
+    }
+
+    suspend fun indexReport(maxItems: Int = Int.MAX_VALUE): IndexReport = parts().indexer.run(maxItems).also { refreshStateAwait() }
+
+    /** Night Mind step "G retrain Reflex heads". */
+    suspend fun trainReflex(): ReflexTrainReport {
+        val p = parts()
+        val report = p.trainer.trainAll()
+        p.classifier.reload()
+        refreshStateAwait()
+        return report
+    }
+
+    suspend fun searchVault(query: String, caller: RetrievalCaller = RetrievalCaller.VAULT_UI): RetrievalResult =
+        parts().retriever.search(query, caller)
+
+    /** Vault search box: debounced, results land in `uiState.vault`. */
+    fun setVaultQuery(text: String) {
+        _uiState.update { it.copy(vault = it.vault.copy(query = text, searching = text.isNotBlank())) }
+        vaultSearchJob?.cancel()
+        vaultSearchJob = scope.launch {
+            delay(vaultSearchDebounceMs)
+            runVaultSearch()
+        }
+    }
+
+    suspend fun runVaultSearch() {
+        val query = _uiState.value.vault.query
+        val db = awaitReady().database
+        if (query.isBlank()) {
+            _uiState.update { it.copy(vault = it.vault.copy(results = emptyList(), searching = false)) }
+            return
+        }
+        val res = searchVault(query)
+        val ui = db.transactionWithResult { res.hits.map { it.toVaultUi(db) } }
+        _uiState.update {
+            if (it.vault.query != query) it else it.copy(
+                vault = it.vault.copy(
+                    results = ui,
+                    searching = false,
+                    semanticOn = res.semantic == SemanticState.ON,
+                    message = if (ui.isEmpty()) VaultMessages.NO_RESULTS else null,
+                ),
+            )
+        }
+    }
+
+    /** Owner answered a ClarifyCard: resolve it and apply the choice (Undoable item.updated) in ONE batch. */
+    suspend fun answerClarify(cardId: String, choice: String?): Boolean {
+        val r = awaitReady()
+        val card = r.database.retrievalQueries.selectClarifyById(cardId).executeAsOneOrNull() ?: return false
+        if (card.status != ClarifyProjector.STATUS_OPEN) return false
+        val options = EventCodec.json.decodeFromString<List<String>>(card.options)
+        if (choice != null && choice !in options) return false
+        val cmds = mutableListOf<Command>(ClarifyCommand.Resolve(Id(cardId), card.item_id, card.head, choice))
+        if (choice != null) labelChange(r, card.item_id, card.head, choice)?.let { cmds += it }
+        r.eventStore.append(cmds, Actor.USER)
+        refreshStateAwait()
+        return true
+    }
+
+    /** Explicit correction from the editor: kind / area (each becomes a Reflex label). */
+    suspend fun correctItemLabels(itemId: String, kind: String?, area: String?): Boolean {
+        val r = awaitReady()
+        val changes = buildMap {
+            kind?.let { labelChange(r, itemId, ReflexHeads.KIND, it)?.changes?.let(::putAll) }
+            area?.let { labelChange(r, itemId, ReflexHeads.AREA, it)?.changes?.let(::putAll) }
+        }
+        if (changes.isEmpty()) return false
+        r.eventStore.append(listOf(Command.UpdateItem(Id(itemId), changes)), Actor.USER)
+        _uiState.update { it.copy(vault = it.vault.copy(message = VaultMessages.LABEL_SAVED)) }
+        refreshStateAwait()
+        return true
+    }
+
+    fun showVaultMessage(message: String?) {
+        _uiState.update { it.copy(vault = it.vault.copy(message = message)) }
+    }
+
+    private fun labelChange(r: DbState.Ready, itemId: String, head: String, value: String): Command.UpdateItem? {
+        val row = r.database.vaultFlowQueries.selectItemById(itemId).executeAsOneOrNull()?.takeIf { it.deleted == 0L } ?: return null
+        val classes = ReflexHeads.CLASSES[head] ?: return null
+        if (value !in classes) return null
+        val field = when (head) {
+            ReflexHeads.KIND -> "kind"
+            ReflexHeads.AREA -> "area"
+            else -> return null
+        }
+        val before = if (field == "kind") row.kind else row.area
+        if (before == value) return null
+        return Command.UpdateItem(Id(itemId), mapOf(field to FieldChange(before?.let(::JsonPrimitive), JsonPrimitive(value))))
+    }
+
+    private fun RetrievalHit.toVaultUi(db: VaultFlowDatabase): VaultResultUiModel {
+        val r = row
+        return VaultResultUiModel(
+            item = ItemUiModel(
+                id = r.id, kind = r.kind, title = r.title, body = r.body, dueAt = r.due_at, updatedAt = r.updated_at,
+                caps = caps, status = r.status, priority = r.priority.toInt(), energy = r.energy?.toInt(),
+                estimateMin = r.estimate_min?.toInt(), projectId = r.project_id, area = r.area,
+            ),
+            area = r.area,
+            projectTitle = r.project_id?.let { pid -> db.goalsQueries.selectProjectById(pid).executeAsOneOrNull()?.title },
+            reasons = MatchReason.entries.filter { it in reasons }.map { it.name.lowercase() },
+            linkedVia = linkedVia,
+            trusted = CapSource.isTrustedOnly(caps),
+        )
+    }
+
+    /** Recent items, open ClarifyCards and status lines for the Vault tab (called from refreshStateAwait). */
+    private suspend fun refreshVaultState() {
+        val p = stateMutex.withLock { retrievalParts } ?: return
+        val db = stateMutex.withLock { readyState }?.database ?: return
+        val emb = activeEmbedder()
+        // All Vault reads in ONE transaction: on Desk each statement outside a transaction opens a new
+        // SQLCipher connection (key derivation per open), so per-row lookups would cost seconds.
+        data class Snap(val recent: List<VaultResultUiModel>, val clarify: List<ClarifyUiModel>, val total: Int, val heads: List<Local_reflex_heads>)
+        val snap = db.transactionWithResult {
+            Snap(
+                recent = p.retriever.recent(RetrievalCaller.VAULT_UI).map { it.toVaultUi(db) },
+                clarify = db.retrievalQueries.selectOpenClarifyCards().executeAsList().mapNotNull { c ->
+                    val item = db.vaultFlowQueries.selectItemById(c.item_id).executeAsOneOrNull() ?: return@mapNotNull null
+                    ClarifyUiModel(c.id, c.item_id, item.title, c.head, c.question, EventCodec.json.decodeFromString(c.options))
+                },
+                total = if (emb == null) 0 else db.retrievalQueries.selectIndexableItems().executeAsList().size,
+                heads = db.retrievalQueries.selectReflexHeadsForSpace(ReflexFeatures.HASH_SPACE).executeAsList()
+                    .sortedBy { ReflexHeads.CLASSES.keys.indexOf(it.name) },
+            )
+        }
+        val recent = snap.recent
+        val clarify = snap.clarify
+        val heads = snap.heads
+        val semantic = if (emb == null) VaultMessages.SEMANTIC_OFF else
+            VaultMessages.semanticOn(p.vectors.size(emb.modelId).coerceAtMost(snap.total), snap.total)
+        val reflex = if (heads.isEmpty()) VaultMessages.REFLEX_NOT_TRAINED else
+            "Reflex: " + heads.joinToString(" · ") { "${it.name} v${it.version} τ=${(it.tau_auto * 100).toInt() / 100.0}" }
+        _uiState.update {
+            it.copy(vault = it.vault.copy(recent = recent, clarify = clarify, semanticStatus = semantic, semanticOn = emb != null, reflexStatus = reflex))
+        }
+        if (_uiState.value.vault.query.isNotBlank() && vaultSearchJob?.isActive != true) runVaultSearch()
+    }
+
+    // ---- end Slice 9a retrieval/reflex ----
+
     suspend fun expireStaleApprovals(): Int {
         awaitReady()
         val interp = stateMutex.withLock { checkNotNull(planInterpreter) }
@@ -850,6 +1102,7 @@ class VaultFlowRuntime(
                 energy = row.energy?.toInt(),
                 estimateMin = row.estimate_min?.toInt(),
                 projectId = row.project_id,
+                area = row.area,
             )
         }
         val persistedIds = persistedItems.map { it.id }.toSet()
@@ -913,5 +1166,6 @@ class VaultFlowRuntime(
                 goals = goalsView?.toUi()?.copy(message = state.goals.message) ?: state.goals,
             )
         }
+        refreshVaultState() // Slice 9a
     }
 }

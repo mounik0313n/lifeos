@@ -3,6 +3,9 @@ package com.vaultflow.desk
 import androidx.compose.ui.window.application
 import com.vaultflow.shared.brain.desk.BrainSettingsStore
 import com.vaultflow.shared.brain.desk.DeskBrainControl
+import com.vaultflow.shared.brain.desk.DeskEmbedderControl
+import com.vaultflow.shared.brain.desk.EmbedderSettingsStore
+import com.vaultflow.shared.brain.embed.RetrievalWiring
 import com.vaultflow.shared.brain.desk.ModelManifest
 import com.vaultflow.shared.store.DesktopDbFactory
 import com.vaultflow.shared.store.VaultFlowDatabase
@@ -20,6 +23,8 @@ import kotlinx.coroutines.launch
  * the JNA [JnaForegroundWindowProbe]) → [DeskApp] (main window, tray, command bar, focus overlay).
  * Slice 8a+8c: [DeskBrainControl] (local llama.cpp on 127.0.0.1 only, `<profile>/brain.json`) is
  * passed to the runtime as `brain`; the command bar's `/ask` goes through `runAgentRequest`.
+ * Slice 9a: [DeskEmbedderControl] (EmbeddingGemma on a SECOND loopback llama-server, `<profile>/embedder.json`)
+ * is passed as `retrieval` for semantic Vault search; without it the Vault falls back to keyword + graph.
  * `--selftest` runs [DeskSelfTest] instead (always with `--profile <temp dir>`).
  * Desk opens no LAN listener in this slice; the only socket is the brain's loopback client.
  */
@@ -40,6 +45,11 @@ fun main(args: Array<String>) {
         brainQueries = { checkNotNull(runtimeRef[0]).awaitReady().database.brainQueries },
         log = { println("VF_BRAIN: $it") },
     ).also { c -> Runtime.getRuntime().addShutdownHook(Thread { c.shutdown() }) }
+    val embedderControl = DeskEmbedderControl(
+        settings = EmbedderSettingsStore.loadOrCreate(profileDir),
+        manifest = ModelManifest.bundled(),
+        brainQueries = { checkNotNull(runtimeRef[0]).awaitReady().database.brainQueries },
+    ).also { c -> Runtime.getRuntime().addShutdownHook(Thread { c.shutdown() }) }
     val runtime = VaultFlowRuntime(
         nodeId = nodeId,
         ioDispatcher = Dispatchers.IO,
@@ -50,11 +60,13 @@ fun main(args: Array<String>) {
         onReminderScheduled = reminders::onScheduled,
         onReminderCancelled = reminders::onCancelled,
         brain = brainControl.wiring(),
+        retrieval = RetrievalWiring(embedderControl.embedder, embedderControl),
     ).also {
         runtimeRef[0] = it
         it.start()
     }
     appScope.launch { brainControl.initialize() }
+    appScope.launch { embedderControl.initialize() }
     val controller = DeskController(
         runtime = runtime,
         reminders = reminders,
@@ -70,6 +82,7 @@ fun main(args: Array<String>) {
         DeskApp(runtime, controller, notices, onQuit = {
             controller.shutdown()
             brainControl.shutdown()
+            embedderControl.shutdown()
             exitApplication()
         })
     }

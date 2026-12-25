@@ -6,6 +6,13 @@
       "size": 5027783488,
       "sha256": "d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785",
       "version": "Qwen3-8B-GGUF Q4_K_M"
+    },
+    {
+      "id": "embeddinggemma-300m-q8",
+      "file": "embeddinggemma-300M-Q8_0.gguf",
+      "size": 333590944,
+      "sha256": "b5ce9d77a3fc4b3b39ccb5643c36777911cc4eb46a66962eadfa3f5f60490d63",
+      "version": "embeddinggemma-300M-GGUF Q8_0"
     }
   ]
 }

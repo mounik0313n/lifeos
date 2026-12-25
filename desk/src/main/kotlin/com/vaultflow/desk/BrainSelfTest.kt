@@ -133,14 +133,14 @@ fun runBrainSelfTest(profileDir: File, db: VaultFlowDatabase, nodeId: String): I
     }
 }
 
-private fun nvidiaUsedMiB(): String = runCatching {
+internal fun nvidiaUsedMiB(): String = runCatching {
     val p = ProcessBuilder("nvidia-smi", "--query-gpu=memory.used,memory.total", "--format=csv,noheader").redirectErrorStream(true).start()
     val out = p.inputStream.bufferedReader().readText().trim()
     p.waitFor(5, TimeUnit.SECONDS)
     out.replace(" ", "")
 }.getOrDefault("n/a")
 
-private fun rssOf(pid: Long): String = runCatching {
+internal fun rssOf(pid: Long): String = runCatching {
     val p = ProcessBuilder("tasklist", "/FI", "PID eq $pid", "/FO", "CSV", "/NH").redirectErrorStream(true).start()
     val out = p.inputStream.bufferedReader().readText().trim()
     p.waitFor(5, TimeUnit.SECONDS)

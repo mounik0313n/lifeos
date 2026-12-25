@@ -11,6 +11,7 @@ enum class VaultFlowTab {
     INBOX,
     ASK,
     GOALS, // Slice 5a
+    VAULT, // Slice 9a
 }
 
 data class ItemUiModel(
@@ -29,6 +30,7 @@ data class ItemUiModel(
     val energy: Int? = null,
     val estimateMin: Int? = null,
     val projectId: String? = null,
+    val area: String? = null, // Slice 9a
 )
 
 data class CardUiModel(
@@ -119,6 +121,7 @@ data class VaultFlowUiState(
     // Slice 8c: Ask / Agent Console + approvals.
     val ask: AskUiState = AskUiState(),
     val goals: GoalsUiState = GoalsUiState(), // Slice 5a
+    val vault: VaultUiState = VaultUiState(), // Slice 9a
 )
 
 sealed interface VaultFlowIntent {

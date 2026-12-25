@@ -77,7 +77,8 @@ class ModelInstaller(
         val entry = manifest.entry(modelId) ?: return ModelCheck.UnknownModel(modelId)
         if (!entry.isPinned) return ModelCheck.Unpinned(entry.id)
         if (!file.isFile) return ModelCheck.Missing(file.path)
-        val row = queries.selectActiveLocalModel().executeAsOneOrNull() ?: return null
+        // Per model id (Slice 9a: the chat model and the embedder are both active at once).
+        val row = activeRowFor(entry.id, queries) ?: return null
         val same = row.id == entry.localModelId && row.file_ == file.absolutePath &&
             row.sha256 == entry.sha256 && row.size == entry.size && file.length() == entry.size
         return if (same) ModelCheck.Verified(entry, file, hashed = false) else null
@@ -88,7 +89,12 @@ class ModelInstaller(
         val check = verify(modelId, file)
         if (check is ModelCheck.Verified) {
             queries.transaction {
-                queries.deactivateAllLocalModels()
+                // Deactivate only older versions of THIS model id; other models stay active.
+                for (old in queries.selectLocalModels().executeAsList()) {
+                    if (old.active == 1L && old.id.startsWith("${check.entry.id}@") && old.id != check.entry.localModelId) {
+                        queries.upsertLocalModel(old.id, old.file_, old.sha256, old.size, old.version, old.installed_at, 0L)
+                    }
+                }
                 queries.upsertLocalModel(
                     id = check.entry.localModelId,
                     file_ = file.absolutePath,
@@ -102,6 +108,10 @@ class ModelInstaller(
         }
         return check
     }
+
+    /** The active `local_models` row for manifest id [id] (rows are keyed `"<id>@<version>"`). */
+    fun activeRowFor(id: String, queries: BrainQueries) =
+        queries.selectLocalModels().executeAsList().firstOrNull { it.active == 1L && it.id.startsWith("$id@") }
 
     companion object {
         private const val BUFFER = 8 * 1024 * 1024

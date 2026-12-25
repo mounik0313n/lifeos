@@ -26,7 +26,8 @@ import androidx.compose.ui.unit.dp
 
 /**
  * Item row for Now / Inbox (Slice 5a): Done / Reopen and a plain inline editor for priority 1–3,
- * energy 1–5, estimate minutes, due date and project. Emits intents only.
+ * energy 1–5, estimate minutes, due date and project. Slice 9a adds kind / area pickers: a change is an
+ * explicit correction ([VaultIntent.CorrectLabels]) that Reflex trains on. Emits intents only.
  */
 @Composable
 internal fun TaskItemCard(item: ItemUiModel, projects: List<ProjectUiModel>, onIntent: (VaultFlowIntent) -> Unit) {
@@ -51,6 +52,7 @@ internal fun TaskItemCard(item: ItemUiModel, projects: List<ProjectUiModel>, onI
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(text = item.kind.uppercase() + if (done) " · DONE" else "", style = MaterialTheme.typography.labelSmall)
                 Text(text = "caps:${item.caps.joinToString(",") { it.tag }}", style = MaterialTheme.typography.labelSmall)
+                item.area?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
                 if (item.priority > 0) Text("P${item.priority}", style = MaterialTheme.typography.labelSmall)
                 item.energy?.let { Text("energy $it", style = MaterialTheme.typography.labelSmall) }
                 item.estimateMin?.let { Text("${it}m", style = MaterialTheme.typography.labelSmall) }
@@ -82,6 +84,8 @@ private fun TaskEditorForm(item: ItemUiModel, projects: List<ProjectUiModel>, on
     var estimate by remember { mutableStateOf(item.estimateMin?.toString() ?: "") }
     var due by remember { mutableStateOf(item.dueAt?.let(DateInput::formatDateTime) ?: "") }
     var projectId by remember { mutableStateOf(item.projectId) }
+    var kind by remember { mutableStateOf(item.kind) }
+    var area by remember { mutableStateOf(item.area) }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 8.dp)) {
         ChipRow("Priority", (1..3).toList(), priority) { priority = it }
         ChipRow("Energy", (1..5).toList(), energy) { energy = if (energy == it) null else it }
@@ -95,9 +99,25 @@ private fun TaskEditorForm(item: ItemUiModel, projects: List<ProjectUiModel>, on
             options = listOf<Pair<String?, String>>(null to "None") + projects.filter { !it.archived }.map { it.id to it.title },
             onPick = { projectId = it },
         )
-        Button(onClick = { onSave(GoalsIntent.EditTask(item.id, priority, energy, estimate, due, projectId)) }) { Text("Save") }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Picker("Kind", kind, KIND_OPTIONS.map { it to it }) { kind = it }
+            Picker("Area", area ?: "None", AREA_OPTIONS.map { it to it }) { area = it }
+        }
+        Button(onClick = {
+            val taskChanged = priority != item.priority.coerceIn(1, 3) || energy != item.energy || estimate != (item.estimateMin?.toString() ?: "") ||
+                due != (item.dueAt?.let(DateInput::formatDateTime) ?: "") || projectId != item.projectId
+            val kindChange = kind.takeIf { it != item.kind }
+            val areaChange = area?.takeIf { it != item.area }
+            if (kindChange != null || areaChange != null) onSave(VaultIntent.CorrectLabels(item.id, kindChange, areaChange))
+            if (taskChanged || (kindChange == null && areaChange == null)) {
+                onSave(GoalsIntent.EditTask(item.id, priority, energy, estimate, due, projectId))
+            }
+        }) { Text("Save") }
     }
 }
+
+private val KIND_OPTIONS = listOf("task", "note", "reminder")
+private val AREA_OPTIONS = listOf("work", "health", "money", "home", "learning", "social", "personal")
 
 @Composable
 private fun ChipRow(label: String, values: List<Int>, selected: Int?, onPick: (Int) -> Unit) {

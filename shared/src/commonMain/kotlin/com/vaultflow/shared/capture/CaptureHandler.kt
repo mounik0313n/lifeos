@@ -1,11 +1,17 @@
 package com.vaultflow.shared.capture
 
+import com.vaultflow.shared.brain.reflex.ReflexClassifier
+import com.vaultflow.shared.brain.reflex.ReflexDecision
+import com.vaultflow.shared.brain.reflex.ReflexHeads
+import com.vaultflow.shared.brain.reflex.ReflexPrediction
 import com.vaultflow.shared.events.ItemSnapshot
 import com.vaultflow.shared.events.ReminderSnapshot
 import com.vaultflow.shared.model.Actor
 import com.vaultflow.shared.model.CapSource
 import com.vaultflow.shared.model.Id
 import com.vaultflow.shared.store.AppendOutcome
+import com.vaultflow.shared.store.AttributedCommand
+import com.vaultflow.shared.store.ClarifyCommand
 import com.vaultflow.shared.store.Command
 import com.vaultflow.shared.store.EventStore
 
@@ -19,6 +25,12 @@ data class CaptureResult(
     val hasExplicitTime: Boolean,
     val scheduledReminderId: Id? = null,
     val scheduledFireAt: Long? = null,
+    /** Slice 9a: `reflex:<heads>@<ver>` when Reflex auto-filed any field, else null (rule-based). */
+    val reflexActor: String? = null,
+    val area: String? = null,
+    val priority: Int = 0,
+    /** Slice 9a: ClarifyCard asked in the same batch (τ_ask ≤ p < τ_auto). */
+    val clarifyCardId: Id? = null,
 )
 
 /**
@@ -35,6 +47,8 @@ class CaptureHandler(
     private val deviceAffinity: String = "phone",
     private val autoCreateReminderForExplicitTime: Boolean = true,
     private val autoCreateReminderForDateOnly: Boolean = false,
+    /** Slice 9a Reflex (Flow A step 3/5). Null = rule-based only. Hashed features: never waits on a model. */
+    private val reflex: ReflexClassifier? = null,
 ) {
     suspend fun capture(
         raw: String,
@@ -53,12 +67,47 @@ class CaptureHandler(
                 (!hasExplicitTime && autoCreateReminderForDateOnly)
             )
         val reminderId = if (shouldScheduleReminder) Id.uuidv7(nowMs) else null
-        val kind = classifyKind(raw, shouldScheduleReminder)
+        val ruleKind = classifyKind(raw, shouldScheduleReminder)
+        val explicitKind = hasExplicitKindPrefix(raw)
+
+        // Slice 9a Reflex: p >= tau_auto -> auto-file (actor reflex); tau_ask <= p < tau_auto -> ONE ClarifyCard.
+        val prediction: ReflexPrediction? = reflex?.classify(raw, source, nowMs)
+        val auto = linkedMapOf<String, String>()
+        var ask: Pair<String, List<String>>? = null
+        val decisions = mutableMapOf<String, ReflexDecision>()
+        if (prediction != null) {
+            for ((head, h) in prediction.heads) {
+                val d = if (head == ReflexHeads.KIND && explicitKind) ReflexDecision.RULE_OVERRIDE else h.decision
+                decisions[head] = d
+                when (d) {
+                    ReflexDecision.AUTO -> auto[head] = h.label
+                    ReflexDecision.ASK -> if (ask == null && head in ReflexHeads.QUESTIONS) {
+                        ask = head to h.ranked.take(3).filter { it.second >= MIN_OPTION_P }.map { it.first }.let { opts ->
+                            if (opts.size >= 2) opts else h.ranked.take(2).map { it.first }
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+            reflex.log(prediction, decisions)
+        }
+        val kind = auto[ReflexHeads.KIND] ?: ruleKind
+        val area = auto[ReflexHeads.AREA]
+        val priority = if (auto[ReflexHeads.URGENT] == "yes") URGENT_PRIORITY else 0
+        // Only heads that actually changed the item name the actor (urgent=no changes nothing).
+        val appliedHeads = auto.keys.filter { it != ReflexHeads.URGENT || auto[it] == "yes" }
+        val reflexActor = if (appliedHeads.isNotEmpty() && prediction != null) {
+            ReflexClassifier.actorFor(appliedHeads, appliedHeads.maxOf { prediction.heads.getValue(it).version })
+        } else {
+            null
+        }
 
         val snapshot = ItemSnapshot(
             kind = kind,
             title = cleanTitle,
             body = if (cleanTitle != raw.trim()) raw.trim() else "",
+            area = area,
+            priority = priority,
             dueAt = dueAt,
         )
 
@@ -73,7 +122,7 @@ class CaptureHandler(
                 itemId = itemId,
                 snapshot = snapshot,
                 caps = caps,
-            ),
+            ).let { if (reflexActor != null) AttributedCommand(reflexActor, it) else it },
         )
         if (reminderId != null && dueAt != null) {
             commands.add(
@@ -84,6 +133,21 @@ class CaptureHandler(
                         fireAt = dueAt,
                         deviceAffinity = deviceAffinity,
                     ),
+                    caps = caps,
+                ),
+            )
+        }
+
+        val askNow = ask
+        val clarifyId = askNow?.let { Id.uuidv7(nowMs) }
+        if (askNow != null && clarifyId != null) {
+            commands.add(
+                ClarifyCommand.Request(
+                    cardId = clarifyId,
+                    itemId = itemId.value,
+                    head = askNow.first,
+                    question = ReflexHeads.QUESTIONS.getValue(askNow.first),
+                    options = askNow.second,
                     caps = caps,
                 ),
             )
@@ -102,7 +166,16 @@ class CaptureHandler(
             hasExplicitTime = hasExplicitTime,
             scheduledReminderId = reminderId,
             scheduledFireAt = if (reminderId != null) dueAt else null,
+            reflexActor = reflexActor?.value,
+            area = area,
+            priority = priority,
+            clarifyCardId = clarifyId,
         )
+    }
+
+    private fun hasExplicitKindPrefix(raw: String): Boolean {
+        val lower = raw.trim().lowercase()
+        return lower.startsWith("note:") || lower.startsWith("idea:") || lower.startsWith("remind ") || lower.startsWith("reminder:")
     }
 
     private fun classifyKind(raw: String, hasReminder: Boolean): String {
@@ -113,6 +186,11 @@ class CaptureHandler(
             hasReminder -> "task"
             else -> "task"
         }
+    }
+
+    companion object {
+        const val URGENT_PRIORITY = 3
+        const val MIN_OPTION_P = 0.05
     }
 }
 

@@ -34,6 +34,8 @@ import kotlin.test.assertEquals
  * The v2 shape is rebuilt explicitly (old `plan_blocks` columns, no planning tables, user_version 2).
  * 5.sqm (v5 → v6, Slice 6) adds `signals`, `local_nudges`, `local_nudge_mutes` and the `ev_saga`
  * index; every older shape here also lacks the Slice 6 tables, so each test runs it too.
+ * 6.sqm (v6 → v7, Slice 9a) adds `local_vec_map`, `local_reflex_heads`, `local_reflex_log` and the synced
+ * `clarify_cards` read model (CREATE IF NOT EXISTS only).
  */
 class DesktopDbMigrationTest {
     private fun userVersion(driver: SqlDriver): Long = driver.executeQuery(
@@ -80,7 +82,7 @@ class DesktopDbMigrationTest {
             val d2 = factory.createDriver(name)
             try {
                 assertEquals(VaultFlowDatabase.Schema.version, userVersion(d2))
-                assertEquals(6L, VaultFlowDatabase.Schema.version)
+                assertEquals(7L, VaultFlowDatabase.Schema.version)
                 val db = VaultFlowDatabase(d2)
                 val q = db.vaultFlowQueries
                 assertEquals("Survives migration", q.selectItemById("keep-1").executeAsOne().title)
@@ -266,7 +268,7 @@ class DesktopDbMigrationTest {
 
             val d2 = factory.createDriver(name)
             try {
-                assertEquals(6L, userVersion(d2))
+                assertEquals(VaultFlowDatabase.Schema.version, userVersion(d2))
                 val db = VaultFlowDatabase(d2)
                 assertEquals("Survives v6", db.vaultFlowQueries.selectItemById("keep-6").executeAsOne().title)
                 assertEquals(1, db.vaultFlowQueries.selectActivePlanBlocksForDay("2026-12-25").executeAsList().size)
@@ -279,6 +281,55 @@ class DesktopDbMigrationTest {
                 store2.rebuildProjections()
                 assertEquals(1, db.workQueries.selectAllSignals().executeAsList().size)
                 assertEquals(1L, db.workQueries.countNudgesForDay("2026-12-25").executeAsOne())
+            } finally {
+                d2.close()
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun v6DatabaseMigratesToV7KeepingAllRowsAndAddsRetrievalTables() = runBlockingTest {
+        val dir = createTempDirectory("vf-desk-migrate7-").toFile()
+        try {
+            val factory = DesktopDbFactory(dir)
+            val name = "migrate7.db"
+            val d1 = factory.createDriver(name)
+            val store1 = EventStore(VaultFlowDatabase(d1), node = "desk01", clockNowMs = { 1_798_000_000_000L })
+            store1.append(
+                listOf(
+                    Command.CreateItem(Id("keep-7"), ItemSnapshot(kind = "task", title = "Survives v7")),
+                    GoalsCommand.CreateGoal(Id("g-7"), GoalSnapshot("Kept goal 7")),
+                ),
+                Actor.USER,
+            )
+            val eventsBefore = store1.readAllRawEvents()
+            for (t in SLICE_9A_TABLES) d1.execute(null, "DROP TABLE $t", 0)
+            d1.execute(null, "PRAGMA user_version = 6", 0)
+            d1.close()
+
+            val d2 = factory.createDriver(name)
+            try {
+                assertEquals(7L, userVersion(d2))
+                val db = VaultFlowDatabase(d2)
+                assertEquals("Survives v7", db.vaultFlowQueries.selectItemById("keep-7").executeAsOne().title)
+                val store2 = EventStore(db, node = "desk01", clockNowMs = { 1_798_000_100_000L })
+                assertEquals(eventsBefore, store2.readAllRawEvents())
+                // Device-local tables accept rows; synced clarify_cards is event-sourced and rebuildable.
+                db.retrievalQueries.upsertVec("item", "keep-7", "m@256", 1L, "h", byteArrayOf(0, 0, -128, 63), 1L)
+                db.retrievalQueries.upsertReflexHead("kind", "hash1024", 1L, "[\"task\"]", byteArrayOf(0, 0, 0, 0), 1.0, 0.97, 0.7, "{}", 1L)
+                db.retrievalQueries.insertReflexLog("0123456789abcdef", "kind", 0.5, "fallback", 1L, 1L)
+                store2.append(
+                    listOf(com.vaultflow.shared.store.ClarifyCommand.Request(Id("cc-7"), "keep-7", "kind", "Is this a task, a note or a reminder?", listOf("task", "note"))),
+                    Actor.USER,
+                )
+                assertEquals(1, db.retrievalQueries.selectOpenClarifyCards().executeAsList().size)
+                store2.rebuildProjections()
+                assertEquals(1, db.retrievalQueries.selectOpenClarifyCards().executeAsList().size, "clarify_cards rebuilt from events")
+                assertEquals(1L, db.retrievalQueries.countVecForModel("item", "m@256").executeAsOne(), "local_vec_map survives rebuild")
+                assertEquals(1L, db.retrievalQueries.countReflexLog().executeAsOne(), "local_reflex_log survives rebuild")
+                assertEquals(1, db.retrievalQueries.selectAllReflexHeads().executeAsList().size, "local_reflex_heads survives rebuild")
             } finally {
                 d2.close()
             }
@@ -348,5 +399,6 @@ class DesktopDbMigrationTest {
     private companion object {
         val SLICE_5A_TABLES = listOf("goals", "projects", "habits", "habit_checkins", "plan_block_progress")
         val SLICE_6_TABLES = listOf("signals", "local_nudges", "local_nudge_mutes")
+        val SLICE_9A_TABLES = listOf("local_vec_map", "local_reflex_heads", "local_reflex_log", "clarify_cards")
     }
 }
