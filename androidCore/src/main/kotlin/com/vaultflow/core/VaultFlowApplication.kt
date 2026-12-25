@@ -65,6 +65,7 @@ open class VaultFlowApplication : Application() {
                     awaitReminderEngine().armSingle(reminderId, fireAtMs, alarmClock = true)
                 }
             },
+            onReminderCancelled = { reminderId -> appScope.launch { awaitReminderEngine().disarm(reminderId) } },
         )
         runtime.start()
 

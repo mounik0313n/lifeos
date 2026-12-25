@@ -32,10 +32,10 @@ class ReminderReceiver : BroadcastReceiver() {
             try {
                 if (isUnlocked) {
                     val app = context.applicationContext as VaultFlowApplication
-                    if (app.ensureUnlockedInit()) {
-                        app.awaitReminderEngine().onFired(reminderId, nowMs)
-                    }
-                    postNotification(context, reminderId, contentText = "Reminder due")
+                    // onFired=false: already fired, cancelled, or its task was deleted/undone -> no ghost notification.
+                    // If the DB could not be opened we still notify (generic), never silently drop a reminder.
+                    val notify = !app.ensureUnlockedInit() || app.awaitReminderEngine().onFired(reminderId, nowMs)
+                    if (notify) postNotification(context, reminderId, contentText = "Reminder due")
                 } else {
                     // Direct-boot locked fire: DB is encrypted/unreadable.
                     // Record fire in device-protected storage and post a GENERIC notification.

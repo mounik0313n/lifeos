@@ -4,12 +4,12 @@
 - [x] 1.1 Hardening
 - [x] 2 Event core
 - [ ] 3+4 Capture → item → Now screen + Reminders (HOST-DONE, DEVICE-PENDING)
-- [ ] 5a+5b Planning inputs + Day planner (PARTIAL — DONE on host: event-sourced plan, Plan tab (timeline, drag, lock, ±15), fixed events, energy check-in, 4 re-plan triggers, E2E; missing: goals/projects/habits, overrun/skip-twice triggers, phone verification)
-- [ ] 6 Desk + work sensor (PARTIAL — missing JNA window/idle, global hotkey, command bar, tray, focus overlay, Desk selftest E2E)
+- [ ] 5a+5b Planning inputs + Day planner (HOST-DONE, DEVICE-PENDING: goals/projects/habits, task editor + done, overdue scheduling, block Start/Done/Skip, skip-twice/overrun triggers, Plan/Goals tabs; phone check pending)
+- [ ] 6 Desk + work sensor (PARTIAL: JNA sensor, Work tab, drift nudge, tray, hotkey bar, focus overlay, Desk reminders all wired + tested; visual/OS checks OWNER-PENDING, Windows only)
 - [ ] 7 LINK + pairing + sync (PARTIAL — host: Noise XXpsk3 vectors PASS, Desk<->Desk TCP+Noise E2E PASS (tests only), SQL LIMIT push; missing: PipeService byte pipe/NSD (stub), CORE SyncBridgeClient, Desk LAN listener wired into app, sync triggers, ZXing QR, LAN phone test)
-- [ ] 8a Model installer + LlmExecutor
+- [ ] 8a Model installer + LlmExecutor (Desk DONE: llama.cpp b13368 CUDA + Qwen3-8B Q4_K_M, SHA-256 pinned installer, real round trip 8/8 valid; Android LiteRtLmExecutor not built)
 - [x] 8b Plan DSL, Interpreter + safety gates (DONE — Interpreter, gates, action_queue, agent_runs, runtime wiring, 105 distinct cases + E2E)
-- [ ] 8c Brain wiring + Agent Console
+- [ ] 8c Brain wiring + Agent Console (Desk DONE: LlmPlanner/LlmReader, GBNF/json_schema, Ask tab + companion reply, approvals + SagaExecutor; phone pending)
 - [ ] 9a Retrieval + Reflex
 - [ ] 9b Memory + Night Mind + backup
 - [ ] 9c Self-update

@@ -431,3 +431,15 @@ Plan: `docs/plans/slice-5b-plan-tab.md` (owner-approved 2026-12-25 with Q1–Q4 
 - Security checks: verifyNoInternet PASS · verifyNoOutboundIntents PASS · verifyBackupDisabled PASS · verifyWiring PASS · no telemetry deps · no state bypassing EventStore.
 - Known issues: see HANDOFF §6 (overdue tasks always land in "Not today"; cross-device concurrent proposal can move a locked block; no "mark done" so tasks stay plannable until deleted).
 - Next: phone check of the Plan tab (`docs/PHONE_TESTS.md` Slice 5b), then 5a inputs (goals/projects/habits) or Slice 8a.
+
+## Desk round — audit fixes + Slice 5a + Slice 8a (Desk) / 8c + Slice 6 (2026-12-25)
+Built by three parallel worktree agents and audited/merged by the lead. Each slice's full `bullet → files → tests → status` table is in its plan doc (kept there to avoid copying counts by hand):
+- **Audit fixes** (lead, `b22d357` + this commit): sync cursor/pinning/timeouts/foreign-node + undecodable records held, DateParser false positives (`24/7`, `10-11 am`, bare `sat`/`sun`), atomic Desk migration with rollback test, honest replay property test (live state through `applyRemote`), Android receiver suppresses ghost notifications and disarms cancelled reminders. Status: DONE on host; Android receiver change DEVICE-PENDING.
+- **Slice 5a** — goals/projects/habits, task editor + done, overdue first, block Start/Done/Skip, skip-twice/overrun triggers — scope table `docs/plans/slice-5a-goals-habits.md` §2. Status: HOST-DONE, DEVICE-PENDING.
+- **Slice 8a (Desk) + 8c** — llama.cpp b13368 (CUDA 13.5) + Qwen3-8B Q4_K_M on 127.0.0.1, SHA-256-pinned installer, LlmPlanner/LlmReader, Ask tab + companion reply, approvals + SagaExecutor — scope table `docs/plans/slice-8ac-brain.md` §4. Real model: 8/8 valid plans first try, warm ≈ 3 s/request, ≈ 6 GB VRAM, no prompt leak. Status: PARTIAL (Android executor not built; eval gating is 9c).
+- **Slice 6** — JNA work sensor, Work tab, drift nudge, tray, hotkey bar, focus overlay, Desk reminders — scope table `docs/plans/slice-6-desk.md` §2. Status: PARTIAL (visual/OS behaviour OWNER-PENDING; Windows only).
+- Migrations now `1.sqm`…`5.sqm` (schema v6); `DesktopDbMigrationTest` covers v2/v3/v4/v5 → latest and a failed-migration rollback.
+- New dependency: JNA + jna-platform 5.19.1 (verification-metadata sha256 matches the jars on Maven Central, checked by the lead).
+- Hostile review: no `java.*`/`android.*` in commonMain; no clock reads in projectors; no network code in Desk besides loopback llama-server and the existing sync listener; no window titles logged; androidCore/androidLink untouched except the 2-line ghost-reminder fix.
+- Verification: see the commit message for the final `check --no-daemon --rerun-tasks` test counts.
+- Next: Slices 9a (retrieval + Reflex) and 9b (memory, Night Mind, Morning Pack, age backup) are in progress in parallel; then 9c, 10 (Desk voice), H1, H2, H4.

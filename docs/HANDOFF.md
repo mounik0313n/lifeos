@@ -1,5 +1,5 @@
 # VaultFlow — Handoff (read this first in any new chat)
-Last updated: 2026-12-25 13:38 IST · by: Claude Code · last commit: Slice 5b Plan tab (see `git log -1`)
+Last updated: 2026-12-25 IST · by: Claude Code · last commit: Slice 6 + 5a + 8a/8c merge round (see `git log -1`)
 
 ## 1. What this is
 VaultFlow (repo: github.com/mounik0313n/lifeos, private) is a personal, offline-first,
@@ -54,11 +54,13 @@ and life. Runs only on the owner's devices: OnePlus 13 (Android), Windows laptop
   - Slice 1.1 Hardening (`37fcb50`)
   - Slice 2 Event core (`4d467a6`)
   - Slice 3+4 Capture + Now/Inbox UI + Reminders + Direct Boot + Automation (`ea0ebe9`, `69d5585`, `f285fca`, `39856c0`, `7129d2d`, `36824a9`, `23a175d`, `982f93d`, `ba13d6c`) — **HOST-DONE, DEVICE-PENDING** (re-verify on phone with `scripts/test-all.ps1`)
-  - Slice 5a+5b Planning inputs + Day planner (`68d9445` + Slice 5b Plan tab commit) — **PARTIAL** (Plan tab wired end to end on host: event-sourced plan, drag/lock/±15, fixed events, energy check-in, 4 re-plan triggers, 15 golden days, E2E + 1000-case replay test; deferred: goals/projects/habits, overrun/skip-twice triggers; phone check pending)
-  - Slice 6 Desk + WorkSensor (`68d9445`) — **HOST-DONE, DEVICE-PENDING** (pure engine + SHA-256 private title hashing + 3/day drift budget; OS hotkey/foreground JNA hook pending)
+  - Slice 5a+5b Planning inputs + Day planner — **HOST-DONE, DEVICE-PENDING** (goals/projects/habits, task editor, overdue first, Start/Done/Skip + skip-twice/overrun triggers; `docs/plans/slice-5a-goals-habits.md`)
+  - Slice 6 Desk + WorkSensor — **PARTIAL** (JNA sensor, Work tab, drift nudge, tray, hotkey bar, focus, Desk reminders; visuals OWNER-PENDING; `docs/plans/slice-6-desk.md`)
+  - Slice 8a (Desk) + 8c brain — **PARTIAL** (Desk DONE on real Qwen3-8B via llama.cpp, 127.0.0.1 only; Android executor not built; `docs/plans/slice-8ac-brain.md`)
   - Slice 7 Sync protocol + Noise + Desk↔Desk TCP (`07a2ca3` + Slice 7 commit) — **PARTIAL** (Noise `XXpsk3_25519_ChaChaPoly_BLAKE2s` official vector PASS, Desk↔Desk TCP+Noise E2E PASS in tests; `PipeService` is a stub, sync not called from any app, no triggers, ZXing QR + LAN two-device test pending)
   - Slice 8b Plan DSL + Capability Policy + 105-case Safety Suite (`07a2ca3`) — **HOST-DONE** (100% Ask/Deny, provenance laundering blocked)
-- Next resume point: **Slice 8a** (`LlmExecutor` + `FakeLlmExecutor` + pinned `models.json` schema in `C:\Dev\lifeos-models\`), then **8c → 9a → 9b → 9c → 10 → H1 → H2 → H4** (skip **H3**, needs owner keystore passwords).
+- Next resume point: Slices **9a** (retrieval + Reflex) and **9b** (memory, Night Mind, Morning Pack, age backup) are being built in parallel worktrees; then **9c → 10 (Desk voice) → H1 → H2 → H4**. Phone verification of everything is DEVICE-PENDING.
+- Local models (outside repo): `C:\Dev\lifeos-models\` — `llama\llama-server.exe` (llama.cpp v1.2.0 = b13368, CUDA 13.5), `Qwen3-8B-Q4_K_M.gguf` (sha256 d98cdcbd…5785), `embeddinggemma-300M-Q8_0.gguf` (sha256 b5ce9d77…0d63), `age\age\age.exe` v1.4.0 (interop tests only).
 - Blocked / waiting on owner:
   - Phone re-run command when plugged in: `.\gradlew.bat :androidCore:installDebug --no-daemon; powershell -ExecutionPolicy Bypass -File scripts/test-all.ps1`
   - Slice 7 crypto/QR approval (Noise `XXpsk3` lib + ZXing core)
@@ -95,9 +97,12 @@ and life. Runs only on the owner's devices: OnePlus 13 (Android), Windows laptop
 - `iOS` app shell is **blocked: needs macOS**.
 - Direct boot (Slice 3+4): `DirectBootReceiver`, `ReminderReceiver`, and `ReminderActionReceiver` are `directBootAware="true"`. While locked, `DirectBootAlarmStore` (device-protected storage, IDs/times/codes/actions only — NO titles/content) lets alarms re-arm and fire with **generic notifications by design** (titles stay encrypted until unlock). Fires and Done/Snooze actions pressed while locked are queued and reconciled once via `DirectBootReconciler` on unlock (`USER_UNLOCKED`/`BOOT_COMPLETED`), before `rearmAll()`.
 - OnePlus 13 blocks `adb shell pm clear`; use uninstall/reinstall when a clean app wipe is needed.
-- Slice 5b: an **overdue** task (due before now) can never satisfy "end before due", so it always lands in "Not today" (`deadline_missed`) even though §8 gives overdue tasks urgency 1.0. Needs an owner decision (plan overdue tasks anyway vs. flag them).
+- ~~Slice 5b overdue tasks always in Not today~~ — fixed in 5a: overdue tasks are placed first and flagged.
 - Slice 5b: projection is pure per-field LWW, so a concurrent `plan.proposed` from the OTHER device can still move a block that was just locked on this one (rare; one person, two devices). Locally a re-plan never moves a locked block.
-- Slice 5b: there is no "mark done" action yet, so a task stays plannable until deleted/undone.
+- ~~No mark-done~~ — fixed in 5a (task editor, block Done, reminder Done completes a one-shot task).
+- Audit 2026-12-25 (independent hostile audit of main @1043b49, 22 findings): fixed #1 sync cursor, #2 key pinning, #3 ghost reminders after undo (shared + Desk + Android receiver), #5/#7 reminder concurrency, #6 plan provenance, #8/#20 DateParser, #10 undecodable sync records, #11 action_queue LWW, #12 DayPlanService race, #14 Reader caps, #16 replay test, #17 static checker, #18 sync stall, #19 reminder Done, #21 atomic Desk migration. **Open:** #4 Android DB-open failure path (receiver now notifies generically), #9 local clock-skew poisoning HLC, #13 UI refresh race, #15 notification text/Reschedule, #22 request-code collisions, capture-queue dead letter.
+- Slice 6: default hotkey `Ctrl+Alt+Space` is taken on the owner's laptop (Win32 1409); fallback `Ctrl+Alt+Shift+F11` registers. Desk fires reminders only while running. Non-private window titles are stored in plaintext in `signals` (inside the encrypted DB). No TTL sweeper for signals yet.
+- Slice 8c: tools without executors (`list_day`, `get_stats`, `propose_plan`, `draft_reply`, `open_workspace`, `run_script`, `ask_user`) are hidden from the model. Model promotion is not eval-gated until 9c.
 - Slice 5b: first launch after this commit migrates each device DB from schema v2 to v3 (`2.sqm`, additive). Tested on Desk (`DesktopDbMigrationTest`); phone upgrade is `DEVICE-PENDING`.
 - Full test automation: `powershell -ExecutionPolicy Bypass -File scripts/test-all.ps1` runs `check --rerun-tasks`, Desk `--selftest`, `scripts/phone-test.ps1`, and writes `docs/test-results/<date>.md` (stop points: end of 5a+5b, end of 7).
 
@@ -130,3 +135,5 @@ Read this file, then the newest entry in docs/MILESTONES.md, then docs/PROGRESS.
 Continue with the "Next" slice using /build. Never contradict section 2 without asking.
 - 2026-12-25 — Slice 5b Plan tab (owner-approved plan `docs/plans/slice-5b-plan-tab.md`): defer goals/projects/habits (Q1); 30-min default estimate (Q2); energy check-in Irreversible, latest wins (Q3); defer overrun/skip-twice triggers, 5b stays PARTIAL (Q4).
 - 2026-12-25 — Plan design: only task blocks live in `plan_blocks` (fixed events stay in `fixed_events`); dragging a block also locks it; `plan.proposed` never writes `locked`; unchanged re-plans append no event; all UI intents go through shared `VaultFlowIntentHandler`.
+- 2026-12-25 — Owner: "complete all code except mobile; free, no API keys". Local stack: llama.cpp + Qwen3-8B Q4_K_M (Desk GPU), EmbeddingGemma-300M, age v1 backups. Owner approved the downloads (llama.cpp CUDA 13.5 build + cudart, both models, age CLI for interop tests only).
+- 2026-12-25 — Owner approved companion replies: the planner may return a display-only `reply` (≤ 600 chars) built from USER-provenance context only (ARCHITECTURE §5).

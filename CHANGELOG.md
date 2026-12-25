@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.0 — Desk round: Slices 5a, 6, 8a (Desk) + 8c, audit fixes (2026-12-25)
+- Audit fixes: sync cursor, key pinning, socket timeouts, DateParser false positives, atomic Desk migrations, honest replay test, ghost reminders after undo (incl. Android receiver).
+- Slice 5a: goals, projects, habits + streaks, task editor + mark done, overdue tasks first, block Start/Done/Skip, skip-twice and overrun re-plan triggers.
+- Slice 8a+8c (Desk): free local brain — llama.cpp `llama-server` on 127.0.0.1 + Qwen3-8B Q4_K_M, SHA-256-pinned installer, LlmPlanner/LlmReader with constrained JSON, Ask tab with companion reply, approvals + SagaExecutor.
+- Slice 6 (Desk): JNA work sensor, Work tab, drift nudges, tray, global hotkey command bar, focus overlay, Desk reminders. New dependency: JNA 5.19.1 (hashes checked against Maven Central).
+
 ## 0.7.0 — Slice 5b: DayPlanner wired to a real Plan tab (2026-12-25, PARTIAL)
 - Event-sourced day plan (`plan.proposed`, `plan.block.updated`, `fixed.created`/`fixed.deleted`, `checkin.recorded`), migration `2.sqm` (v2 → v3), `PlanProjector` (per-field LWW), exhaustive `Projector` dispatch.
 - `DayPlanService` + shared Compose `PlanTab` (timeline, long-press drag with 15-min snap, ±15, lock/unlock, fixed events, energy 1–5, Re-plan, "Not today", undo); shared `VaultFlowIntentHandler` used by Android and Desk.
