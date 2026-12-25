@@ -59,6 +59,14 @@ fun PlanTab(plan: PlanUiState, onIntent: (VaultFlowIntent) -> Unit) {
                 TextButton(onClick = { onIntent(VaultFlowIntent.DismissPlanMessage) }) { Text("OK") }
             }
         }
+        // Slice 8d: propose_plan drafts (nothing changes until Accept) + undo of the last accepted draft.
+        for (d in plan.drafts) PlanDraftCard(d, onIntent)
+        plan.acceptedDraftId?.let { id ->
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Draft accepted.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                TextButton(onClick = { onIntent(BrainToolsIntent.UndoAcceptDraft(id)) }) { Text("Undo accept") }
+            }
+        }
         FixedEventForm(onIntent)
 
         val block = plan.blocks.firstOrNull { it.id == selectedBlockId }

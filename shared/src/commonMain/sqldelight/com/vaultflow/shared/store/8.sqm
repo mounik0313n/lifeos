@@ -1,0 +1,14 @@
+-- Slice 8d (brain tools): synced plan_drafts read model (propose_plan drafts). Additive only.
+CREATE TABLE IF NOT EXISTS plan_drafts (
+    id TEXT PRIMARY KEY NOT NULL,
+    day TEXT NOT NULL DEFAULT '',
+    scope TEXT NOT NULL DEFAULT 'day',
+    blocks TEXT NOT NULL DEFAULT '[]',
+    superseded TEXT NOT NULL DEFAULT '[]',
+    not_today TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL DEFAULT 'draft',
+    caps TEXT NOT NULL DEFAULT '[]',
+    created_at INTEGER NOT NULL DEFAULT 0,
+    decided_at INTEGER,
+    field_hlc TEXT NOT NULL DEFAULT '{}'
+);

@@ -12,6 +12,7 @@ import com.vaultflow.shared.store.AppendOutcome
 import com.vaultflow.shared.store.Command
 import com.vaultflow.shared.store.DayPlanService
 import com.vaultflow.shared.store.EventStore
+import com.vaultflow.shared.store.PlanDraftService
 import com.vaultflow.shared.store.VaultFlowDatabase
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
@@ -79,14 +80,24 @@ data class AgentRunResult(
     val latencyMs: Long = 0L,
     /** Reminders auto-committed by this run (id → fireAt) so the platform can arm OS alarms. */
     val scheduledReminders: List<Pair<String, Long>> = emptyList(),
+    /** Slice 8d: deterministic READ results shown under the reply (never fed back to the planner). */
+    val toolResults: List<ToolResult> = emptyList(),
+    /** Slice 8d: `ask_user` question that ended the run (outcome `asked_user`). */
+    val question: AskQuestion? = null,
+    /** Slice 8d: plan drafts created by `propose_plan`. */
+    val draftIds: List<String> = emptyList(),
 ) {
     val plannerUnavailable: Boolean get() = outcome == OUTCOME_PLANNER_UNAVAILABLE
 
     companion object {
         const val OUTCOME_PLANNER_UNAVAILABLE = "planner_unavailable"
         const val OUTCOME_PLANNER_FAILED = "planner_failed"
+        const val OUTCOME_ASKED_USER = "asked_user"
     }
 }
+
+/** Slice 8d `ask_user`: a USER-provenance question (and ≤ 4 options) that ends the run. */
+data class AskQuestion(val runId: String, val request: String, val question: String, val options: List<String>)
 
 /**
  * Deterministic CaMeL Plan Interpreter (ARCHITECTURE §5, §6).
@@ -109,10 +120,15 @@ class PlanInterpreter(
     private val deviceAffinity: String = "phone",
     /** Slice 9a hybrid retrieval for `search_vault`. Null = legacy keyword scan only. */
     private val retriever: HybridRetriever? = null,
+    /** Slice 8d: `propose_plan` executor (null = propose_plan is gate-rejected as unavailable). */
+    planDrafts: PlanDraftService? = null,
+    /** Slice 8d: Desk EXTERNAL-local allowlist ([NoExternalActions] on Android: every id is denied). */
+    private val external: ExternalActions = NoExternalActions,
 ) {
     private val queries = database.vaultFlowQueries
     private val goalsQueries = database.goalsQueries
-    private val builder = ToolCommandBuilder(queries, deviceAffinity)
+    private val builder = ToolCommandBuilder(queries, deviceAffinity, planDrafts = planDrafts, external = external)
+    private val readTools = DayReadTools(database, clockNowMs)
 
     /** USER-only planner context from the real read models. */
     fun plannerContext(nowMs: Long = clockNowMs()): List<ContextRow> {
@@ -211,6 +227,9 @@ class PlanInterpreter(
         val committedItems = mutableListOf<String>()
         val queuedActions = mutableListOf<String>()
         val reminders = mutableListOf<Pair<String, Long>>()
+        val toolResults = mutableListOf<ToolResult>()
+        val draftIds = mutableListOf<String>()
+        var question: AskQuestion? = null
         var deniedCount = 0
 
         for (step in plan.steps) {
@@ -225,22 +244,46 @@ class PlanInterpreter(
             val mergedCaps = resolvedArgs.values.flatMap { it.caps }.toSet().ifEmpty { setOf(CapSource.USER) }
             val capTags = mergedCaps.map { it.tag }.sorted()
 
+            if (step.tool == "ask_user") {
+                // Slice 8d: the question is shown verbatim to the owner, so it must be USER provenance only
+                // (a NOTE / Reader-derived question could phish the owner). Static check: it is the last step.
+                val q = resolvedArgs["question"]
+                val opts = resolvedArgs["options"]
+                if (q == null || !q.isTrustedOnly() || (opts != null && !opts.isTrustedOnly())) {
+                    trace.add(StepTrace(step.id, step.tool, "gate_reject", "HIGH", capTags, "ask_user text must be USER provenance"))
+                    continue
+                }
+                val options = opts?.value.orEmpty().split('|').map { it.trim().take(MAX_OPTION_CHARS) }
+                    .filter { it.isNotEmpty() }.distinct().take(MAX_OPTIONS)
+                question = AskQuestion(runId.value, request.take(MAX_REQUEST_CHARS), q.value.trim().take(MAX_QUESTION_CHARS), options)
+                trace.add(StepTrace(step.id, step.tool, "read", "NONE", capTags, "asked_user"))
+                break
+            }
+
             if (tool.effect == Effect.READ) {
                 val output = executeRead(step, resolvedArgs, reader)
-                stepOutputs[step.id] = output
-                trace.add(StepTrace(step.id, step.tool, "read", "NONE", output.caps.map { it.tag }.sorted()))
+                stepOutputs[step.id] = output.value
+                output.display?.let(toolResults::add)
+                trace.add(StepTrace(step.id, step.tool, "read", "NONE", output.value.caps.map { it.tag }.sorted()))
                 continue
             }
 
-            // Gate pipeline: schema/semantic → CapabilityPolicy → risk
             val plainArgs = resolvedArgs.mapValues { it.value.value }
-            val build = builder.build(tool.name, plainArgs, mergedCaps.sorted(), clockNowMs())
-            if (build is EffectBuild.Invalid && !build.code.startsWith("no_executor")) {
+            // Slice 8d: EXTERNAL-local is decided by the policy FIRST (Deny on untrusted caps / unknown id) against
+            // the user's real allowlist, before any lookup of what the id would run.
+            val allowlist = if (tool.effect == Effect.EXTERNAL_LOCAL) external.allowlist(tool.name) else ToolRegistry.ALLOWLISTED_SCRIPTS
+            val policyDecision = CapabilityPolicy.evaluate(tool, resolvedArgs, allowlist)
+            val risk = classifyRisk(tool, resolvedArgs)
+            // Gate pipeline: schema/semantic → CapabilityPolicy → risk
+            val build = if (tool.effect == Effect.EXTERNAL_LOCAL && policyDecision is PolicyDecision.Deny) {
+                null
+            } else {
+                builder.build(tool.name, plainArgs, mergedCaps.sorted(), clockNowMs())
+            }
+            if (build is EffectBuild.Invalid) {
                 trace.add(StepTrace(step.id, step.tool, "gate_reject", "HIGH", capTags, build.code))
                 continue
             }
-            val policyDecision = CapabilityPolicy.evaluate(tool, resolvedArgs)
-            val risk = classifyRisk(tool, resolvedArgs)
 
             when (policyDecision) {
                 is PolicyDecision.Allow -> {
@@ -248,8 +291,9 @@ class PlanInterpreter(
                         val outcomes = eventStore.append(build.commands, Actor("brain:interpreter"), sagaId = runId)
                         val eventIds = outcomes.filterIsInstance<AppendOutcome.Applied>().map { it.event.id.value }
                         build.createdId?.let { id ->
-                            if (tool.name == "create_item") committedItems.add(id)
-                            stepOutputs[step.id] = TaggedValue(mapOf("id" to id, "value" to id), mergedCaps)
+                            if (tool.name == "create_item" || tool.name == "draft_reply") committedItems.add(id)
+                            if (tool.name == "propose_plan") draftIds.add(id)
+                            stepOutputs[step.id] = TaggedValue(mapOf("id" to id, "value" to id) + build.outputs, mergedCaps)
                         }
                         build.scheduledReminder?.let(reminders::add)
                         trace.add(StepTrace(step.id, step.tool, "allow", risk, capTags, eventIds = eventIds))
@@ -298,8 +342,9 @@ class PlanInterpreter(
         }
 
         val outcome = when {
-            deniedCount > 0 && committedItems.isEmpty() && queuedActions.isEmpty() -> "denied"
+            deniedCount > 0 && committedItems.isEmpty() && queuedActions.isEmpty() && draftIds.isEmpty() -> "denied"
             queuedActions.isNotEmpty() -> "queued"
+            question != null -> AgentRunResult.OUTCOME_ASKED_USER
             else -> "completed"
         }
         val latency = recordRun(runId, skill, skillVer, planner.modelName, inputHash, planJson, trace, outcome, startMs)
@@ -313,6 +358,9 @@ class PlanInterpreter(
             reply = plan.reply,
             latencyMs = latency,
             scheduledReminders = reminders,
+            toolResults = toolResults,
+            question = question,
+            draftIds = draftIds,
         )
     }
 
@@ -363,7 +411,25 @@ class PlanInterpreter(
         return Resolved.Ok(out)
     }
 
+    private class ReadOut(val value: TaggedValue<Map<String, String>>, val display: ToolResult? = null)
+
     private suspend fun executeRead(
+        step: PlanStep,
+        args: Map<String, TaggedValue<String>>,
+        reader: Reader,
+    ): ReadOut = when (step.tool) {
+        // ---- Slice 8d brain tools ----
+        "list_day" -> readTools.listDay(step.id, args["day"]?.value).let { o ->
+            // Arg caps (e.g. a day picked from a Reader value) propagate too.
+            ReadOut(o.value.copy(caps = o.value.caps + args.values.flatMap { it.caps }), o.display)
+        }
+        "get_stats" -> readTools.getStats(step.id, args["range"]?.value, args["metric"]?.value).let { o ->
+            ReadOut(o.value.copy(caps = o.value.caps + args.values.flatMap { it.caps }), o.display)
+        }
+        else -> ReadOut(executeLegacyRead(step, args, reader))
+    }
+
+    private suspend fun executeLegacyRead(
         step: PlanStep,
         args: Map<String, TaggedValue<String>>,
         reader: Reader,
@@ -497,6 +563,10 @@ class PlanInterpreter(
 
     companion object {
         const val APPROVAL_EXPIRY_MS: Long = 48L * 60L * 60L * 1000L
+        const val MAX_OPTIONS = 4
+        const val MAX_OPTION_CHARS = 60
+        const val MAX_QUESTION_CHARS = 200
+        const val MAX_REQUEST_CHARS = 1000
         private const val DAY_MS: Long = 24L * 60L * 60L * 1000L
     }
 }

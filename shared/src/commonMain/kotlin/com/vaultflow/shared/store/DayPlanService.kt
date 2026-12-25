@@ -117,10 +117,47 @@ class DayPlanService(
 
     private suspend fun planTodayLocked(trigger: String): PlanOutcome {
         val nowMs = clockNowMs()
-        val day = today(nowMs)
+        val p = computeProposal(today(nowMs), nowMs, trigger)
+        val unchanged = p.superseded.isEmpty() && p.resets.isEmpty() &&
+            p.newBlocks.all { nb ->
+                val row = p.existingById[nb.blockId]
+                row != null && row.start_at == nb.startAt && row.end_at == nb.endAt
+            } &&
+            queries.selectPlanDay(p.day).executeAsOneOrNull()?.not_today ==
+            EventCodec.json.encodeToString<List<NotTodaySnapshot>>(p.notToday)
+        if (unchanged) return PlanOutcome(changed = false, eventId = null)
+
+        val out = eventStore.append(
+            listOf(Command.ProposePlan(p.day, trigger, p.newBlocks, p.superseded, p.notToday, caps = p.caps)) + p.resets,
+            Actor.SYSTEM,
+        ).first()
+        return PlanOutcome(changed = true, eventId = (out as? AppendOutcome.Applied)?.event?.id)
+    }
+
+    /** Result of one deterministic planning pass (nothing appended). */
+    internal data class Proposal(
+        val day: String,
+        val newBlocks: List<PlanBlockSnapshot>,
+        val superseded: List<String>,
+        val notToday: List<NotTodaySnapshot>,
+        val caps: List<CapSource>,
+        val resets: List<GoalsCommand.UpdateBlockProgress>,
+        val existingById: Map<String, Plan_blocks>,
+    )
+
+    /**
+     * Pure planning pass over the read models for [day] (Flow E steps 1–6): builds planner inputs, runs the
+     * [DayPlanner], and returns the blocks to (re)place, the blocks to supersede and "Not today". Never appends.
+     * With a [window] (IST minutes, Slice 8d `propose_plan` scopes) only blocks fully inside the window may
+     * move, and new blocks are placed only inside it. Locked / started / done / past blocks never move.
+     */
+    internal fun computeProposal(day: LocalDate, nowMs: Long, trigger: String, window: IntRange? = null): Proposal {
         val dayStr = day.toString()
-        val dayStartMs = atMinute(day, profile.dayStartMin)
-        val dayEndMs = atMinute(day, profile.dayEndMin)
+        val startMin = window?.let { maxOf(profile.dayStartMin, it.first) } ?: profile.dayStartMin
+        val endMin = window?.let { minOf(profile.dayEndMin, it.last) } ?: profile.dayEndMin
+        val dayStartMs = atMinute(day, startMin)
+        val dayEndMs = atMinute(day, endMin)
+        val activePlanner = if (window == null) planner else DayPlanner(profile.copy(dayStartMin = startMin, dayEndMin = endMin))
 
         // Slice 5a inputs: goal links, block progress (Start/Done/Skip), today's habits.
         val linkedProjectIds = goalsQueries.selectGoalLinkedProjectIds().executeAsList().toSet()
@@ -169,6 +206,8 @@ class DayPlanService(
                 else -> r.item_id !in openTaskIds
             }
             when {
+                // Slice 8d scoped draft: anything not fully inside the window stays exactly where it is.
+                window != null && (r.start_at < dayStartMs || r.end_at > dayEndMs) -> true
                 status == GoalsProjector.STATUS_SKIPPED -> false
                 status == GoalsProjector.STATUS_DONE || status == GoalsProjector.STATUS_STARTED -> true
                 gone && r.start_at >= nowMs -> false
@@ -182,7 +221,7 @@ class DayPlanService(
         }
         val energy = latestEnergy(day)?.let { listOf(EnergyCheckin(it.second, it.first)) }.orEmpty()
 
-        val plan = planner.plan(day, nowMs, tasks, fixed, existing, energy, habits)
+        val plan = activePlanner.plan(day, nowMs, tasks, fixed, existing, energy, habits)
 
         val existingById = existingRows.associateBy { it.id }
         val newBlocks = plan.blocks
@@ -226,21 +265,7 @@ class DayPlanService(
                     planCaps,
                 )
             }
-
-        val unchanged = superseded.isEmpty() && resets.isEmpty() &&
-            newBlocks.all { nb ->
-                val row = existingById[nb.blockId]
-                row != null && row.start_at == nb.startAt && row.end_at == nb.endAt
-            } &&
-            queries.selectPlanDay(dayStr).executeAsOneOrNull()?.not_today ==
-            EventCodec.json.encodeToString<List<NotTodaySnapshot>>(notToday)
-        if (unchanged) return PlanOutcome(changed = false, eventId = null)
-
-        val out = eventStore.append(
-            listOf(Command.ProposePlan(dayStr, trigger, newBlocks, superseded, notToday, caps = planCaps)) + resets,
-            Actor.SYSTEM,
-        ).first()
-        return PlanOutcome(changed = true, eventId = (out as? AppendOutcome.Applied)?.event?.id)
+        return Proposal(dayStr, newBlocks, superseded, notToday, planCaps, resets, existingById)
     }
 
     suspend fun setLocked(blockId: String, locked: Boolean): PlanEditResult = mutex.withLock {

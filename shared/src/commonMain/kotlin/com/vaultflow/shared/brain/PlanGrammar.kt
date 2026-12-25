@@ -9,6 +9,8 @@ data class ToolArg(
     val enumValues: List<String>? = null,
     /** Literal values must be digits (references are allowed). */
     val numeric: Boolean = false,
+    /** Slice 8d: literal values must be `today` | `tomorrow` | `YYYY-MM-DD`. */
+    val dayValue: Boolean = false,
 )
 
 data class ToolSignature(
@@ -21,9 +23,9 @@ data class ToolSignature(
 
 /**
  * The subset of [ToolRegistry] the LLM planner is shown and allowed to emit (prompt + GBNF).
- * Only tools the Interpreter / [ToolCommandBuilder] actually execute are exposed. Registry tools
- * without an executor yet (`list_day`, `get_stats`, `propose_plan`, `draft_reply`, `ask_user`,
- * `open_workspace`, `run_script`) stay in the registry for the static checker + safety suite.
+ * Only tools the Interpreter / [ToolCommandBuilder] actually execute are exposed. Slice 8d added
+ * executors for every registry tool; the Desk EXTERNAL-local tools (`open_workspace`, `run_script`)
+ * are shown only to the Desk skill ([SkillRegistry.ASSISTANT_DESK]) and only with configured ids.
  *
  * Arg order is fixed (the grammar emits args in this order) and every tool's first arg is required.
  */
@@ -31,6 +33,14 @@ object ToolSignatures {
     val ITEM_KINDS = listOf("task", "note", "idea")
     val ITEM_STATUSES = listOf("open", "done")
     val ENERGY_VALUES = listOf("1", "2", "3", "4", "5")
+    val STAT_RANGES = listOf("day", "week", "month")
+    val STAT_METRICS = listOf("all", "tasks", "adherence", "habits", "work")
+    val PLAN_SCOPES = listOf("day", "morning", "afternoon", "evening")
+    val LIST_DAY_OUTPUTS = listOf("day", "blocks", "tasks", "reminders", "habits", "summary")
+    val GET_STATS_OUTPUTS = listOf(
+        "range", "tasks_done", "blocks_done", "blocks_skipped", "blocks_overrun", "adherence_pct", "best_streak",
+        "work_minutes", "summary",
+    )
 
     val EXPOSED: List<ToolSignature> = listOf(
         ToolSignature(
@@ -109,29 +119,88 @@ object ToolSignatures {
             "DELETE, soft (needs approval). Archives an item; undoable.",
             listOf(ToolArg("id", true, "item id from CONTEXT or \$sN.id")),
         ),
+        // ---- Slice 8d brain tools ----
+        ToolSignature(
+            "list_day",
+            "READ. Shows the user a day: plan blocks, tasks due, reminders, habits. Use for 'what's my day'.",
+            listOf(ToolArg("day", false, "today|tomorrow|YYYY-MM-DD", dayValue = true)),
+            outputs = LIST_DAY_OUTPUTS,
+        ),
+        ToolSignature(
+            "get_stats",
+            "READ. Shows the user numbers: tasks done, plan adherence, habit streak, work minutes.",
+            listOf(
+                ToolArg("range", true, "period", enumValues = STAT_RANGES),
+                ToolArg("metric", false, "focus", enumValues = STAT_METRICS),
+            ),
+            outputs = GET_STATS_OUTPUTS,
+        ),
+        ToolSignature(
+            "propose_plan",
+            "CREATE. Drafts a day plan with the real planner; the user accepts it in the Plan tab.",
+            listOf(
+                ToolArg("day", false, "today|tomorrow|YYYY-MM-DD", dayValue = true),
+                ToolArg("scope", false, "part of the day", enumValues = PLAN_SCOPES),
+            ),
+            outputs = listOf("id", "blocks"),
+        ),
+        ToolSignature(
+            "draft_reply",
+            "CREATE. Saves a reply DRAFT for an item (never sends anything).",
+            listOf(
+                ToolArg("to_item", true, "item id from CONTEXT or \$sN.id"),
+                ToolArg("text", true, "draft text"),
+            ),
+            outputs = listOf("id"),
+        ),
+        ToolSignature(
+            "ask_user",
+            "Ends the run with ONE question to the user. Must be the last step.",
+            listOf(
+                ToolArg("question", true, "short question"),
+                ToolArg("options", false, "up to 4 answers separated by |"),
+            ),
+        ),
     )
 
-    /**
-     * Registry tools NOT shown to the LLM (no executor yet, or Desk EXTERNAL-local). Their args are
-     * still checked by [StaticPlanChecker] when a plan (e.g. from a test planner) uses them.
-     */
-    val INTERNAL: List<ToolSignature> = listOf(
-        ToolSignature("list_day", "READ.", listOf(ToolArg("day", false, "YYYY-MM-DD"))),
-        ToolSignature("get_stats", "READ.", listOf(ToolArg("kind", false, "stat kind"))),
-        ToolSignature("ask_user", "Ends the run with a question.", listOf(ToolArg("question", true, "question"))),
-        ToolSignature("propose_plan", "CREATE.", listOf(ToolArg("day", false, "YYYY-MM-DD"))),
-        ToolSignature("draft_reply", "CREATE.", listOf(ToolArg("text", true, "draft"), ToolArg("to", false, "recipient"))),
-        ToolSignature("open_workspace", "EXTERNAL-local.", listOf(ToolArg("scriptId", false, "id"), ToolArg("workspace", false, "id"))),
-        ToolSignature("run_script", "EXTERNAL-local.", listOf(ToolArg("scriptId", true, "allowlisted script id"))),
+    /** Desk-only EXTERNAL-local tools (skill `assistant_desk`). The id enum comes from the user's Desk settings. */
+    val DESK_EXTERNAL: List<ToolSignature> = listOf(
+        ToolSignature(
+            "open_workspace",
+            "EXTERNAL-local (needs approval). Opens one of the user's configured workspaces.",
+            listOf(ToolArg("id", true, "configured workspace id")),
+        ),
+        ToolSignature(
+            "run_script",
+            "EXTERNAL-local (needs approval). Runs one of the user's configured scripts.",
+            listOf(ToolArg("id", true, "configured script id")),
+        ),
     )
 
-    val ALL: List<ToolSignature> = EXPOSED + INTERNAL
+    val ALL: List<ToolSignature> = EXPOSED + DESK_EXTERNAL
 
     val BY_NAME: Map<String, ToolSignature> = ALL.associateBy { it.tool }
 
+    private val ISO_DAY = Regex("""^\d{4}-\d{2}-\d{2}$""")
+
+    fun isDayArg(v: String): Boolean = v == "today" || v == "tomorrow" || ISO_DAY.matches(v)
+
+    /**
+     * Signatures shown to the LLM for [skill]. Desk EXTERNAL-local tools appear only for `assistant_desk` and only
+     * when the user configured at least one id (their `id` arg becomes an enum of exactly those ids).
+     */
+    fun forSkill(skill: String, externalIds: Map<String, List<String>> = emptyMap()): List<ToolSignature> {
+        if (skill != SkillRegistry.ASSISTANT_DESK) return EXPOSED
+        val ext = DESK_EXTERNAL.mapNotNull { sig ->
+            val ids = externalIds[sig.tool].orEmpty().filter { it.isNotBlank() }.distinct().sorted()
+            if (ids.isEmpty()) null else sig.copy(args = sig.args.map { it.copy(enumValues = ids) })
+        }
+        return EXPOSED + ext
+    }
+
     /** Prompt block listing tools, args and outputs. */
-    fun promptBlock(): String = buildString {
-        for (sig in EXPOSED) {
+    fun promptBlock(signatures: List<ToolSignature> = EXPOSED): String = buildString {
+        for (sig in signatures) {
             append("- ").append(sig.tool).append('(')
             append(
                 sig.args.joinToString(", ") { a ->

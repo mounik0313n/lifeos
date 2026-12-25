@@ -85,7 +85,7 @@ class DesktopDbMigrationTest {
             val d2 = factory.createDriver(name)
             try {
                 assertEquals(VaultFlowDatabase.Schema.version, userVersion(d2))
-                assertEquals(8L, VaultFlowDatabase.Schema.version)
+                assertEquals(9L, VaultFlowDatabase.Schema.version)
                 val db = VaultFlowDatabase(d2)
                 val q = db.vaultFlowQueries
                 assertEquals("Survives migration", q.selectItemById("keep-1").executeAsOne().title)
@@ -314,7 +314,7 @@ class DesktopDbMigrationTest {
 
             val d2 = factory.createDriver(name)
             try {
-                assertEquals(8L, userVersion(d2))
+                assertEquals(9L, userVersion(d2))
                 val db = VaultFlowDatabase(d2)
                 assertEquals("Survives v7", db.vaultFlowQueries.selectItemById("keep-7").executeAsOne().title)
                 val store2 = EventStore(db, node = "desk01", clockNowMs = { 1_798_000_100_000L })
@@ -357,7 +357,7 @@ class DesktopDbMigrationTest {
 
             val d2 = factory.createDriver(name)
             try {
-                assertEquals(8L, userVersion(d2))
+                assertEquals(9L, userVersion(d2))
                 val db = VaultFlowDatabase(d2)
                 assertEquals("Survives v8", db.vaultFlowQueries.selectItemById("keep-8").executeAsOne().title)
                 val store2 = EventStore(db, node = "desk01", clockNowMs = { 1_798_000_100_000L })
@@ -379,6 +379,51 @@ class DesktopDbMigrationTest {
                 store2.rebuildProjections()
                 assertEquals(1, db.memoryQueries.selectVisibleEpisodes().executeAsList().size)
                 assertEquals("lite", db.nightQueries.selectMorningPack("2026-12-26").executeAsOne().kind)
+            } finally {
+                d2.close()
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun v8DatabaseMigratesToV9KeepingAllRowsAndAddsPlanDrafts() = runBlockingTest {
+        val dir = createTempDirectory("vf-desk-migrate9-").toFile()
+        try {
+            val factory = DesktopDbFactory(dir)
+            val name = "migrate9.db"
+            val d1 = factory.createDriver(name)
+            val store1 = EventStore(VaultFlowDatabase(d1), node = "desk01", clockNowMs = { 1_798_000_000_000L })
+            store1.append(listOf(Command.CreateItem(Id("keep-9"), ItemSnapshot(kind = "task", title = "Survives v9"))), Actor.USER)
+            val eventsBefore = store1.readAllRawEvents()
+            d1.execute(null, "DROP TABLE plan_drafts", 0)
+            d1.execute(null, "PRAGMA user_version = 8", 0)
+            d1.close()
+
+            val d2 = factory.createDriver(name)
+            try {
+                assertEquals(9L, userVersion(d2))
+                val db = VaultFlowDatabase(d2)
+                assertEquals("Survives v9", db.vaultFlowQueries.selectItemById("keep-9").executeAsOne().title)
+                val store2 = EventStore(db, node = "desk01", clockNowMs = { 1_798_000_100_000L })
+                assertEquals(eventsBefore, store2.readAllRawEvents())
+                store2.append(
+                    listOf(
+                        com.vaultflow.shared.store.BrainToolCommand.ProposeDraft(
+                            Id("draft-9"),
+                            com.vaultflow.shared.events.PlanDraftSnapshot(
+                                "2026-12-25", "day",
+                                listOf(PlanBlockSnapshot("plan:2026-12-25:keep-9", "2026-12-25", 1_798_000_200_000L, 1_798_002_000_000L, "keep-9", "task")),
+                            ),
+                            listOf(CapSource.USER),
+                        ),
+                    ),
+                    Actor.USER,
+                )
+                assertEquals(1, db.brainToolsQueries.selectOpenPlanDraftsFromDay("2026-12-25").executeAsList().size)
+                store2.rebuildProjections()
+                assertEquals(1, db.brainToolsQueries.selectOpenPlanDraftsFromDay("2026-12-25").executeAsList().size, "plan_drafts rebuilt from events")
             } finally {
                 d2.close()
             }

@@ -24,7 +24,15 @@ object PlanMessages {
         "conflict" -> "Couldn't save: that changed on another device. Try again."
         "replanned_overrun" -> "You ran more than 50% over, so the rest of today was re-planned."
         "replanned_skipped_twice" -> "Skipped twice: moved to Not today and the rest of today was re-planned."
-        else -> "Couldn't do that ($code)."
+        // Slice 8d plan drafts.
+        "draft_not_found" -> "That draft no longer exists."
+        "already_accepted", "already_rejected", "already_withdrawn" -> "That draft was already decided."
+        "nothing_to_undo" -> "Nothing to undo for that draft."
+        else -> when {
+            code.startsWith("stale_draft") -> "The plan changed since this draft was made (locked, started or past block). Ask for a new draft."
+            code.startsWith("undo_partial") -> "Undid part of the draft; some blocks were changed again since."
+            else -> "Couldn't do that ($code)."
+        }
     }
 
     fun notTodayReason(reason: String): String = when (reason) {

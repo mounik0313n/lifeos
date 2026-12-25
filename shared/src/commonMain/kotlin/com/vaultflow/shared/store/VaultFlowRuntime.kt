@@ -69,6 +69,11 @@ import com.vaultflow.shared.ui.IstFormatter
 import com.vaultflow.shared.ui.ItemUiModel
 import com.vaultflow.shared.ui.VaultFlowUiState
 import com.vaultflow.shared.ui.WarningUiModel
+import com.vaultflow.shared.brain.ExternalActions
+import com.vaultflow.shared.brain.NoExternalActions
+import com.vaultflow.shared.ui.AskQuestionUi
+import com.vaultflow.shared.ui.PlanDraftBlockUi
+import com.vaultflow.shared.ui.PlanDraftUi
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -156,6 +161,8 @@ class VaultFlowRuntime(
     private val retrieval: RetrievalWiring? = null,
     /** Slice 9b: Night Mind platform pieces (Desk backup, brain session, window watcher). Null = no Night Mind. */
     private val night: NightWiring? = null,
+    /** Slice 8d: Desk EXTERNAL-local allowlist + runner. Android: none (every id denied). */
+    private val externalActions: ExternalActions = NoExternalActions,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val readyDeferred = CompletableDeferred<DbState.Ready>()
@@ -203,19 +210,6 @@ class VaultFlowRuntime(
                     deviceAffinity = deviceAffinity,
                     reflex = parts9a.classifier,
                 )
-                val interp = PlanInterpreter(
-                    database = db,
-                    eventStore = store,
-                    clockNowMs = clockNowMs,
-                    deviceAffinity = deviceAffinity,
-                    retriever = parts9a.retriever,
-                )
-                val sync = SyncSession(
-                    localNode = nodeId,
-                    database = db,
-                    eventStore = store,
-                    clockNowMs = clockNowMs,
-                )
                 val profile = DayProfile()
                 val dayPlan = DayPlanService(
                     database = db,
@@ -224,7 +218,24 @@ class VaultFlowRuntime(
                     profile = profile,
                     planner = DayPlanner(profile),
                 )
-                val approvals = ApprovalService(db, store, clockNowMs, deviceAffinity)
+                // ---- brain tools ---- (Slice 8d: propose_plan drafts + EXTERNAL-local into interpreter/approvals)
+                val drafts = PlanDraftService(db, store, clockNowMs, dayPlan)
+                val interp = PlanInterpreter(
+                    database = db,
+                    eventStore = store,
+                    clockNowMs = clockNowMs,
+                    deviceAffinity = deviceAffinity,
+                    retriever = parts9a.retriever,
+                    planDrafts = drafts,
+                    external = externalActions,
+                )
+                val sync = SyncSession(
+                    localNode = nodeId,
+                    database = db,
+                    eventStore = store,
+                    clockNowMs = clockNowMs,
+                )
+                val approvals = ApprovalService(db, store, clockNowMs, deviceAffinity, drafts, externalActions)
                 val askModel = AskReadModel(db, approvals)
                 val r = DbState.Ready(db, store)
                 stateMutex.withLock {
@@ -236,6 +247,7 @@ class VaultFlowRuntime(
                     approvalService = approvals
                     askReadModel = askModel
                     retrievalParts = parts9a
+                    planDraftService = drafts // brain tools
                 }
                 _dbState.value = r
                 readyDeferred.complete(r)
@@ -581,11 +593,12 @@ class VaultFlowRuntime(
         val reader = brain?.reader ?: UnconfiguredReader()
         _uiState.update { it.copy(ask = it.ask.copy(running = true, message = null)) }
         try {
-            val result = runAgentRequest(request.trim(), planner, reader, SkillRegistry.ASSISTANT)
+            val result = runAgentRequest(request.trim(), planner, reader, brain?.skill ?: SkillRegistry.ASSISTANT)
             for ((id, at) in result.scheduledReminders) onReminderScheduled?.invoke(id, at)
             val model = stateMutex.withLock { askReadModel }
             val ui = withContext(ioDispatcher) { model?.result(result, model.planJsonOf(result.runId.value)) }
             _uiState.update { it.copy(ask = it.ask.copy(last = ui, message = AskMessages.forFailure(result.failure))) }
+            publishQuestion(result) // brain tools
             result
         } finally {
             _uiState.update { it.copy(ask = it.ask.copy(running = false)) }
@@ -650,7 +663,8 @@ class VaultFlowRuntime(
             val (msg, saga) = when (out) {
                 is ApprovalOutcome.Committed -> {
                     for ((id, at) in out.reminders) onReminderScheduled?.invoke(id, at)
-                    (if (out.eventIds.isEmpty()) "Rejected." else "Applied ${out.eventIds.size} change(s).") to
+                    val ran = externalRunMessage(out) // brain tools
+                    (ran ?: if (out.eventIds.isEmpty()) "Rejected." else "Applied ${out.eventIds.size} change(s).") to
                         out.sagaId.takeIf { out.eventIds.isNotEmpty() }
                 }
                 is ApprovalOutcome.Failed -> "Approval failed (${out.code}); rolled back ${out.compensated} change(s)." to null
@@ -1400,5 +1414,95 @@ class VaultFlowRuntime(
             )
         }
         refreshVaultState() // Slice 9a
+        refreshBrainToolsState(nowMs) // Slice 8d
     }
+
+    // ---- brain tools ----
+    // Slice 8d: propose_plan drafts (Plan tab Accept / Reject / Undo), ask_user question card (answer = a new
+    // USER request), EXTERNAL-local result messages. Every write goes through the services → EventStore.
+
+    private var planDraftService: PlanDraftService? = null
+
+    private fun publishQuestion(result: AgentRunResult) {
+        val q = result.question
+        _uiState.update {
+            it.copy(
+                ask = it.ask.copy(
+                    question = q?.let { x -> AskQuestionUi(x.runId, x.request, x.question, x.options) },
+                    questionAnswer = "",
+                ),
+            )
+        }
+    }
+
+    /**
+     * Continues an `ask_user` conversation: the owner's answer (USER provenance) plus the original request and the
+     * question (both owner/planner text from USER-only context) form a NEW request through the normal Flow B path.
+     */
+    suspend fun answerQuestion(answer: String): AgentRunResult? {
+        val q = _uiState.value.ask.question ?: return null
+        val clean = answer.trim().take(AnswerLimits.MAX_ANSWER_CHARS)
+        if (clean.isEmpty()) return null
+        _uiState.update { it.copy(ask = it.ask.copy(question = null, questionAnswer = "")) }
+        return runAgentRequest(AnswerLimits.followUp(q.request, q.question, clean))
+    }
+
+    suspend fun acceptPlanDraft(draftId: String): DraftResult = draftAction { it.accept(draftId) }.also { out ->
+        if (out is DraftResult.Done) _uiState.update { it.copy(plan = it.plan.copy(acceptedDraftId = draftId)) }
+    }
+
+    suspend fun rejectPlanDraft(draftId: String): DraftResult = draftAction { it.reject(draftId) }
+
+    suspend fun undoAcceptPlanDraft(draftId: String): DraftResult = draftAction { it.undoAccept(draftId) }.also { out ->
+        if (out is DraftResult.Done) _uiState.update { it.copy(plan = it.plan.copy(acceptedDraftId = null)) }
+    }
+
+    private suspend fun draftAction(action: suspend (PlanDraftService) -> DraftResult): DraftResult = withContext(ioDispatcher) {
+        awaitReady()
+        val svc = stateMutex.withLock { checkNotNull(planDraftService) }
+        val out = action(svc)
+        val msg = when (out) {
+            is DraftResult.Done -> null
+            is DraftResult.Refused -> out.reason
+        }
+        showPlanMessage(msg)
+        refreshStateAwait()
+        out
+    }
+
+    private fun externalRunMessage(out: ApprovalOutcome.Committed): String? {
+        if (out.externalRuns.isEmpty()) return null
+        return out.externalRuns.joinToString("; ") { (id, r) ->
+            when {
+                r.timedOut -> "$id timed out (stopped)"
+                r.exitCode != null -> "Ran $id: exit ${r.exitCode}"
+                else -> "$id did not start (${r.error ?: "error"})"
+            }
+        }
+    }
+
+    private suspend fun refreshBrainToolsState(nowMs: Long) {
+        val svc = stateMutex.withLock { planDraftService } ?: return
+        val drafts = svc.openDrafts(nowMs).map { d ->
+            PlanDraftUi(
+                id = d.id,
+                day = d.day,
+                scope = d.scope,
+                blocks = d.blocks.map { b -> PlanDraftBlockUi(b.title, b.kind, b.startAtMs, b.endAtMs) },
+                supersededCount = d.supersededCount,
+                notTodayCount = d.notTodayCount,
+            )
+        }
+        _uiState.update { it.copy(plan = it.plan.copy(drafts = drafts)) }
+    }
+
+    /** Follow-up request text for an answered `ask_user` question. */
+    object AnswerLimits {
+        const val MAX_ANSWER_CHARS = 300
+
+        fun followUp(request: String, question: String, answer: String): String =
+            "$request\n(You asked: $question My answer: $answer)"
+    }
+
+    // ---- end brain tools ----
 }

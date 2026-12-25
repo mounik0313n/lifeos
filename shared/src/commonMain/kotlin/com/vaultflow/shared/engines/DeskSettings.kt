@@ -23,7 +23,31 @@ data class DeskSettings(
     val maxNudgesPerDay: Int = 3,
     val driftThresholdMin: Int = 10,
     val sampleIntervalSec: Int = 30,
+    /**
+     * Slice 8d EXTERNAL-local allowlist (`run_script` / `open_workspace`), set by the owner in the Desk Scripts
+     * tab. Ships EMPTY: with nothing configured both tools are hidden from the planner and every id is denied.
+     */
+    val scripts: List<DeskScript> = emptyList(),
 )
+
+/**
+ * One allowlisted EXTERNAL-local action. The model only ever names [id]; [command] (program + fixed args, no
+ * shell) and [workingDir] are the owner's.
+ */
+@Serializable
+data class DeskScript(
+    val id: String,
+    /** `script` (run_script) | `workspace` (open_workspace). */
+    val kind: String = KIND_SCRIPT,
+    val command: List<String>,
+    val workingDir: String,
+    val timeoutSec: Int = 60,
+) {
+    companion object {
+        const val KIND_SCRIPT = "script"
+        const val KIND_WORKSPACE = "workspace"
+    }
+}
 
 data class DeskSettingsLoad(
     val settings: DeskSettings,
@@ -82,8 +106,45 @@ object DeskSettingsCodec {
             errors += "sampleIntervalSec must be 5..300; using ${defaults.sampleIntervalSec}"
             s = s.copy(sampleIntervalSec = defaults.sampleIntervalSec)
         }
+        // Slice 8d: an invalid script entry is DROPPED (never "fixed up"), with a reason.
+        val seen = mutableSetOf<String>()
+        val scripts = s.scripts.filter { sc ->
+            val why = scriptError(sc) ?: if (!seen.add("${sc.kind}:${sc.id}")) "duplicate id" else null
+            if (why != null) errors += "script '${sc.id.take(40)}' ignored: $why"
+            why == null
+        }
+        if (scripts.size != s.scripts.size) s = s.copy(scripts = scripts)
         return DeskSettingsLoad(s, errors)
     }
+
+    private val SCRIPT_ID = Regex("^[a-z][a-z0-9_-]{0,31}$")
+
+    /** Program names that are shells / script hosts: running one would turn fixed args into arbitrary code. */
+    val SHELL_PROGRAMS = setOf(
+        "cmd", "powershell", "pwsh", "bash", "sh", "zsh", "wsl", "wscript", "cscript", "mshta", "python", "python3",
+        "py", "node", "perl", "ruby", "rundll32", "regsvr32", "conhost", "start",
+    )
+
+    /** Null when [sc] is an acceptable allowlist entry. Path checks that need a filesystem happen at run time. */
+    fun scriptError(sc: DeskScript): String? {
+        if (!SCRIPT_ID.matches(sc.id)) return "id must be lowercase a-z0-9_- (max 32)"
+        if (sc.kind != DeskScript.KIND_SCRIPT && sc.kind != DeskScript.KIND_WORKSPACE) return "kind must be script|workspace"
+        if (sc.command.isEmpty() || sc.command.size > 16 || sc.command.any { it.isBlank() || it.length > 400 }) return "command must be 1-16 non-empty parts"
+        if (programName(sc.command.first()) in SHELL_PROGRAMS) return "shell interpreters are not allowed"
+        if (sc.command.drop(1).any { it.equals("/c", true) || it.equals("/k", true) || it.equals("-c", true) || it.equals("-command", true) }) {
+            return "shell switches are not allowed"
+        }
+        if (sc.workingDir.isBlank() || !isAbsolutePath(sc.workingDir)) return "workingDir must be an absolute path"
+        if (sc.timeoutSec !in 1..3600) return "timeoutSec must be 1..3600"
+        return null
+    }
+
+    /** `C:\x\Tool.EXE` → `tool`. */
+    fun programName(path: String): String =
+        path.trim().replace('\\', '/').substringAfterLast('/').lowercase().removeSuffix(".exe").removeSuffix(".com")
+
+    fun isAbsolutePath(p: String): Boolean =
+        p.startsWith("/") || p.startsWith("\\\\") || (p.length >= 3 && p[0].isLetter() && p[1] == ':' && (p[2] == '\\' || p[2] == '/'))
 
     fun sensorConfig(s: DeskSettings): WorkSensorConfig = WorkSensorConfig(
         sampleIntervalSec = s.sampleIntervalSec,

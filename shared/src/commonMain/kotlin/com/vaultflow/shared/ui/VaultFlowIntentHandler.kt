@@ -85,6 +85,7 @@ class VaultFlowIntentHandler(
             is GoalsIntent -> handleGoalsIntent(runtime, scope, intent) // Slice 5a
             is VaultIntent -> handleVaultIntent(runtime, scope, intent) // Slice 9a
             is NightIntent -> handleNightIntent(runtime, scope, intent) // Slice 9b
+            is BrainToolsIntent -> handleBrainToolsIntent(runtime, scope, intent) // Slice 8d
         }
     }
 

@@ -12,4 +12,6 @@ class BrainWiring(
     val planner: Planner,
     val reader: Reader,
     val control: BrainControl? = null,
+    /** Slice 8d: static-check skill for Ask requests (`assistant`, or `assistant_desk` with EXTERNAL-local tools). */
+    val skill: String = SkillRegistry.ASSISTANT,
 )
