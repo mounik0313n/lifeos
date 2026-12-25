@@ -1,0 +1,188 @@
+package com.vaultflow.shared.guide
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import com.vaultflow.shared.ui.GuideIntent
+import com.vaultflow.shared.ui.LeftoverChoice
+import com.vaultflow.shared.ui.VaultFlowIntent
+import com.vaultflow.shared.ui.kit.Banner
+import com.vaultflow.shared.ui.kit.ButtonKind
+import com.vaultflow.shared.ui.kit.Tone
+import com.vaultflow.shared.ui.kit.VfButton
+import com.vaultflow.shared.ui.kit.VfCard
+import com.vaultflow.shared.ui.kit.VfChip
+import com.vaultflow.shared.ui.theme.Vf
+import com.vaultflow.shared.ui.theme.VfIcons
+import com.vaultflow.shared.ui.theme.VfSpace
+import kotlinx.datetime.DatePeriod
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.plus
+
+/**
+ * Now-tab GUIDE section (replaces the old "NEXT ACTION" hero; note for the UI owner in docs/plans/guide-agentic.md):
+ * the primary action + why + one-tap buttons, up to 2 alternatives, "I'm stuck", the overload card, the Close-the-day
+ * card, routine cards, the work-life line and the routine toggles. Pure rendering of [GuideUiState] → [GuideIntent]s.
+ */
+@Composable
+internal fun GuideSection(g: GuideUiState, onIntent: (VaultFlowIntent) -> Unit) {
+    val c = Vf.colors
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(VfSpace.s)) {
+        g.message?.let { msg ->
+            Banner(msg, tone = Tone.INFO) {
+                if (g.undoSagaId != null) VfButton("Undo", { onIntent(GuideIntent.Undo) }, kind = ButtonKind.GHOST, compact = true, icon = VfIcons.Undo)
+                VfButton("OK", { onIntent(GuideIntent.DismissMessage) }, kind = ButtonKind.GHOST, compact = true)
+            }
+        }
+        val p = g.primary ?: return@Column
+        VfCard(raised = true) {
+            Text("DO THIS NOW", style = Vf.type.overline.copy(brush = Vf.gradientH), color = c.accent)
+            Spacer(Modifier.height(VfSpace.s))
+            Text(p.label, style = Vf.type.headline, color = c.text, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            if (p.why.isNotBlank()) Text(p.why, style = Vf.type.body, color = c.textMuted, modifier = Modifier.padding(top = VfSpace.xs))
+            ButtonsRow(p, primary = true, onIntent)
+            for (a in g.alternatives) {
+                Row(Modifier.fillMaxWidth().padding(top = VfSpace.s), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("OR  " + a.label, style = Vf.type.bodyStrong, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (a.why.isNotBlank()) Text(a.why, style = Vf.type.caption, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    a.buttons.firstOrNull()?.let { b -> VfButton(b.label, { onIntent(GuideIntent.Act(a, b)) }, kind = ButtonKind.GHOST, compact = true) }
+                }
+            }
+            Row(Modifier.padding(top = VfSpace.s), horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
+                VfButton(if (g.stuckOpen) "Hide next-hour plan" else "I'm stuck", { onIntent(GuideIntent.ToggleStuck) }, kind = ButtonKind.GHOST, compact = true, icon = VfIcons.Sparkle)
+                g.workLife?.let { VfChip(it.headline, tone = Tone.INFO, icon = VfIcons.Activity) }
+            }
+            if (g.stuckOpen && g.stuck.isNotEmpty()) {
+                Column(Modifier.padding(top = VfSpace.s)) {
+                    Text("NEXT HOUR", style = Vf.type.overline, color = c.textMuted)
+                    g.stuck.forEachIndexed { i, st ->
+                        Text("${i + 1}. ${st.text}" + if (st.minutes > 0) " · ${st.minutes}m" else "", style = Vf.type.body, color = c.text)
+                    }
+                    val split = p.itemId.takeIf { p.kind == GuideKind.TASK || p.kind == GuideKind.BLOCK }
+                    if (split != null) VfButton("Break into 3 subtasks", { onIntent(GuideIntent.SplitTask(split)) }, kind = ButtonKind.AI, compact = true, icon = VfIcons.Plus)
+                }
+            }
+        }
+        g.overload?.let { o -> OverloadCard(o, g, onIntent) }
+        g.closeDay?.let { cd -> CloseDayCard(cd, g.tomorrowDay, onIntent) }
+        for (card in g.cards) {
+            VfCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(card.title, style = Vf.type.bodyStrong, color = c.text, modifier = Modifier.weight(1f))
+                    VfButton("Dismiss", { onIntent(GuideIntent.DismissCard(card.id)) }, kind = ButtonKind.GHOST, compact = true, icon = VfIcons.Close)
+                }
+                Text(card.body, style = Vf.type.body, color = c.textMuted)
+            }
+        }
+        RoutineToggles(g.settings, onIntent)
+    }
+}
+
+@Composable
+private fun ButtonsRow(a: GuideAction, primary: Boolean, onIntent: (VaultFlowIntent) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = VfSpace.m),
+        horizontalArrangement = Arrangement.spacedBy(VfSpace.s),
+    ) {
+        a.buttons.forEachIndexed { i, b ->
+            VfButton(b.label, { onIntent(GuideIntent.Act(a, b)) }, kind = if (primary && i == 0) ButtonKind.PRIMARY else ButtonKind.SECONDARY, compact = i > 0, icon = if (i == 0) VfIcons.Check else null)
+        }
+    }
+}
+
+@Composable
+private fun OverloadCard(o: OverloadReport, g: GuideUiState, onIntent: (VaultFlowIntent) -> Unit) {
+    val c = Vf.colors
+    VfCard {
+        Text(o.headline.uppercase(), style = Vf.type.overline, color = c.danger)
+        Text(o.summary, style = Vf.type.bodyStrong, color = c.text)
+        for (iss in o.issues) Text("• " + iss.text, style = Vf.type.caption, color = c.textMuted)
+        o.fixText?.let { Text("Proposed fix: $it", style = Vf.type.body, color = c.text, modifier = Modifier.padding(top = VfSpace.xs)) }
+        Row(Modifier.padding(top = VfSpace.s), horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
+            val run = g.fixRunId
+            if (g.fixPending > 0 && run != null) {
+                VfButton("Accept fix (${g.fixPending})", { onIntent(GuideIntent.AcceptFix(run)) }, kind = ButtonKind.PRIMARY, compact = true, icon = VfIcons.Check)
+                VfButton("Review in Ask", { onIntent(GuideIntent.Act(GuideAction("approvals", GuideKind.APPROVALS, "", "", 0), GuideButton.OPEN_APPROVALS)) }, kind = ButtonKind.GHOST, compact = true)
+            } else if (o.fixText != null) {
+                VfButton("Propose fix (draft)", { onIntent(GuideIntent.ProposeFix) }, kind = ButtonKind.SECONDARY, compact = true, icon = VfIcons.Plan)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CloseDayCard(cd: GuideService.CloseDay, tomorrowDay: String, onIntent: (VaultFlowIntent) -> Unit) {
+    val c = Vf.colors
+    var picking by remember { mutableStateOf<String?>(null) }
+    VfCard {
+        Text("CLOSE THE DAY", style = Vf.type.overline, color = c.accent)
+        Text("${cd.doneToday} done today. ${GuideRoutines.windDown(cd.doneToday)}", style = Vf.type.body, color = c.text)
+        for (t in cd.leftovers) {
+            Text(t.label, style = Vf.type.bodyStrong, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = VfSpace.s))
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(VfSpace.xs)) {
+                VfChip("Tomorrow", onClick = { onIntent(GuideIntent.Leftover(t.id, LeftoverChoice.TOMORROW)) })
+                VfChip("Pick day", selected = picking == t.id, onClick = { picking = if (picking == t.id) null else t.id })
+                VfChip("Someday", onClick = { onIntent(GuideIntent.Leftover(t.id, LeftoverChoice.SOMEDAY)) })
+                VfChip("Done", tone = Tone.SUCCESS, onClick = { onIntent(GuideIntent.Leftover(t.id, LeftoverChoice.DONE)) })
+                VfChip("Drop", tone = Tone.DANGER, onClick = { onIntent(GuideIntent.Leftover(t.id, LeftoverChoice.DROP)) })
+            }
+            if (picking == t.id) {
+                val base = runCatching { LocalDate.parse(tomorrowDay) }.getOrNull()
+                if (base != null) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(VfSpace.xs)) {
+                        for (d in 1..6) {
+                            val day = base.plus(DatePeriod(days = d))
+                            VfChip("${day.dayOfWeek.name.take(3).lowercase().replaceFirstChar { it.uppercase() }} ${day.day}", onClick = {
+                                picking = null
+                                onIntent(GuideIntent.Leftover(t.id, LeftoverChoice.PICK_DAY, day.toString()))
+                            })
+                        }
+                    }
+                }
+            }
+        }
+        if (cd.tomorrowTop.isNotEmpty()) {
+            Text("TOMORROW'S TOP 3", style = Vf.type.overline, color = c.textMuted, modifier = Modifier.padding(top = VfSpace.m))
+            cd.tomorrowTop.forEachIndexed { i, t -> Text("${i + 1}. ${t.label}" + if (t.id in cd.pinned) "  (pinned)" else "", style = Vf.type.body, color = c.text) }
+            val allPinned = cd.tomorrowTop.all { it.id in cd.pinned }
+            if (!allPinned) {
+                VfButton("Pin these for tomorrow", { onIntent(GuideIntent.PinTomorrow(cd.tomorrowTop.map { it.id })) }, kind = ButtonKind.SECONDARY, compact = true, icon = VfIcons.Flag)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RoutineToggles(s: GuideSettings, onIntent: (VaultFlowIntent) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(VfSpace.xs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("Guide:", style = Vf.type.caption, color = Vf.colors.textFaint)
+        Spacer(Modifier.width(VfSpace.xs))
+        for (r in GuideRoutine.entries) {
+            val on = s.enabled(r)
+            VfChip(r.id.replaceFirstChar { it.uppercase() }, selected = on, onClick = { onIntent(GuideIntent.SetRoutine(r, !on)) })
+        }
+        VfChip("Protect evening", selected = s.protectEvening, onClick = { onIntent(GuideIntent.SetProtectEvening(!s.protectEvening)) })
+    }
+}

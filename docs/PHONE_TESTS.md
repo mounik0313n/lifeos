@@ -91,3 +91,12 @@ Expected: **NO** VaultFlow disk read/write violations on the main thread.
 8. Tap energy **1**: deep tasks (if any) move to "Not today" with "needs more energy…".
 9. Swipe the app away, reopen, tap **Plan**: blocks, locks and fixed events are unchanged.
 10. Quick check for main-thread disk access: `adb logcat -d | Select-String "StrictMode"` should show no new violations from the Plan tab.
+
+## GUIDE — Now "Do this now", routines, close the day (DEVICE-PENDING)
+Plan: `docs/plans/guide-agentic.md`. Synthetic tasks only. Report PASS/FAIL per step.
+- G1 Now shows "DO THIS NOW" with a why-line and one-tap buttons; tap Done on a task → it leaves Now.
+- G2 Capture a task due in 1 h and one overdue → the overdue one is primary; "I'm stuck" shows a 3-step next-hour plan.
+- G3 Ask "ab kya karu" / "nenu ippudu emi cheyyali" → instant reply (no model needed), nothing new in Inbox.
+- G4 Add tasks whose estimates exceed today's free time → "Your day doesn't fit" card → Propose fix → Accept fix moves them to tomorrow; Undo in Ask restores.
+- G5 After 06:30, wait for the 15-min worker → one "Good morning" notification (budget 3/day, none in quiet hours) + a draft in Plan; nothing auto-accepted.
+- G6 After 22:00 → Close the day card: Tomorrow / Pick day / Someday / Done / Drop (Drop waits in Ask approvals); Pin tomorrow's top 3.

@@ -8,6 +8,11 @@
 - `VaultFlow.exe --mcp --profile <dir>`: hand-written MCP (JSON-RPC 2.0) over stdio, no socket, no new dependency. 14 registry tools; every effect (even CREATE) is queued for owner approval with actor `mcp:<client>`; reads return USER-provenance rows only (`[from note]` markers). OFF by default (Desk → Local MCP). Per-call profile lock, or a DPAPI file relay to the running Desk. Ids-only log. Selftest phase `mcp` (112). Docs: `docs/mcp.md`.
 - Skill map: `skill.*` Undoable events folded in memory (no migration), evidence from WorkSensor repos / USER habits / goals / logged practice, target presets, gap analysis, weekly practice-plan DRAFT (accept → tasks), progress, next 3 actions; Skills screen on Desk + phone (More).
 
+## Unreleased — GUIDE: "what should I do now?", routines, close the day, work-life (2026-12-26 overnight)
+- Now: "DO THIS NOW" = deterministic next-best-action across plan blocks, due/overdue tasks, meds, habits, time slots, meeting prep, energy/sleep, screen time, breaks, shutdown, weekend, skills and approvals, with a why-line, one-tap buttons and up to 2 alternatives; "I'm stuck" → 3-step next-hour plan + split into subtasks.
+- "Your day doesn't fit" card (capacity, double-booking, impossible deadlines, too many P3, med × meeting) with a fix queued for approval; morning / midday / shutdown / weekly routines (cards + drafts only, nudge budget, quiet hours, toggles); Close the day (Tomorrow / Pick day / Someday / Done / Drop, pin tomorrow's top 3 → planner userPin); work-life score; protect evening.
+- Ask: "what should I do now" / "nenu ippudu emi cheyyali" / "ab kya karu" answered deterministically (no LLM). Desk selftest `--phase guide`. No migration, no new dependency. Phone DEVICE-PENDING. Plan: `docs/plans/guide-agentic.md`.
+
 ## Unreleased — Phone connectors: Calendar, Health Connect, Usage stats (2026-12-25 overnight)
 - Calendar (CalendarContract, `READ_CALENDAR`): meetings for today + 14 days become planner fixed events (SENSOR caps, never planner context); the plan avoids them and re-plans when one is added (ContentObserver + hourly).
 - Health Connect (`connect-client:1.1.0`, daily aggregates only): steps, sleep, resting HR, exercise minutes; 30-day hot tier; a short night lowers the day's energy curve by 1.

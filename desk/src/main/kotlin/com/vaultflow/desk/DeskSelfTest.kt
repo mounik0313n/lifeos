@@ -50,6 +50,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * `sync` real two-process Desk<->Desk sync over Noise/TCP on 127.0.0.1 (Slice 7b, sync/SyncSelfTest.kt) ·
  * `security` H1: dev-passphrase DB → DPAPI-wrapped raw key rekey, open timings, lock state machine (SecuritySelfTest.kt) ·
  * `guardian` H2 Guardian checks, sandbox probes, chaos + heal ladder, real 2-crash safe mode (GuardianSelfTest.kt) ·
+ * `guide` next-best-action, Ask routing (EN/TE/HI), overload fix queued, morning routine card + draft (GuideSelfTest.kt) ·
  * `rules` drift → SignalBus → rules engine: nudge + card, cooldown, budget, quiet hours, OTP drop (Slice 10, RulesSelfTest.kt) ·
  * `mcp` Local MCP server (direct + relay path) and the skill map on the real encrypted file DB (mcp/McpSelfTest.kt) ·
  */
@@ -107,6 +108,7 @@ internal object DeskSelfTest {
                 PHASE_NIGHT -> runNightSelfTest(profileDir, db, nodeId) // Slice 9b (NightSelfTest.kt)
                 PHASE_EVALS -> runEvalSelfTest(profileDir, db, args) // Slice 9c (EvalSelfTest.kt)
                 PHASE_GUARDIAN -> runGuardianSelfTest(profileDir, db, nodeId) // H2 (GuardianSelfTest.kt)
+                PHASE_GUIDE -> runGuideSelfTest(db, nodeId) // GUIDE (GuideSelfTest.kt)
                 8 -> runBlocking { deskPhase8(profileDir, nodeId) }
                 9 -> runBlocking { deskPhase9(db, nodeId) }
                 else -> {
@@ -135,6 +137,7 @@ internal object DeskSelfTest {
     private const val PHASE_UI = 110
     private const val PHASE_LIFE = 111 // 108-110 already taken
     private const val PHASE_MCP = 112 // Local MCP + skill map (2026-12-26, mcp/McpSelfTest.kt)
+    private const val PHASE_GUIDE = 113
 
     /** Exit code for an unknown `--phase` name (distinct from a test FAIL = 1). */
     const val EXIT_UNKNOWN_PHASE = 2
@@ -153,6 +156,7 @@ internal object DeskSelfTest {
         "ui" to PHASE_UI, // UI redesign (UiSelfTest.kt)
         "life" to PHASE_LIFE, // Life areas + Coach (LifeSelfTest.kt)
         "mcp" to PHASE_MCP, // Local MCP + skill map (2026-12-26)
+        "guide" to PHASE_GUIDE, // GUIDE (GuideSelfTest.kt)
     )
 
     /** Every accepted non-numeric `--phase` value. */

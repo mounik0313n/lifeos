@@ -86,6 +86,7 @@ class PhoneComposition(
             runCatching { connectors.pullAll() }
             runCatching { rules.onTimeTick() }
             runCatching { life?.tick(rules) } // coach: missed-dose / evening / weekly cards + budgeted nudges
+            runCatching { runtime.guideTick(AndroidNudgeSink(app)) } // GUIDE routines (DEVICE-PENDING)
         }
         return report
     }

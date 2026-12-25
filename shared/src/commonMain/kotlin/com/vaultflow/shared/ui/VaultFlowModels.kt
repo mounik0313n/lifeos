@@ -144,6 +144,7 @@ data class VaultFlowUiState(
     val quarantine: List<QuarantineUi> = emptyList(),
     val guardian: GuardianUiState = GuardianUiState(),
     val connectors: ConnectorsUiState = ConnectorsUiState(), // Connectors (calendar, health, usage; Android)
+    val guide: com.vaultflow.shared.guide.GuideUiState = com.vaultflow.shared.guide.GuideUiState(), // GUIDE (docs/plans/guide-agentic.md)
 )
 
 sealed interface VaultFlowIntent {

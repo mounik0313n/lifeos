@@ -101,6 +101,7 @@ class VaultFlowIntentHandler(
             is UpdatesIntent -> handleUpdatesIntent(runtime, scope, intent) // Slice 9c
             is BrainToolsIntent -> handleBrainToolsIntent(runtime, scope, intent) // Slice 8d
             is GuardianIntent -> handleGuardianIntent(intent) // H2
+            is GuideIntent -> handleGuideIntent(runtime, scope, intent) // GUIDE
             is ConnectorsIntent -> { onConnectorsIntent(intent); null } // Connectors
         }
     }

@@ -90,6 +90,7 @@ class DayPlanService(
     private val queries = database.vaultFlowQueries
     private val goalsQueries = database.goalsQueries
     private val healthReader = com.vaultflow.shared.connectors.HealthDailyReader(database)
+    private val pinsDb = database // GUIDE: planner userPin input (docs/plans/guide-agentic.md)
     private val mutex = Mutex()
 
     fun today(nowMs: Long = clockNowMs()): LocalDate = IstTime.toLocalDateTime(nowMs).date
@@ -180,6 +181,7 @@ class DayPlanService(
         // the caps of every task / habit it places or lists, so NOTE- or NOTIF-derived inputs are never USER-labelled.
         val capsById = allTaskRows.associate { it.id to EventCodec.decodeCaps(it.caps) } +
             habitRows.associate { "habit:" + it.id to EventCodec.decodeCaps(it.caps) }
+        val pinned = com.vaultflow.shared.guide.GuidePins.pinnedFor(pinsDb, day) // GUIDE: Close the day → top 3 pinned
         val tasks = taskRows.map { row ->
             CandidateTask(
                 id = row.id,
@@ -191,6 +193,7 @@ class DayPlanService(
                 createdAtMs = row.created_at,
                 goalLinked = row.project_id != null && row.project_id in linkedProjectIds,
                 recentlyTouched = row.updated_at >= nowMs - DAY_MS,
+                userPinned = row.id in pinned,
             )
         }
         val fixed = fixedEventsBetween(dayStartMs, dayEndMs).map { FixedEvent(it.id, it.title, it.startAtMs, it.endAtMs) }

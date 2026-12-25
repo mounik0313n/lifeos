@@ -63,7 +63,9 @@ internal const val NOW_NEXT_MAX = 5
 @Composable
 internal fun NowTab(state: VaultFlowUiState, onIntent: (VaultFlowIntent) -> Unit) {
     val open = state.nowItems.filter { it.status != "done" }
-    val hero = open.firstOrNull()
+    // GUIDE (docs/plans/guide-agentic.md): when the guide has a primary action it replaces the old hero card.
+    val guideOn = state.guide.primary != null
+    val hero = if (guideOn) null else open.firstOrNull()
     // nowItems is already ranked and capped by the runtime; nowMoreCount is what stayed in Inbox.
     val rest = open.filter { it.id != hero?.id }
     val shown = rest.take(NOW_NEXT_MAX)
@@ -79,6 +81,9 @@ internal fun NowTab(state: VaultFlowUiState, onIntent: (VaultFlowIntent) -> Unit
                     VfButton("OK", { onIntent(GoalsIntent.DismissGoalsMessage) }, kind = ButtonKind.GHOST, compact = true)
                 }
             }
+        }
+        if (guideOn) {
+            item(key = "guide") { com.vaultflow.shared.guide.GuideSection(state.guide, onIntent) }
         }
         if (hero != null) {
             item(key = "hero") { HeroCard(hero, state.goals.projects, state.nowItems.count { it.status == "done" }, state.nowItems.size, onIntent) }

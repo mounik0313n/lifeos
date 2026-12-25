@@ -128,6 +128,9 @@ internal class DeskController(
         }
     }
 
+    /** GUIDE routine notifications → Desk tray notices (same channel as rule nudges). */
+    private val guideSink = NudgeSink { n -> notices.post(DeskNotice(n.title, n.text, DeskNotice.Kind.NUDGE)) }
+
     fun start() {
         _state.value = _state.value.copy(settings = settings)
         if (settings.errors.isNotEmpty()) {
@@ -187,6 +190,7 @@ internal class DeskController(
             val result = runCatching { r.tick() }
             rules?.let { e -> runCatching { e.onTimeTick(clockNowMs()) } }
             runCatching { life?.tick(rules) } // Life coach: nudges through the rules engine + due cards (throttled to 5 min)
+            runCatching { runtime.guideTick(guideSink) } // GUIDE routines (cards / drafts only; nudge budget inside)
             result.onSuccess { tick ->
                 tick.nudge?.let { n ->
                     notices.post(

@@ -1,6 +1,15 @@
 package com.vaultflow.shared.store
 
 import com.vaultflow.shared.brain.AgentRunResult
+import com.vaultflow.shared.guide.GuideAskRouter
+import com.vaultflow.shared.guide.GuidePorts
+import com.vaultflow.shared.guide.GuideRoutine
+import com.vaultflow.shared.guide.GuideService
+import com.vaultflow.shared.guide.RoutineRun
+import com.vaultflow.shared.guide.StuckPlan
+import com.vaultflow.shared.guide.WorkLifeScoreSource
+import com.vaultflow.shared.guide.uiState
+import com.vaultflow.shared.rules.NudgeSink
 import com.vaultflow.shared.brain.embed.EmbedderState
 import com.vaultflow.shared.brain.embed.Embedder
 import com.vaultflow.shared.brain.embed.RetrievalWiring
@@ -207,6 +216,8 @@ class VaultFlowRuntime(
      * editor, …) and after every applied sync batch. Null = platform without alarms.
      */
     private val onRemindersChanged: (suspend () -> Unit)? = null,
+    /** GUIDE (docs/plans/guide-agentic.md): meds / skills / time-slot ports of the other lanes (no-ops by default). */
+    private val guidePorts: GuidePorts = GuidePorts(),
 ) {
     // H2: no unhandled coroutine exception may escape the runtime scope (codes only, never content).
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher + CoroutineExceptionHandler { _, t -> recordUncaught(t) })
@@ -220,6 +231,7 @@ class VaultFlowRuntime(
     private var planInterpreter: PlanInterpreter? = null
     private var syncSession: SyncSession? = null
     private var dayPlanService: DayPlanService? = null
+    private var guideServiceRef: GuideService? = null // GUIDE
     private var started = false
     private var flushing = false
 
@@ -285,6 +297,7 @@ class VaultFlowRuntime(
                 )
                 val approvals = ApprovalService(db, store, clockNowMs, deviceAffinity, drafts, externalActions)
                 val askModel = AskReadModel(db, approvals)
+                val guide = GuideService(db, store, clockNowMs, dayPlan, drafts, guidePorts, profile, deviceAffinity) // GUIDE
                 val r = DbState.Ready(db, store)
                 stateMutex.withLock {
                     readyState = r
@@ -296,6 +309,7 @@ class VaultFlowRuntime(
                     askReadModel = askModel
                     retrievalParts = parts9a
                     planDraftService = drafts // brain tools
+                    guideServiceRef = guide // GUIDE
                 }
                 _dbState.value = r
                 readyDeferred.complete(r)
@@ -712,6 +726,7 @@ class VaultFlowRuntime(
      * `uiState.ask.message` says "Local model not running". Requests are serialized (one LLM slot).
      */
     suspend fun runAgentRequest(request: String): AgentRunResult = brainMutex.withLock {
+        GuideAskRouter.match(request)?.let { q -> return@withLock guideAnswer(q) } // GUIDE: deterministic, no LLM
         val live = brain?.takeUnless { brainDegraded } // H2: Guardian degraded the chat model → offline mode
         val base = live?.planner ?: UnconfiguredPlanner()
         val reader = live?.reader ?: UnconfiguredReader()
@@ -1932,6 +1947,7 @@ class VaultFlowRuntime(
         val goalsView = goalsServiceOrNull()?.view(nowMs) // Slice 5a
         val (nightUi, pack) = nightUiState(_uiState.value.night) // Slice 9b
         val h2 = readH2State(ready) // H2
+        val guideUi = stateMutex.withLock { guideServiceRef }?.let { g -> runCatching { g.uiState(nowMs, _uiState.value.guide) }.getOrNull() } // GUIDE
         refreshPublishHook?.invoke() // audit #13 test seam
 
         _uiState.update { state ->
@@ -1963,6 +1979,12 @@ class VaultFlowRuntime(
                 morningPack = pack,
                 deadLetters = h2.first, // H2
                 quarantine = h2.second, // H2 / audit #9
+                guide = guideUi?.let { gu ->
+                    gu.copy(
+                        message = state.guide.message, undoSagaId = state.guide.undoSagaId, stuckOpen = state.guide.stuckOpen,
+                        closeDayOpen = gu.closeDayOpen,
+                    )
+                } ?: state.guide, // GUIDE
             )
         }
         refreshVaultState() // Slice 9a
@@ -2058,4 +2080,49 @@ class VaultFlowRuntime(
     }
 
     // ---- end brain tools ----
+
+    // ---- GUIDE (docs/plans/guide-agentic.md) ----
+
+    suspend fun guideService(): GuideService {
+        awaitReady()
+        return stateMutex.withLock { checkNotNull(guideServiceRef) }
+    }
+
+    /** Dashboard lane: daily work-life score. Null until the DB is open. */
+    suspend fun workLifeSource(): WorkLifeScoreSource? = stateMutex.withLock { guideServiceRef }
+
+    /** Routines tick (Desk sensor loop, phone periodic worker, app start). Cards / drafts / queued approvals only. */
+    suspend fun guideTick(sink: NudgeSink? = null): List<RoutineRun> = withContext(ioDispatcher) {
+        val runs = guideService().tick(sink)
+        if (runs.isNotEmpty()) refreshStateAwait()
+        runs
+    }
+
+    suspend fun guideRunRoutine(routine: GuideRoutine, sink: NudgeSink? = null): RoutineRun? = withContext(ioDispatcher) {
+        guideService().tick(sink, force = routine).firstOrNull().also { refreshStateAwait() }
+    }
+
+    /** Ask "what should I do now?" (3 languages): code-built reply from the guide; nothing is written. */
+    private suspend fun guideAnswer(q: com.vaultflow.shared.guide.GuideQuestion): AgentRunResult = withContext(ioDispatcher) {
+        val t0 = clockNowMs()
+        val g = guideService()
+        val snap = g.snapshot(t0)
+        val ranking = com.vaultflow.shared.guide.NextBestAction.rank(snap)
+        val text = GuideAskRouter.reply(q, ranking, if (q.stuck) StuckPlan.build(snap, ranking) else null)
+        val id = Id.uuidv7(t0)
+        val result = AgentRunResult(
+            runId = id, outcome = OUTCOME_GUIDE, trace = emptyList(), committedItemIds = emptyList(), queuedActionIds = emptyList(),
+            deniedCount = 0, reply = text, latencyMs = clockNowMs() - t0,
+        )
+        _uiState.update {
+            it.copy(
+                ask = it.ask.copy(last = com.vaultflow.shared.ui.AskResultUi(id.value, OUTCOME_GUIDE, text, null, result.latencyMs, emptyList(), false), message = null),
+                guide = it.guide.copy(stuckOpen = it.guide.stuckOpen || q.stuck),
+            )
+        }
+        result
+    }
 }
+
+/** AgentRunResult.outcome of a deterministic guide answer (no planner call, no agent_runs row). */
+const val OUTCOME_GUIDE = "guide"
