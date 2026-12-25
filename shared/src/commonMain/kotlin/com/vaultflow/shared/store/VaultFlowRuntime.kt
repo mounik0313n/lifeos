@@ -1090,6 +1090,7 @@ class VaultFlowRuntime(
                 id = r.id, kind = r.kind, title = r.title, body = r.body, dueAt = r.due_at, updatedAt = r.updated_at,
                 caps = caps, status = r.status, priority = r.priority.toInt(), energy = r.energy?.toInt(),
                 estimateMin = r.estimate_min?.toInt(), projectId = r.project_id, area = r.area,
+                sensitivity = r.sensitivity,
             ),
             area = r.area,
             projectTitle = r.project_id?.let { pid -> db.goalsQueries.selectProjectById(pid).executeAsOneOrNull()?.title },
@@ -1525,6 +1526,7 @@ class VaultFlowRuntime(
                 estimateMin = row.estimate_min?.toInt(),
                 projectId = row.project_id,
                 area = row.area,
+                sensitivity = row.sensitivity,
             )
         }
         val persistedIds = persistedItems.map { it.id }.toSet()

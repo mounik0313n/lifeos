@@ -28,7 +28,7 @@ import kotlinx.coroutines.delay
  * Pause/Resume, Stop. In-memory only (no focus event exists in the event model yet).
  */
 @Composable
-internal fun FocusOverlayWindow(focus: FocusSession, state: FocusState) {
+internal fun FocusOverlayWindow(focus: FocusSession, state: FocusState, redacted: Boolean = false) {
     val target = when (state) {
         is FocusState.Running -> state.target
         is FocusState.Paused -> state.target
@@ -53,7 +53,7 @@ internal fun FocusOverlayWindow(focus: FocusSession, state: FocusState) {
         MaterialTheme {
             Surface(tonalElevation = 6.dp) {
                 Column(Modifier.padding(10.dp)) {
-                    Text(target.title.ifBlank { "Focus" }.take(40), fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(if (redacted) "Focus" else target.title.ifBlank { "Focus" }.take(40), fontWeight = FontWeight.Bold, maxLines = 1)
                     Text(
                         if (remaining <= 0) "Block over" else FocusSession.formatRemaining(remaining) + if (state is FocusState.Paused) "  (paused)" else "",
                         style = MaterialTheme.typography.headlineSmall,

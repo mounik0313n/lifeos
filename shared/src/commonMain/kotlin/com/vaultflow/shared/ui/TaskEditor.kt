@@ -45,7 +45,10 @@ internal fun TaskItemCard(item: ItemUiModel, projects: List<ProjectUiModel>, onI
                 )
                 if (!item.isPending) {
                     TextButton(onClick = { onIntent(GoalsIntent.SetTaskDone(item.id, !done)) }) { Text(if (done) "Reopen" else "Done") }
-                    TextButton(onClick = { editing = !editing }) { Text(if (editing) "Close" else "Edit") }
+                    val gate = LocalSensitiveOpenGate.current
+                    TextButton(onClick = {
+                        if (editing) editing = false else gate.requestOpen(item.sensitivity) { editing = true }
+                    }) { Text(if (editing) "Close" else "Edit") }
                 }
             }
             Spacer(Modifier.height(4.dp))
@@ -53,6 +56,7 @@ internal fun TaskItemCard(item: ItemUiModel, projects: List<ProjectUiModel>, onI
                 Text(text = item.kind.uppercase() + if (done) " · DONE" else "", style = MaterialTheme.typography.labelSmall)
                 Text(text = "caps:${item.caps.joinToString(",") { it.tag }}", style = MaterialTheme.typography.labelSmall)
                 item.area?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
+                if (item.sensitivity != "normal") Text("sensitive:${item.sensitivity}", style = MaterialTheme.typography.labelSmall)
                 if (item.priority > 0) Text("P${item.priority}", style = MaterialTheme.typography.labelSmall)
                 item.energy?.let { Text("energy $it", style = MaterialTheme.typography.labelSmall) }
                 item.estimateMin?.let { Text("${it}m", style = MaterialTheme.typography.labelSmall) }

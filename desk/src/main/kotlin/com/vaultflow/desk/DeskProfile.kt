@@ -14,7 +14,7 @@ internal object DeskProfile {
         return dir.apply { mkdirs() }
     }
 
-    private fun defaultDir(): File {
+    fun defaultDir(): File {
         val os = System.getProperty("os.name").lowercase()
         val base = when {
             os.contains("win") -> System.getenv("APPDATA")?.let(::File)

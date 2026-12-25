@@ -4,8 +4,6 @@ import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.db.SqlDriver
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import java.io.File
-import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
 
 /**
  * Desktop SQLCipher-compatible driver via `io.github.willena:sqlite-jdbc`
@@ -16,44 +14,42 @@ import java.nio.charset.StandardCharsets
  * - `< Schema.version` -> `Schema.migrate(driver, current, Schema.version)` then update `user_version`
  * - `== Schema.version` -> open as-is (safe on reopen).
  *
- * NOTE: Key-in-URL is used for Slice 2 dev passphrase only; H1 must migrate to `PRAGMA key`.
+ * H1: the key is passed in connection properties ([SqlCipherKeys]), never in the JDBC URL. Callers pick
+ * the key: the String overloads keep the Slice 2 dev-passphrase behaviour (tests, selftests, 9b restore
+ * drills); the Desk composition root passes the DPAPI-wrapped [DbKey.Raw] (see `DbKeyMigration`).
  */
 class DesktopDbFactory(
     private val baseDir: File? = null,
 ) : DbFactory {
 
-    override fun createDriver(dbName: String, passphrase: String): SqlDriver {
-        val url = if (dbName == JdbcSqliteDriver.IN_MEMORY) {
-            JdbcSqliteDriver.IN_MEMORY
-        } else {
-            val file = if (baseDir != null) File(baseDir, dbName) else File(dbName)
-            file.parentFile?.mkdirs()
-            val encodedKey = URLEncoder.encode(passphrase, StandardCharsets.UTF_8)
-            val normalizedPath = file.absolutePath.replace('\\', '/')
-            "jdbc:sqlite:file:$normalizedPath?cipher=sqlcipher&legacy=4&key=$encodedKey"
+    override fun createDriver(dbName: String, passphrase: String): SqlDriver =
+        createDriver(dbName, DbKey.Passphrase(passphrase))
+
+    /** Opens (creating if needed) [dbName] under [baseDir] with [key]. */
+    fun createDriver(dbName: String, key: DbKey): SqlDriver {
+        if (dbName == JdbcSqliteDriver.IN_MEMORY) {
+            return JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { ensureSchemaVersion(it) }
         }
-        // File DBs reuse idle connections: every SQLCipher open re-derives the key (~90 ms).
-        val driver = if (url == JdbcSqliteDriver.IN_MEMORY) JdbcSqliteDriver(url) else PooledSqliteDriver(url)
-        try {
-            ensureSchemaVersion(driver)
-        } catch (t: Throwable) {
-            driver.close() // never leak a half-opened handle (Windows keeps the file locked)
-            throw t
-        }
-        return driver
+        val file = if (baseDir != null) File(baseDir, dbName) else File(dbName)
+        file.parentFile?.mkdirs()
+        return openFile(file, key)
     }
 
     /** Opens an existing encrypted DB without re-running schema creation. */
-    fun openExisting(file: File, passphrase: String = DEV_DB_PASSPHRASE): SqlDriver {
-        val encodedKey = URLEncoder.encode(passphrase, StandardCharsets.UTF_8)
-        val normalizedPath = file.absolutePath.replace('\\', '/')
-        val url = "jdbc:sqlite:file:$normalizedPath?cipher=sqlcipher&legacy=4&key=$encodedKey"
-        val driver = PooledSqliteDriver(url)
+    fun openExisting(file: File, passphrase: String = DEV_DB_PASSPHRASE): SqlDriver =
+        openExisting(file, DbKey.Passphrase(passphrase))
+
+    /** Same as [openExisting] with an explicit [key] (H1 raw key or a passphrase). */
+    fun openExisting(file: File, key: DbKey): SqlDriver = openFile(file, key)
+
+    private fun openFile(file: File, key: DbKey): SqlDriver {
+        // File DBs reuse idle connections: with a passphrase every SQLCipher open re-derives the key (~90 ms).
+        val driver = PooledSqliteDriver(SqlCipherKeys.url(file), SqlCipherKeys.properties(key))
         try {
             ensureSchemaVersion(driver)
         } catch (t: Throwable) {
             driver.close() // never leak a half-opened handle (Windows keeps the file locked)
-            throw t
+            throw SqlCipherKeys.redact(t, key)
         }
         return driver
     }

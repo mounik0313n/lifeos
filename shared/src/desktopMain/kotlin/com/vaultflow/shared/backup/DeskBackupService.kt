@@ -9,10 +9,10 @@ import com.vaultflow.shared.night.DrillReport
 import com.vaultflow.shared.night.NightBackup
 import com.vaultflow.shared.night.RecoveryKeyInfo
 import com.vaultflow.shared.store.DEV_DB_PASSPHRASE
+import com.vaultflow.shared.store.DbKey
+import com.vaultflow.shared.store.SqlCipherKeys
 import com.vaultflow.shared.store.VaultFlowDatabase
 import java.io.File
-import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.time.Instant
@@ -55,6 +55,8 @@ class DeskBackupService(
     private val database: () -> VaultFlowDatabase,
     private val passphrase: String = DEV_DB_PASSPHRASE,
     private val random: SecureRandom = SecureRandom(),
+    /** H1: the live DB's key (Desk passes the DPAPI-wrapped raw key); default = [passphrase]. */
+    private val dbKey: () -> DbKey = { DbKey.Passphrase(passphrase) },
 ) : NightBackup {
     val backupDir = File(profileDir, "backups")
     val identityFile = File(profileDir, IDENTITY_FILE)
@@ -86,7 +88,7 @@ class DeskBackupService(
         val out = File(backupDir, "vaultflow-$day-$nowMs.age")
         try {
             snapshot.delete()
-            rawDriver(dbFile, passphrase).use { d ->
+            rawDriver(dbFile).use { d ->
                 d.execute(null, "VACUUM INTO '" + snapshot.absolutePath.replace("'", "''") + "'", 0)
             }
             val manifest = measure(snapshot)
@@ -220,7 +222,7 @@ class DeskBackupService(
 
     /** Opens a snapshot read-only-in-practice: dev passphrase first, plain SQLite if the copy is unencrypted. */
     private fun openSnapshotWithMode(db: File): Pair<SqlDriver, Boolean> {
-        val keyed = rawDriver(db, passphrase)
+        val keyed = rawDriver(db)
         if (runCatching { keyed.queryLong("SELECT COUNT(*) FROM sqlite_master") }.isSuccess) return keyed to true
         keyed.close()
         val plain = JdbcSqliteDriver("jdbc:sqlite:file:" + db.absolutePath.replace('\\', '/'))
@@ -229,10 +231,8 @@ class DeskBackupService(
         return plain to false
     }
 
-    private fun rawDriver(file: File, key: String): SqlDriver {
-        val k = URLEncoder.encode(key, StandardCharsets.UTF_8)
-        return JdbcSqliteDriver("jdbc:sqlite:file:" + file.absolutePath.replace('\\', '/') + "?cipher=sqlcipher&legacy=4&key=$k")
-    }
+    /** H1: key in connection properties, never in the URL ([SqlCipherKeys]). */
+    private fun rawDriver(file: File): SqlDriver = JdbcSqliteDriver(SqlCipherKeys.url(file), SqlCipherKeys.properties(dbKey()))
 
     private fun SqlDriver.queryLong(sql: String): Long =
         executeQuery(null, sql, { c -> QueryResult.Value(if (c.next().value) c.getLong(0) ?: 0L else 0L) }, 0).value

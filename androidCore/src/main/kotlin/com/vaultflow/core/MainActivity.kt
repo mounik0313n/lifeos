@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -43,6 +44,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         val activityStartNs = SystemClock.elapsedRealtimeNanos()
         super.onCreate(savedInstanceState)
+        // H1 (§19): FLAG_SECURE on the whole CORE UI: every screen shows vault content (no screenshots,
+        // screen recording, or recents thumbnail). Device check is DEVICE-PENDING.
+        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         requestNotificationsIfNeeded()
         handleLaunchIntent(intent, mode = "cold", fallbackStartNs = activityStartNs)
 

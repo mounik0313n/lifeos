@@ -32,6 +32,7 @@ data class ItemUiModel(
     val estimateMin: Int? = null,
     val projectId: String? = null,
     val area: String? = null, // Slice 9a
+    val sensitivity: String = "normal", // H1: health / money need a fresh credential to open the editor
 )
 
 data class CardUiModel(

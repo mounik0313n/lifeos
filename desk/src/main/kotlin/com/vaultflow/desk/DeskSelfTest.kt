@@ -1,5 +1,6 @@
 package com.vaultflow.desk
 
+import com.vaultflow.desk.security.SecuritySelfTest
 import com.vaultflow.shared.capture.CaptureHandler
 import com.vaultflow.shared.engines.DeskSettings
 import com.vaultflow.shared.engines.DeskSettingsCodec
@@ -45,7 +46,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  * `--with-chat` also loads the chat model to measure VRAM side by side) ·
  * `night` real Night Mind run + backup + restore drill (Slice 9b, NightSelfTest.kt) ·
  * `voice` routing + real SAPI TTS + pinned whisper files; with files: SAPI→WAV→whisper latency/RTF + voice E2E (Slice 10) ·
- * `sync` real two-process Desk<->Desk sync over Noise/TCP on 127.0.0.1 (Slice 7b, sync/SyncSelfTest.kt).
+ * `sync` real two-process Desk<->Desk sync over Noise/TCP on 127.0.0.1 (Slice 7b, sync/SyncSelfTest.kt) ·
+ * `security` H1: dev-passphrase DB → DPAPI-wrapped raw key rekey, open timings, lock state machine (SecuritySelfTest.kt).
  */
 internal object DeskSelfTest {
     fun run(args: Array<String>): Int {
@@ -56,6 +58,7 @@ internal object DeskSelfTest {
                 when (it) {
                     "brain" -> PHASE_BRAIN
                     "vault" -> PHASE_VAULT // Slice 9a
+                    "security" -> PHASE_SECURITY // H1 (security/SecuritySelfTest.kt)
                     "night" -> PHASE_NIGHT // Slice 9b
                     "voice" -> PHASE_VOICE // Slice 10 (VoiceSelfTest.kt)
                     "evals" -> PHASE_EVALS // Slice 9c
@@ -69,6 +72,7 @@ internal object DeskSelfTest {
         // Slice 7b: two-process LAN-sync selftest (loopback mode; sync-a / sync-b sub-profiles).
         if (phaseIdx >= 0 && args.getOrNull(phaseIdx + 1) == "sync") return com.vaultflow.desk.sync.SyncSelfTest.runParent(profileDir)
         if (phaseIdx >= 0 && args.getOrNull(phaseIdx + 1) == "sync-peer") return com.vaultflow.desk.sync.SyncSelfTest.runPeer(profileDir)
+        if (phase == PHASE_SECURITY) return SecuritySelfTest.run(profileDir, DeskProfile.defaultDir())
         val dbFile = File(profileDir, "vaultflow.db")
         val nodeId = DeskProfile.loadOrCreateNodeId(profileDir)
         val factory = DesktopDbFactory(baseDir = profileDir)
@@ -123,6 +127,7 @@ internal object DeskSelfTest {
     private const val PHASE_NIGHT = 102
     private const val PHASE_VOICE = 103
     private const val PHASE_EVALS = 104
+    private const val PHASE_SECURITY = 105
 
     private fun pass(ok: Boolean) = if (ok) "PASS" else "FAIL"
     private fun code(ok: Boolean) = if (ok) 0 else 1

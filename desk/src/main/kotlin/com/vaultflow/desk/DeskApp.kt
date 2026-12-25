@@ -12,6 +12,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -27,18 +28,27 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.ApplicationScope
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.isTraySupported
+import com.vaultflow.desk.security.DeskSecurity
+import com.vaultflow.desk.security.LockScreen
+import com.vaultflow.desk.security.SecurityPanel
 import com.vaultflow.desk.sync.DeskSyncService
 import com.vaultflow.desk.sync.SyncPanel
+import com.vaultflow.shared.security.LockState
 import com.vaultflow.shared.store.VaultFlowRuntime
+import com.vaultflow.shared.ui.LocalSensitiveOpenGate
+import com.vaultflow.shared.ui.SensitiveOpenGate
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import com.vaultflow.shared.ui.VaultFlowApp
 import com.vaultflow.shared.ui.VaultFlowIntentHandler
 
-private enum class DeskTab { APP, WORK, VOICE, SCRIPTS, SYNC }
+private enum class DeskTab { APP, WORK, VOICE, SCRIPTS, SYNC, SECURITY }
 
 /**
  * Desk UI shell: main window (shared VaultFlowApp + Desk-only Work tab), tray, hotkey command bar
  * and focus overlay. Closing the main window hides it to the tray (when a tray is available).
+ * H1: while [DeskSecurity.lock] is locked the main window composes ONLY [LockScreen], the command bar is not
+ * shown (the hotkey brings up the lock screen instead), the focus overlay and tray hide titles.
  */
 @Composable
 internal fun ApplicationScope.DeskApp(
@@ -48,6 +58,7 @@ internal fun ApplicationScope.DeskApp(
     voice: DeskVoice?,
     sync: DeskSyncService,
     appScope: CoroutineScope,
+    security: DeskSecurity,
     onQuit: () -> Unit,
 ) {
     var mainVisible by remember { mutableStateOf(true) }
@@ -67,9 +78,22 @@ internal fun ApplicationScope.DeskApp(
         )
     }
     val trayAvailable = remember { isTraySupported }
+    val lockState by security.lock.state.collectAsState()
+    val locked = lockState !is LockState.Unlocked
+    val gate = remember(security, scope) {
+        SensitiveOpenGate { sensitivity, onGranted ->
+            scope.launch { if (security.lock.authorizeSensitive(sensitivity)) onGranted() }
+        }
+    }
+    LaunchedEffect(barOpen, locked) {
+        if (barOpen && locked) {
+            controller.closeCommandBar()
+            mainVisible = true
+        }
+    }
 
     if (trayAvailable) {
-        DeskTray(controller, notices, voice, onOpen = { mainVisible = true }, onQuit = onQuit)
+        DeskTray(controller, notices, voice, locked = locked, onOpen = { mainVisible = true }, onQuit = onQuit)
     }
 
     Window(
@@ -80,7 +104,9 @@ internal fun ApplicationScope.DeskApp(
         LaunchedEffect(mainVisible) {
             if (mainVisible) window.toFront()
         }
-        Column(Modifier.fillMaxSize()) {
+        if (locked) {
+            LockScreen(security.lock)
+        } else Column(Modifier.fillMaxSize()) {
             MaterialTheme {
                 Surface(tonalElevation = 2.dp) {
                     Row(Modifier.padding(horizontal = 8.dp)) {
@@ -102,6 +128,9 @@ internal fun ApplicationScope.DeskApp(
                         }) {
                             Text("Sync", fontWeight = if (tab == DeskTab.SYNC) FontWeight.Bold else FontWeight.Normal)
                         }
+                        TextButton(onClick = { tab = DeskTab.SECURITY }) {
+                            Text("Security", fontWeight = if (tab == DeskTab.SECURITY) FontWeight.Bold else FontWeight.Normal)
+                        }
                         TextButton(onClick = { controller.openCommandBar() }) { Text("Command bar") }
                         if (voice != null) {
                             TextButton(onClick = { tab = DeskTab.VOICE }) {
@@ -117,19 +146,23 @@ internal fun ApplicationScope.DeskApp(
                                 })
                             }
                         }
+                        TextButton(onClick = { security.lock.lockNow() }) { Text("Lock") }
                     }
                 }
             }
             when (tab) {
-                DeskTab.APP -> VaultFlowApp(state = state, onIntent = { intentHandler.handle(it) })
+                DeskTab.APP -> CompositionLocalProvider(LocalSensitiveOpenGate provides gate) {
+                    VaultFlowApp(state = state, onIntent = { intentHandler.handle(it) })
+                }
                 DeskTab.WORK -> MaterialTheme { Surface { WorkPanel(controller) } }
                 DeskTab.VOICE -> if (voice != null) VoiceTab(voice)
                 DeskTab.SCRIPTS -> MaterialTheme { Surface { ScriptsPanel(controller) } }
                 DeskTab.SYNC -> MaterialTheme { Surface { SyncPanel(sync, appScope) } }
+                DeskTab.SECURITY -> MaterialTheme { Surface { SecurityPanel(security) } }
             }
         }
     }
 
-    if (barOpen) CommandBarWindow(controller, notices, voice)
-    FocusOverlayWindow(controller.focus, focusState)
+    if (barOpen && !locked) CommandBarWindow(controller, notices, voice)
+    FocusOverlayWindow(controller.focus, focusState, redacted = locked)
 }

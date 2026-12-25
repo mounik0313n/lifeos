@@ -5,6 +5,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -32,6 +33,18 @@ internal fun blockSummary(block: CurrentBlock?, nowMs: Long): String {
     return "${block.title.ifBlank { "Planned block" }.take(48)} · $leftMin min left"
 }
 
+/** Same kind of notice with no title / content: what the tray shows while the app is locked. */
+internal fun lockedNotice(n: DeskNotice): DeskNotice = DeskNotice(
+    title = when (n.kind) {
+        DeskNotice.Kind.REMINDER -> "Reminder"
+        DeskNotice.Kind.NUDGE -> "VaultFlow"
+        DeskNotice.Kind.WARNING -> "VaultFlow warning"
+        DeskNotice.Kind.INFO -> "VaultFlow"
+    },
+    message = "Unlock VaultFlow to see details",
+    kind = n.kind,
+)
+
 /**
  * Compose Desktop `Tray` (stable API): tooltip = current plan block + time left; menu = Open,
  * Quick capture, Start focus, Stop suggesting <last nudge>, Quit. Queued [DeskNotices] become tray
@@ -42,6 +55,7 @@ internal fun ApplicationScope.DeskTray(
     controller: DeskController,
     notices: DeskNotices,
     voice: DeskVoice?,
+    locked: Boolean,
     onOpen: () -> Unit,
     onQuit: () -> Unit,
 ) {
@@ -53,6 +67,7 @@ internal fun ApplicationScope.DeskTray(
             value = System.currentTimeMillis()
         }
     }
+    val lockedNow = rememberUpdatedState(locked)
     LaunchedEffect(Unit) {
         for (n in notices.channel) {
             val type = when (n.kind) {
@@ -60,15 +75,17 @@ internal fun ApplicationScope.DeskTray(
                 DeskNotice.Kind.INFO -> Notification.Type.Info
                 DeskNotice.Kind.REMINDER, DeskNotice.Kind.NUDGE -> Notification.Type.None
             }
-            trayState.sendNotification(Notification(n.title, n.message, type))
+            // H1: while locked a notification never carries an item title.
+            val shown = if (lockedNow.value) lockedNotice(n) else n
+            trayState.sendNotification(Notification(shown.title, shown.message, type))
         }
     }
-    val summary = blockSummary(state.currentBlock, now)
+    val summary = if (locked) "Locked" else blockSummary(state.currentBlock, now)
     // Slice 10: voice status in the tooltip (recomposes on voice state / file status changes).
     val voiceState = voice?.state?.collectAsState()?.value
     val voiceFiles = voice?.files?.collectAsState()?.value
     val voiceLine = if (voice != null && (voiceState != null || voiceFiles != null)) " · ${voice.trayStatus()}" else ""
-    val nudgeKey = state.lastNudge?.nudgeKey
+    val nudgeKey = state.lastNudge?.nudgeKey?.takeIf { !locked }
     Tray(
         icon = VaultFlowTrayIcon,
         state = trayState,
@@ -79,7 +96,7 @@ internal fun ApplicationScope.DeskTray(
             Separator()
             Item("Open", onClick = onOpen)
             Item("Quick capture", onClick = { controller.openCommandBar() })
-            Item("Start focus", onClick = { controller.startFocusOnCurrent() })
+            if (!locked) Item("Start focus", onClick = { controller.startFocusOnCurrent() })
             if (nudgeKey != null) {
                 Item("Stop suggesting $nudgeKey", onClick = { controller.muteKey(nudgeKey) })
             }

@@ -25,6 +25,7 @@ dependencies {
     implementation(libs.jna.platform)
     // Slice 7b: pairing QR rendering (ZXing core: pure Java, no Android / Play services).
     implementation(libs.zxing.core)
+    // H1: desk unit tests (DPAPI key store, lock wiring). Same kotlin-test/junit artifacts shared already verifies.
     testImplementation(kotlin("test"))
 }
 

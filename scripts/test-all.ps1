@@ -65,6 +65,13 @@ try {
     $p9Ok = ($LASTEXITCODE -eq 0)
     Add-Row "Desk" "selftest JNA probe + hotkey register" ($(if ($p7Ok) { "PASS" } else { "FAIL" })) "p7=$p7Ok (Windows only)"
     Add-Row "Desk" "selftest desk reminders + work sensor -> timeline -> reopen" ($(if ($p8Ok -and $p9Ok) { "PASS" } else { "FAIL" })) "p8=$p8Ok p9=$p9Ok"
+    # H1: dev-passphrase DB -> DPAPI-wrapped raw key (in-place rekey), open timings, lock state machine.
+    # Own fresh temp profile (the phase refuses a non-empty profile and the real one).
+    $secProfile = Join-Path ([System.IO.Path]::GetTempPath()) ("vf-desk-security-" + [guid]::NewGuid().ToString("N"))
+    .\gradlew.bat :desk:run --no-daemon --args="--selftest --profile `"$secProfile`" --phase security"
+    $pSecOk = ($LASTEXITCODE -eq 0)
+    Add-Row "Desk" "selftest H1 security: dev DB -> DPAPI raw-key rekey -> reopen + lock" ($(if ($pSecOk) { "PASS" } else { "FAIL" })) "security=$pSecOk (CredUI dialog OWNER-PENDING)"
+    Remove-Item -Recurse -Force $secProfile -ErrorAction SilentlyContinue
     $dbExists = Test-Path (Join-Path $tmpProfile "vaultflow.db")
     $repoDbs = Get-ChildItem -Recurse -Filter "*.db" -File | Where-Object { $_.FullName -notmatch '\\build\\' }
     $noRepoWrites = ($repoDbs.Count -eq 0)

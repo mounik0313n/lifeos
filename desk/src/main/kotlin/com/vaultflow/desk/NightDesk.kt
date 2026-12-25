@@ -4,6 +4,7 @@ import com.vaultflow.shared.backup.DeskBackupService
 import com.vaultflow.shared.brain.llm.BrainControl
 import com.vaultflow.shared.night.BrainControlNightSession
 import com.vaultflow.shared.night.NightWiring
+import com.vaultflow.shared.store.DbKey
 import com.vaultflow.shared.store.VaultFlowDatabase
 import java.io.File
 
@@ -18,8 +19,9 @@ internal fun deskNightWiring(
     brainControl: BrainControl,
     database: () -> VaultFlowDatabase,
     autoWindow: Boolean = true,
+    dbKey: () -> DbKey = { DbKey.DEV }, // H1: Main passes DeskSecurity.databaseKey (DPAPI-wrapped raw key)
 ): NightWiring = NightWiring(
-    backup = DeskBackupService(profileDir, File(profileDir, DESK_DB_FILE), database),
+    backup = DeskBackupService(profileDir, File(profileDir, DESK_DB_FILE), database, dbKey = dbKey),
     brainSession = BrainControlNightSession(brainControl),
     autoWindow = autoWindow,
 )
