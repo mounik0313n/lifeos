@@ -1,0 +1,12 @@
+# VaultFlow Wiring Allowlist
+# Every public engine/service/handler/session/controller class in shared/src/commonMain must be
+# referenced by at least one composition root (androidCore, androidLink, desk) or inside
+# VaultFlowRuntime, unless listed here with a 1-line justification.
+#
+# Format: <ClassName> # <one-line justification>
+DayPlanner # Temporary: will be wired into VaultFlowRuntime & PlanTab when completing Slice 5b.
+WorkSensor # Temporary: will be wired into Desk composition root when completing Slice 6.
+SyncSession # Temporary: will be wired into androidCore & Desk composition roots when completing Slice 7.
+PlannerContextBuilder # Temporary: will be wired into VaultFlowRuntime/Interpreter when completing Slice 8b.
+StaticPlanChecker # Temporary: will be wired into Interpreter & VaultFlowRuntime when completing Slice 8b.
+CapabilityPolicy # Temporary: will be wired into Interpreter & VaultFlowRuntime when completing Slice 8b.

@@ -468,6 +468,92 @@ abstract class VerifyPs1ScriptsTask : DefaultTask() {
     }
 }
 
+abstract class VerifyWiringTask : DefaultTask() {
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val sharedCommonMainDir: DirectoryProperty
+
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val androidCoreMainDir: DirectoryProperty
+
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val androidLinkMainDir: DirectoryProperty
+
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val deskMainDir: DirectoryProperty
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val allowlistFile: RegularFileProperty
+
+    @TaskAction
+    fun verify() {
+        val allowlist = allowlistFile.get().asFile.readLines(Charsets.UTF_8)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("#") }
+            .mapNotNull { line ->
+                val idx = line.indexOf('#')
+                if (idx <= 0) {
+                    throw GradleException("wiring-allowlist.txt entry missing 1-line justification after '#': $line")
+                }
+                val name = line.substring(0, idx).trim()
+                val reason = line.substring(idx + 1).trim()
+                if (reason.isEmpty()) {
+                    throw GradleException("wiring-allowlist.txt entry has empty justification: $line")
+                }
+                name
+            }
+            .toSet()
+
+        val declRegex = Regex("""^\s*(?:open\s+)?(?:class|object)\s+([A-Z][A-Za-z0-9_]*(?:Engine|Handler|Session|Sensor|Planner|Interpreter|Service|Controller|Reconciler|Builder|Checker|Policy|Executor|Runner))\b""")
+        val sharedRoot = sharedCommonMainDir.get().asFile
+        val consumerRoots = listOf(
+            androidCoreMainDir.get().asFile,
+            androidLinkMainDir.get().asFile,
+            deskMainDir.get().asFile,
+            File(sharedRoot, "com/vaultflow/shared/store/VaultFlowRuntime.kt"),
+        )
+        val consumerCorpus = buildString {
+            for (r in consumerRoots) {
+                if (!r.exists()) continue
+                if (r.isFile) {
+                    append(r.readText(Charsets.UTF_8)).append('\n')
+                } else {
+                    r.walkTopDown().filter { it.isFile && it.extension == "kt" }.forEach { f ->
+                        append(f.readText(Charsets.UTF_8)).append('\n')
+                    }
+                }
+            }
+        }
+
+        val unwired = mutableListOf<String>()
+        sharedRoot.walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .forEach { file ->
+                val rel = file.relativeTo(sharedRoot).invariantSeparatorsPath
+                file.readLines(Charsets.UTF_8).forEach { line ->
+                    val m = declRegex.find(line) ?: return@forEach
+                    val className = m.groupValues[1]
+                    if (className in allowlist) return@forEach
+                    if (!Regex("""\b$className\b""").containsMatchIn(consumerCorpus)) {
+                        unwired.add("$className ($rel)")
+                    }
+                }
+            }
+
+        if (unwired.isNotEmpty()) {
+            throw GradleException(
+                "UNWIRED shared components (not referenced by any composition root or VaultFlowRuntime):\n" +
+                    unwired.sorted().joinToString("\n") { "  - $it" } +
+                    "\nWire them into a composition root, or add a justified entry to wiring-allowlist.txt.",
+            )
+        }
+    }
+}
+
 abstract class ArchiveReleaseMappingTask : DefaultTask() {
     @get:Input
     abstract val versionName: Property<String>

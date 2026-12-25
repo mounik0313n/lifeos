@@ -1,6 +1,7 @@
 import com.vaultflow.buildlogic.GuardChecks
 import com.vaultflow.buildlogic.VerifyGradleWrapperJarTask
 import com.vaultflow.buildlogic.VerifyPs1ScriptsTask
+import com.vaultflow.buildlogic.VerifyWiringTask
 import org.gradle.kotlin.dsl.register
 
 val verifyGradleWrapperJar = tasks.register<VerifyGradleWrapperJarTask>("verifyGradleWrapperJar") {
@@ -24,8 +25,18 @@ val verifyPs1Scripts = tasks.register<VerifyPs1ScriptsTask>("verifyPs1Scripts") 
     scriptsDir.set(layout.projectDirectory.dir("scripts"))
 }
 
+val verifyWiring = tasks.register<VerifyWiringTask>("verifyWiring") {
+    group = "verification"
+    description = "Fails if a public engine/service class in shared/ is not reachable from any composition root."
+    sharedCommonMainDir.set(layout.projectDirectory.dir("shared/src/commonMain/kotlin"))
+    androidCoreMainDir.set(layout.projectDirectory.dir("androidCore/src/main/kotlin"))
+    androidLinkMainDir.set(layout.projectDirectory.dir("androidLink/src/main/kotlin"))
+    deskMainDir.set(layout.projectDirectory.dir("desk/src/main/kotlin"))
+    allowlistFile.set(layout.projectDirectory.file("wiring-allowlist.txt"))
+}
+
 subprojects {
     tasks.matching { it.name == "check" }.configureEach {
-        dependsOn(verifyGradleWrapperJar, verifyGuardSelfTests, verifyPs1Scripts)
+        dependsOn(verifyGradleWrapperJar, verifyGuardSelfTests, verifyPs1Scripts, verifyWiring)
     }
 }

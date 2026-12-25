@@ -3,12 +3,12 @@
 - [x] 1 Project skeleton
 - [x] 1.1 Hardening
 - [x] 2 Event core
-- [ ] 3+4 Capture → item → Now screen + Reminders (HOST-DONE, PHONE-PENDING)
-- [x] 5a+5b Planning inputs + Day planner (combined)
-- [x] 6 Desk + work sensor (HOST-DONE, Windows OS hotkey/foreground hook DEVICE-PENDING)
-- [x] 7 LINK + pairing + sync (HOST-DONE: sync protocol + 2-node sim; Noise XXpsk3 vectors / ZXing QR / LAN device test PENDING)
+- [ ] 3+4 Capture → item → Now screen + Reminders (HOST-DONE, DEVICE-PENDING)
+- [ ] 5a+5b Planning inputs + Day planner (PARTIAL — missing DB schema/events, UI screen, drag/lock, replan E2E)
+- [ ] 6 Desk + work sensor (PARTIAL — missing JNA window/idle, global hotkey, command bar, tray, focus overlay, Desk selftest E2E)
+- [ ] 7 LINK + pairing + sync (PARTIAL — missing Noise XXpsk3 vectors, androidLink PipeService/NSD, ZXing QR, Desk LAN listener, sync triggers, SQL LIMIT push, Desk↔Desk E2E)
 - [ ] 8a Model installer + LlmExecutor
-- [x] 8b Plan DSL, Interpreter + safety gates (105-case safety suite 100% Ask/Deny)
+- [ ] 8b Plan DSL, Interpreter + safety gates (PARTIAL — missing Interpreter, gates, action_queue, agent_runs trace, runtime wiring, 100+ DISTINCT E2E scenarios)
 - [ ] 8c Brain wiring + Agent Console
 - [ ] 9a Retrieval + Reflex
 - [ ] 9b Memory + Night Mind + backup

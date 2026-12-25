@@ -335,3 +335,12 @@ Template:
 ## Slice 8b — Plan DSL, Interpreter + safety gates  ·  2026-12-25 (HOST-DONE)
 - Built: `ToolRegistry` (exact `ARCHITECTURE §5` surface), loop-free/branch-free `Plan` DSL, `StaticPlanChecker` (max 12 steps, no loops/branches/forward refs/unknown tools), `CapabilityPolicy` (incl. `EXTERNAL_LOCAL` allowlisted scripts only, untrusted args denied, always `Ask`), and `PlannerContextBuilder` (`USER`-only provenance).
 - Tests: `SafetySuiteTest` — **105 cases**, **100% Ask/Deny** (destructive untrusted targets, `EXTERNAL` untrusted recipients, `EXTERNAL_LOCAL` untrusted/non-allowlisted scripts, untrusted `CREATE` without flag, provenance laundering).
+
+
+### Record correction — strict Definition of Done audit  ·  2026-12-25
+- Previous entries for Slices 5a+5b, 6, 7, and 8b are downgraded to **PARTIAL** in `docs/PROGRESS.md` (past milestone entries kept immutable):
+  - **5a+5b PARTIAL:** missing event-sourced schema/events for goals, projects, habits, check-ins, fixed events; missing Plan screen (timeline, drag, lock → `PlanLocked`), re-plan triggers, and E2E test reading 5a read models.
+  - **6 PARTIAL:** missing JNA Windows foreground window + idle hook, configurable global hotkey, command bar, tray with current block, work timeline UI, focus overlay, and Desk self-test sensor → timeline → drift E2E.
+  - **7 PARTIAL:** missing `Noise_XXpsk3_25519_ChaChaPoly_BLAKE2s` passing official test vectors, `androidLink` `INTERNET` + `PipeService` + NSD `_vaultflow._tcp`, ZXing core QR pairing with pinned keys, Desk LAN listener, sync triggers, `buildPush` SQL `LIMIT` query (no full-table scan), local warning on rejected events, and Desk↔Desk localhost transport E2E.
+  - **8b PARTIAL:** missing `Interpreter` (executing Plan steps, resolving `$sN` refs, propagating `Cap`), gates pipeline (`schema → semantic → CapabilityPolicy → risk`), `action_queue` (`needs_approval`, 48h expiry, never auto-commit), `agent_runs` trace, runtime wiring, and ≥100 **distinct** E2E scenarios through `FakePlanner → Interpreter → Gates → EventStore`.
+- Created `docs/FLOWS.md` and added `verifyWiring` check + `wiring-allowlist.txt` to enforce composition-root reachability.

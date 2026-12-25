@@ -34,3 +34,13 @@ SQLCipher (from Slice 2, dev passphrase), kotlinx.serialization, coroutines, Lit
 - One slice at a time. Each slice ends with passing tests + a short CHANGELOG entry.
 - Prefer boring, explicit code. No reflection magic, no code generation beyond SQLDelight/serialization.
 - Shared logic goes in shared/; platform code stays thin (< 150 lines per Android component).
+
+## Definition of Done (every slice)
+A slice is DONE only when ALL of the following hold:
+1. Every scope bullet in its `docs/BUILD_PLAN.md` entry is implemented. Milestone includes a scope table: `bullet → files → tests → status` (`DONE` / `PARTIAL` / `DEVICE-PENDING` / `OWNER-PENDING`).
+2. **INTEGRATED:** every new component is reachable from a running app through its composition root (`androidCore`, `androidLink`, or `desk`). No library-only code; enforced by `verifyWiring` (allowlist entries require a 1-line justification).
+3. **END-TO-END:** for every ARCHITECTURE flow the slice touches, an integration test drives the real path (`trigger/UI intent → runtime → EventStore → Projector → read model → engine → observable result`). Fakes only at true boundaries (LLM, OS alarm, network socket, clock).
+4. **CONTRACTS:** modules talk only through interfaces in `shared/`; contract tests verify implementations behave identically on the same scenarios.
+5. Desk self-test and phone harness extended for the slice's user-visible behaviour (specific IDs, real behaviour). Device-only items are `DEVICE-PENDING`, never `PASS`.
+6. `.\gradlew.bat check --no-daemon --rerun-tasks` green, config cache store+reuse, guard negative tests when manifests/deps change, hostile review table, one commit per slice, push.
+- `OWNER-PENDING` is strictly for things needing the owner (license acceptance, passwords, physical actions). Choosing a library is NOT `OWNER-PENDING`.

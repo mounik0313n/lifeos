@@ -4,6 +4,15 @@ Use this checklist twice per slice in `/build`:
 1. After writing the implementation plan (before asking for approval).
 2. Before marking the slice done (part of the hostile self-review).
 
+## Definition of Done (strict gate)
+- Scope table present in milestone (`bullet → files → tests → status`).
+- `INTEGRATED`: reachable from app composition root (`androidCore`, `androidLink`, or `desk`); `verifyWiring` passes with no unjustified allowlist entries.
+- `END-TO-END`: integration test drives the real path through `EventStore → Projector → read model → engine → observable result` (fakes only at true boundaries).
+- `CONTRACTS`: modules talk only through `shared/` interfaces with contract tests.
+- `docs/FLOWS.md` updated with zero broken links for any flow this slice touches.
+- Desk self-test / phone harness extended for user-visible behaviour; device-only items marked `DEVICE-PENDING`.
+- `OWNER-PENDING` only for owner-only actions (licenses, passwords, physical actions) — never library choice.
+
 ## Every plan & every finished slice
 - Stable versions only; no experimental/opt-in Kotlin APIs; list new deps + their verification entries.
 - `commonMain`: no `java.*`, `android.*`, JVM-only libs.
