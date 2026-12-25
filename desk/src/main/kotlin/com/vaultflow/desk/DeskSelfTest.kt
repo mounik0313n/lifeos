@@ -36,16 +36,16 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * `--selftest --profile <dir> --phase N` (always a temp profile; never the real one).
- * 1/2 capture + reopen · 3/4 plan + lock + reopen (Slice 5b) ·
- * 5 real JNA probe + hotkey register/unregister (prints lengths/hashes only, never titles) ·
- * 6 Desk reminders + work sensor on the real file DB · 7 fresh process: persisted + missed-once.
+ * 1/2 capture + reopen · 3/4 plan + lock + reopen (Slice 5b) · 5/6 goals (Slice 5a, GoalsSelfTest.kt) ·
+ * 7 real JNA probe + hotkey register/unregister (prints lengths/hashes only, never titles) ·
+ * 8 Desk reminders + work sensor on the real file DB · 9 fresh process: persisted + missed-once.
  */
 internal object DeskSelfTest {
     fun run(args: Array<String>): Int {
         val profileDir = DeskProfile.resolve(args)
         val phaseIdx = args.indexOf("--phase")
         val phase = if (phaseIdx >= 0 && phaseIdx + 1 < args.size) args[phaseIdx + 1].toIntOrNull() ?: 1 else 1
-        if (phase == 5) return probePhase5()
+        if (phase == 7) return probePhase7()
         val dbFile = File(profileDir, "vaultflow.db")
         val nodeId = DeskProfile.loadOrCreateNodeId(profileDir)
         val factory = DesktopDbFactory(baseDir = profileDir)
@@ -73,8 +73,10 @@ internal object DeskSelfTest {
                 }
                 3 -> runBlocking { planPhase3(db, nodeId) }
                 4 -> planPhase4(db)
-                6 -> runBlocking { deskPhase6(profileDir, nodeId) }
-                7 -> runBlocking { deskPhase7(db, nodeId) }
+                5 -> runBlocking { goalsSelfTestPhase5(db, nodeId) } // Slice 5a (GoalsSelfTest.kt)
+                6 -> goalsSelfTestPhase6(db)
+                8 -> runBlocking { deskPhase8(profileDir, nodeId) }
+                9 -> runBlocking { deskPhase9(db, nodeId) }
                 else -> {
                     println("DESK_SELFTEST=FAIL unknown phase=$phase")
                     1
@@ -111,14 +113,16 @@ internal object DeskSelfTest {
 
     private fun planPhase4(db: VaultFlowDatabase): Int {
         val day = DayPlanService.istDay(planClockMs())
-        val before = db.vaultFlowQueries.selectActivePlanBlocksForDay(day).executeAsList().firstOrNull { it.title == PLAN_TITLE }
+        // Plan events carry item ids only (provenance audit fix): find the block via its item.
+        val itemIds = db.vaultFlowQueries.selectActiveItems().executeAsList().filter { it.title == PLAN_TITLE }.map { it.id }.toSet()
+        val before = db.vaultFlowQueries.selectActivePlanBlocksForDay(day).executeAsList().firstOrNull { it.item_id in itemIds }
         val ok = before != null && before.locked == 1L && db.vaultFlowQueries.selectPlanDay(day).executeAsOneOrNull() != null
         println("DESK_SELFTEST_PLAN_PHASE4=${pass(ok)} block=${before?.id} locked=${before?.locked}")
         return code(ok)
     }
 
     /** Real OS boundary, once: foreground window + idle via JNA, and the default hotkey. */
-    private fun probePhase5(): Int {
+    private fun probePhase7(): Int {
         val sample = JnaForegroundWindowProbe().sample()
         val ok = sample != null && sample.app.isNotBlank()
         val titleHash = sample?.let { WorkBucketing.sha256Hex(it.title).take(8) } ?: "-"
@@ -146,9 +150,9 @@ internal object DeskSelfTest {
     /**
      * Real Desk wiring on the file DB with a controllable clock: runtime (affinity `desk`) capture →
      * reminder row `desk` → DeskReminders arms a coroutine timer → clock jumps → fires → ReminderFired.
-     * Work sensor: synthetic probe → WorkSensorRunner → signals. Leaves one past-due reminder for 7.
+     * Work sensor: synthetic probe → WorkSensorRunner → signals. Leaves one past-due reminder for 9.
      */
-    private suspend fun deskPhase6(profileDir: File, nodeId: String): Int {
+    private suspend fun deskPhase8(profileDir: File, nodeId: String): Int {
         val clock = AtomicLong(System.currentTimeMillis())
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val notices = DeskNotices()
@@ -209,7 +213,7 @@ internal object DeskSelfTest {
             val view = WorkTimelineService(ready.database) { clock.get() }.today(DeskSettingsCodec.driftConfig(DeskSettings()), sensor.config.bucketMs, nowMs = clock.get())
 
             // Past-due desk reminder (real clock, beyond the 2-min grace), deliberately NOT armed:
-            // phase 7 (real clock) must report it as missed exactly once.
+            // phase 9 (real clock) must report it as missed exactly once.
             val missedId = Id.uuidv7(clock.get())
             ready.eventStore.append(
                 listOf(Command.ScheduleReminder(missedId, ReminderSnapshot(itemId = null, fireAt = System.currentTimeMillis() - 10 * 60_000L, deviceAffinity = DESK_AFFINITY))),
@@ -221,7 +225,7 @@ internal object DeskSelfTest {
                 signals.isNotEmpty() && signals.all { it.kind == SignalRecordedPayload.KIND_WORK_ACTIVITY } &&
                 noPlainPrivate && view.spans.isNotEmpty()
             println(
-                "DESK_SELFTEST_DESK_PHASE6=${pass(ok)} affinity=${rem?.device_affinity} fired=$fired notice=${notice?.kind} " +
+                "DESK_SELFTEST_DESK_PHASE8=${pass(ok)} affinity=${rem?.device_affinity} fired=$fired notice=${notice?.kind} " +
                     "signals=${signals.size} spans=${view.spans.size} privatePlaintextInLog=${!noPlainPrivate}",
             )
             return code(ok)
@@ -231,7 +235,7 @@ internal object DeskSelfTest {
     }
 
     /** Fresh process: signals + fired state persisted; the past-due reminder is reported once only. */
-    private suspend fun deskPhase7(db: VaultFlowDatabase, nodeId: String): Int {
+    private suspend fun deskPhase9(db: VaultFlowDatabase, nodeId: String): Int {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         try {
             val store = EventStore(db, node = nodeId, clockNowMs = { System.currentTimeMillis() }, ioDispatcher = Dispatchers.IO)
@@ -251,7 +255,7 @@ internal object DeskSelfTest {
             val second = generateSequence { notices2.channel.tryReceive().getOrNull() }.toList()
             val missedOnce = first.count { it.title == "Missed reminder" } == 1 && second.none { it.title == "Missed reminder" }
             val ok = signals > 0 && firedPersisted && missedOnce
-            println("DESK_SELFTEST_DESK_PHASE7=${pass(ok)} signals=$signals firedPersisted=$firedPersisted missedFirst=${first.size} missedSecond=${second.size}")
+            println("DESK_SELFTEST_DESK_PHASE9=${pass(ok)} signals=$signals firedPersisted=$firedPersisted missedFirst=${first.size} missedSecond=${second.size}")
             return code(ok)
         } finally {
             scope.cancel()

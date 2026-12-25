@@ -11,6 +11,16 @@ import com.vaultflow.shared.engines.DayPlanner
 import com.vaultflow.shared.engines.DayProfile
 import com.vaultflow.shared.events.EventCodec
 import com.vaultflow.shared.events.ReminderScheduledPayload
+import com.vaultflow.shared.events.GoalSnapshot
+import com.vaultflow.shared.events.HabitSnapshot
+import com.vaultflow.shared.events.ProjectSnapshot
+import com.vaultflow.shared.events.STATUS_ARCHIVED
+import com.vaultflow.shared.ui.DateInput
+import com.vaultflow.shared.ui.GoalUiModel
+import com.vaultflow.shared.ui.GoalsMessages
+import com.vaultflow.shared.ui.GoalsUiState
+import com.vaultflow.shared.ui.HabitUiModel
+import com.vaultflow.shared.ui.ProjectUiModel
 import com.vaultflow.shared.model.Actor
 import com.vaultflow.shared.model.CapSource
 import com.vaultflow.shared.model.Id
@@ -467,6 +477,192 @@ class VaultFlowRuntime(
         out
     }
 
+    // ---- Slice 5a goals/habits ----
+    // Goals / projects / habits, task essentials, and block Start / Done / Skip (+ overrun / skip-twice
+    // re-plan triggers). Services are created lazily from the ready DB; every write is an EventStore event.
+
+    private var goalsServiceRef: GoalsService? = null
+    private var blockActionsRef: BlockActionService? = null
+
+    private suspend fun goalsServiceOrNull(): GoalsService? = stateMutex.withLock {
+        val r = readyState ?: return@withLock null
+        goalsServiceRef ?: GoalsService(r.database, r.eventStore, clockNowMs).also { goalsServiceRef = it }
+    }
+
+    private suspend fun goalsService(): GoalsService {
+        awaitReady()
+        return checkNotNull(goalsServiceOrNull())
+    }
+
+    private suspend fun blockActions(): BlockActionService {
+        val r = awaitReady()
+        val plan = planService()
+        return stateMutex.withLock {
+            blockActionsRef ?: BlockActionService(r.database, r.eventStore, clockNowMs, plan).also { blockActionsRef = it }
+        }
+    }
+
+    suspend fun addGoal(title: String, area: String, metric: String, target: String, period: String): PlanEditResult =
+        goalsEdit("Added goal") { it.createGoal(GoalSnapshot(title, area, metric, target, period)) }
+
+    suspend fun editGoal(goalId: String, title: String, area: String, metric: String, target: String, period: String): PlanEditResult =
+        goalsEdit("Edited goal") { it.editGoal(goalId, GoalSnapshot(title, area, metric, target, period)) }
+
+    suspend fun setGoalArchived(goalId: String, archived: Boolean): PlanEditResult =
+        goalsEdit(if (archived) "Archived goal" else "Restored goal") { it.setGoalArchived(goalId, archived) }
+
+    /** [deadlineText] is `YYYY-MM-DD` (IST) or empty. */
+    suspend fun addProject(title: String, goalId: String?, area: String, deadlineText: String): PlanEditResult {
+        val deadline = parseDeadline(deadlineText) ?: return goalsReject("bad_deadline")
+        return goalsEdit("Added project") { it.createProject(ProjectSnapshot(title, goalId, area, deadline = deadline.value)) }
+    }
+
+    suspend fun editProject(projectId: String, title: String, goalId: String?, area: String, deadlineText: String): PlanEditResult {
+        val deadline = parseDeadline(deadlineText) ?: return goalsReject("bad_deadline")
+        return goalsEdit("Edited project") { it.editProject(projectId, ProjectSnapshot(title, goalId, area, deadline = deadline.value)) }
+    }
+
+    suspend fun setProjectArchived(projectId: String, archived: Boolean): PlanEditResult =
+        goalsEdit(if (archived) "Archived project" else "Restored project") { it.setProjectArchived(projectId, archived) }
+
+    suspend fun addHabit(title: String, schedule: String, target: String, durationText: String): PlanEditResult {
+        val minutes = durationText.trim().ifEmpty { "15" }.toIntOrNull() ?: return goalsReject("bad_duration")
+        return goalsEdit("Added habit") { it.createHabit(HabitSnapshot(title, schedule, target, minutes)) }
+    }
+
+    suspend fun editHabit(habitId: String, title: String, schedule: String, target: String, durationText: String): PlanEditResult {
+        val minutes = durationText.trim().toIntOrNull() ?: return goalsReject("bad_duration")
+        return goalsEdit("Edited habit") { it.editHabit(habitId, HabitSnapshot(title, schedule, target, minutes)) }
+    }
+
+    suspend fun setHabitArchived(habitId: String, archived: Boolean): PlanEditResult =
+        goalsEdit(if (archived) "Archived habit" else "Restored habit") { it.setHabitArchived(habitId, archived) }
+
+    /** Done today → if the habit still has a future block today, re-plan (`task_done`) so that time is freed. */
+    suspend fun setHabitDoneToday(habitId: String, done: Boolean): PlanEditResult {
+        val plan = planService()
+        return goalsEdit(if (done) "Habit done today" else "Habit not done") { svc ->
+            plan.underPlanLock { replan ->
+                val hadFutureBlock = done && svc.hasFutureBlockToday(habitId, DayPlanService.KIND_HABIT)
+                svc.setHabitDoneToday(habitId, done).also { if (it is PlanEditResult.Applied && hadFutureBlock) replan(DayPlanService.TRIGGER_TASK_DONE) }
+            }
+        }
+    }
+
+    /** Done → if the task still has a future block today, re-plan (`task_done`) so that time is freed. */
+    suspend fun setTaskDone(itemId: String, done: Boolean): PlanEditResult {
+        val plan = planService()
+        return goalsEdit(if (done) "Marked done" else "Reopened") { svc ->
+            plan.underPlanLock { replan ->
+                val hadFutureBlock = done && svc.hasFutureBlockToday(itemId)
+                svc.setTaskDone(itemId, done).also { if (it is PlanEditResult.Applied && hadFutureBlock) replan(DayPlanService.TRIGGER_TASK_DONE) }
+            }
+        }
+    }
+
+    /** Editor save: priority 1–3, energy 1–5 (or none), estimate minutes text, due text, project. */
+    suspend fun editTask(
+        itemId: String,
+        priority: Int,
+        energy: Int?,
+        estimateText: String,
+        dueText: String,
+        projectId: String?,
+    ): PlanEditResult {
+        val estimate = estimateText.trim().let { if (it.isEmpty()) null else it.toIntOrNull() ?: return goalsReject("bad_estimate") }
+        val due = dueText.trim().let { t ->
+            if (t.isEmpty()) null else DateInput.parseDateTime(t) ?: dateParser.parse(t, clockNowMs())?.epochMs ?: return goalsReject("bad_due")
+        }
+        return goalsEdit("Edited task") { it.editTask(itemId, TaskEdit(priority, energy, estimate, due, projectId)) }
+    }
+
+    suspend fun startBlock(blockId: String): PlanEditResult = blockAction("Started block") { it.start(blockId) }
+
+    suspend fun doneBlock(blockId: String): PlanEditResult = blockAction("Block done") { it.done(blockId) }
+
+    suspend fun skipBlock(blockId: String): PlanEditResult = blockAction("Skipped block") { it.skip(blockId) }
+
+    /** Undoes a plan / goals prompt, including the other events of the same action (newest first). */
+    suspend fun undoPlanPrompt(prompt: PlanUndoPrompt): PlanEditResult = withContext(ioDispatcher) {
+        if (prompt.alsoUndo.isEmpty()) return@withContext undoPlanChange(prompt.eventId)
+        val svc = planService()
+        var result: PlanEditResult = PlanEditResult.Applied(prompt.eventId)
+        for (id in (listOf(prompt.eventId) + prompt.alsoUndo).reversed()) {
+            val out = svc.undo(id)
+            if (out is PlanEditResult.Rejected) result = out
+        }
+        _uiState.update { it.copy(plan = it.plan.copy(undo = null)) }
+        if (result is PlanEditResult.Rejected) showPlanMessage(result.reason)
+        refreshStateAwait()
+        result
+    }
+
+    fun showGoalsMessage(code: String?) {
+        _uiState.update { it.copy(goals = it.goals.copy(message = code?.let(GoalsMessages::describe))) }
+    }
+
+    private fun goalsReject(code: String): PlanEditResult {
+        showGoalsMessage(code)
+        return PlanEditResult.Rejected(code)
+    }
+
+    /** Wrapper so "empty" and "valid date" are distinguishable from "invalid" (null). */
+    private class Deadline(val value: Long?)
+
+    private fun parseDeadline(text: String): Deadline? {
+        val t = text.trim()
+        if (t.isEmpty()) return Deadline(null)
+        return DateInput.parseDayEnd(t)?.let { Deadline(it) }
+    }
+
+    private suspend fun goalsEdit(
+        undoLabel: String,
+        action: suspend (GoalsService) -> PlanEditResult,
+    ): PlanEditResult = withContext(ioDispatcher) {
+        val out = action(goalsService())
+        when (out) {
+            is PlanEditResult.Applied -> _uiState.update {
+                it.copy(
+                    goals = it.goals.copy(message = null),
+                    plan = it.plan.copy(undo = PlanUndoPrompt(out.eventId, undoLabel)),
+                )
+            }
+            is PlanEditResult.Rejected -> showGoalsMessage(out.reason)
+        }
+        refreshStateAwait()
+        out
+    }
+
+    private suspend fun blockAction(
+        undoLabel: String,
+        action: suspend (BlockActionService) -> BlockActionOutcome,
+    ): PlanEditResult = withContext(ioDispatcher) {
+        val out = action(blockActions())
+        when (val r = out.result) {
+            is PlanEditResult.Applied -> _uiState.update {
+                it.copy(
+                    plan = it.plan.copy(
+                        message = out.replanTrigger?.let { t -> PlanMessages.describe("replanned_$t") },
+                        undo = PlanUndoPrompt(r.eventId, undoLabel, out.extraEventIds),
+                    ),
+                )
+            }
+            is PlanEditResult.Rejected -> showPlanMessage(r.reason)
+        }
+        refreshStateAwait()
+        out.result
+    }
+
+    private fun GoalsView.toUi(): GoalsUiState = GoalsUiState(
+        goals = goals.map { GoalUiModel(it.id, it.title, it.area, it.metric, it.target, it.period, it.status == STATUS_ARCHIVED) },
+        projects = projects.map { ProjectUiModel(it.id, it.title, it.goalId, it.area, it.status == STATUS_ARCHIVED, it.deadline, it.openTasks) },
+        habits = habits.map {
+            HabitUiModel(it.id, it.title, it.schedule, it.target, it.durationMin, it.status == STATUS_ARCHIVED, it.scheduledToday, it.doneToday, it.streak)
+        },
+    )
+
+    // ---- end Slice 5a goals/habits ----
+
     suspend fun expireStaleApprovals(): Int {
         awaitReady()
         val interp = stateMutex.withLock { checkNotNull(planInterpreter) }
@@ -510,6 +706,11 @@ class VaultFlowRuntime(
                 caps = EventCodec.decodeCaps(row.caps),
                 isPending = false,
                 hasReminder = row.id in itemsWithReminders,
+                status = row.status,
+                priority = row.priority.toInt(),
+                energy = row.energy?.toInt(),
+                estimateMin = row.estimate_min?.toInt(),
+                projectId = row.project_id,
             )
         }
         val persistedIds = persistedItems.map { it.id }.toSet()
@@ -532,6 +733,8 @@ class VaultFlowRuntime(
 
         val allItems = queuedItems + persistedItems
         val nowItems = allItems.filter { item ->
+            item.status != DayPlanService.STATUS_DONE
+        }.filter { item ->
             item.dueAt == null || IstFormatter.isSameLocalDay(item.dueAt, nowMs) || item.dueAt <= nowMs
         }
         val cards = ready?.database?.vaultFlowQueries?.selectActiveCards()?.executeAsList().orEmpty()
@@ -540,6 +743,7 @@ class VaultFlowRuntime(
             .map { w -> WarningUiModel(w.id, w.kind, w.scope, w.severity, w.message_code, w.created_at) }
 
         val planView = stateMutex.withLock { dayPlanService }?.view(nowMs)
+        val goalsView = goalsServiceOrNull()?.view(nowMs) // Slice 5a
 
         _uiState.update { state ->
             state.copy(
@@ -553,13 +757,14 @@ class VaultFlowRuntime(
                     dayStartMs = planView.dayStartMs,
                     dayEndMs = planView.dayEndMs,
                     blocks = planView.blocks.map {
-                        PlanBlockUiModel(it.id, it.itemId, it.title, it.startAtMs, it.endAtMs, it.locked)
+                        PlanBlockUiModel(it.id, it.itemId, it.title, it.startAtMs, it.endAtMs, it.locked, it.kind, it.status, it.skips, it.overdue)
                     },
                     fixedEvents = planView.fixedEvents.map { FixedEventUiModel(it.id, it.title, it.startAtMs, it.endAtMs) },
                     notToday = planView.notToday.map { NotTodayUiModel(it.itemId, it.title, it.reason) },
                     latestEnergy = planView.latestEnergy,
                     hasPlan = planView.hasPlan,
                 ),
+                goals = goalsView?.toUi()?.copy(message = state.goals.message) ?: state.goals,
             )
         }
     }

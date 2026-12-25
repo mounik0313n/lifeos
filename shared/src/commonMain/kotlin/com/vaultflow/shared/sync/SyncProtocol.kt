@@ -6,6 +6,7 @@ import com.vaultflow.shared.store.EventStore
 import com.vaultflow.shared.store.Events
 import com.vaultflow.shared.store.RemoteApplyOutcome
 import com.vaultflow.shared.store.VaultFlowDatabase
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -128,6 +129,15 @@ class SyncSession(
         )
     }
 
+    /**
+     * True only if [node] was paired via [pinPeer] AND [remotePubHex] equals its pinned static key.
+     * Transports must call this before exchanging any HELLO/PUSH (ARCHITECTURE §9: both sides pin keys).
+     */
+    fun isPinned(node: String, remotePubHex: String): Boolean {
+        val peer = queries.selectSyncPeerByNode(node).executeAsOneOrNull() ?: return false
+        return peer.pubkey.equals(remotePubHex, ignoreCase = true)
+    }
+
     fun createHello(peerNode: String): SyncMessage.Hello {
         val peer = queries.selectSyncPeerByNode(peerNode).executeAsOneOrNull()
         return SyncMessage.Hello(
@@ -156,7 +166,18 @@ class SyncSession(
         var stoppedAdvancing = false
 
         for (record in push.events.sortedBy { it.seq }) {
-            val outcome = eventStore.applyRemote(record)
+            val outcome = when {
+                // A peer may only push its own node's events (identity is bound to the pinned key).
+                record.node != push.fromNode -> RemoteApplyOutcome.Rejected(record.node, record.id, "foreign_node")
+                else -> try {
+                    eventStore.applyRemote(record)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Unknown/newer payload type, malformed HLC, bad JSON: hold instead of aborting the session.
+                    RemoteApplyOutcome.Rejected(record.node, record.id, "undecodable:${e::class.simpleName}")
+                }
+            }
             when (outcome) {
                 is RemoteApplyOutcome.Applied -> {
                     if (!stoppedAdvancing && record.seq == contiguousSeq + 1L) {

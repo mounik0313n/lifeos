@@ -1,13 +1,16 @@
 package com.vaultflow.shared.engines
 
+import com.vaultflow.shared.events.FieldChange
 import com.vaultflow.shared.events.ReminderSnapshot
 import com.vaultflow.shared.model.Actor
+import com.vaultflow.shared.model.CapSource
 import com.vaultflow.shared.model.Id
 import com.vaultflow.shared.store.Command
 import com.vaultflow.shared.store.EventStore
 import com.vaultflow.shared.store.VaultFlowDatabase
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.JsonPrimitive
 
 interface PlatformAlarmScheduler {
     fun canScheduleExactAlarms(): Boolean
@@ -231,10 +234,25 @@ class ReminderEngine(
         true
     }
 
+    /**
+     * Notification "Done": cancels the reminder AND (Slice 5a) marks its linked task done via an undoable
+     * `item.updated status open→done`, in the same append transaction. Only for one-shot reminders on an open,
+     * non-deleted task: a recurring reminder's Done cancels the series as before but does not complete the task.
+     */
     suspend fun markDone(reminderId: String): Unit = lock.withLock {
         val rem = queries.selectReminderById(reminderId).executeAsOneOrNull() ?: return@withLock
+        val task = rem.item_id?.takeIf { rem.rrule.isNullOrBlank() }
+            ?.let { queries.selectItemById(it).executeAsOneOrNull() }
+            ?.takeIf { it.kind == "task" && it.deleted == 0L && it.status != "done" }
+        val completeTask = task?.let {
+            Command.UpdateItem(
+                Id(it.id),
+                mapOf("status" to FieldChange(JsonPrimitive(it.status), JsonPrimitive("done"))),
+                listOf(CapSource.USER),
+            )
+        }
         eventStore.append(
-            commands = listOf(
+            commands = listOfNotNull(
                 Command.CancelReminder(
                     reminderId = Id(reminderId),
                     snapshot = ReminderSnapshot(
@@ -246,6 +264,7 @@ class ReminderEngine(
                         lastFired = rem.last_fired,
                     ),
                 ),
+                completeTask,
             ),
             actor = Actor.USER,
         )

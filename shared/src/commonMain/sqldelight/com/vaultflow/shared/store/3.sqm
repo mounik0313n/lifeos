@@ -1,35 +1,57 @@
--- Slice 6: Desk work sensor. Additive only (no data rewritten).
-CREATE TABLE IF NOT EXISTS signals (
+-- Slice 5a: goals, projects, habits, habit check-ins, plan block progress. Additive only.
+CREATE TABLE IF NOT EXISTS goals (
     id TEXT PRIMARY KEY NOT NULL,
-    source TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    at INTEGER NOT NULL,
-    data TEXT NOT NULL,
-    ttl_until INTEGER NOT NULL,
-    node TEXT NOT NULL,
-    sensitivity TEXT NOT NULL DEFAULT 'normal',
-    -- HLC of the projected event: on a (theoretical) id collision the EARLIEST event wins, so any
-    -- replay order converges.
-    hlc TEXT NOT NULL
+    area TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL DEFAULT '',
+    metric TEXT NOT NULL DEFAULT '',
+    target TEXT NOT NULL DEFAULT '',
+    period TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'active',
+    created_at INTEGER NOT NULL DEFAULT 0,
+    caps TEXT NOT NULL DEFAULT '[]',
+    field_hlc TEXT NOT NULL DEFAULT '{}',
+    deleted INTEGER NOT NULL DEFAULT 0
 );
 
-CREATE INDEX IF NOT EXISTS signals_kind_at ON signals(kind, at);
-
-CREATE TABLE IF NOT EXISTS local_nudges (
+CREATE TABLE IF NOT EXISTS projects (
     id TEXT PRIMARY KEY NOT NULL,
+    goal_id TEXT,
+    area TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'active',
+    deadline INTEGER,
+    created_at INTEGER NOT NULL DEFAULT 0,
+    caps TEXT NOT NULL DEFAULT '[]',
+    field_hlc TEXT NOT NULL DEFAULT '{}',
+    deleted INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS habits (
+    id TEXT PRIMARY KEY NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    schedule TEXT NOT NULL DEFAULT 'daily',
+    target TEXT NOT NULL DEFAULT '',
+    duration_min INTEGER NOT NULL DEFAULT 15,
+    status TEXT NOT NULL DEFAULT 'active',
+    created_at INTEGER NOT NULL DEFAULT 0,
+    caps TEXT NOT NULL DEFAULT '[]',
+    field_hlc TEXT NOT NULL DEFAULT '{}',
+    deleted INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS habit_checkins (
+    id TEXT PRIMARY KEY NOT NULL,
+    habit_id TEXT NOT NULL,
     day TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    nudge_key TEXT NOT NULL,
-    block_id TEXT,
-    at INTEGER NOT NULL
+    done INTEGER NOT NULL DEFAULT 0,
+    field_hlc TEXT NOT NULL DEFAULT '{}'
 );
 
-CREATE INDEX IF NOT EXISTS local_nudges_day ON local_nudges(day);
-
-CREATE TABLE IF NOT EXISTS local_nudge_mutes (
-    nudge_key TEXT PRIMARY KEY NOT NULL,
-    muted_at INTEGER NOT NULL
+CREATE TABLE IF NOT EXISTS plan_block_progress (
+    block_id TEXT PRIMARY KEY NOT NULL,
+    status TEXT NOT NULL DEFAULT 'planned',
+    started_at INTEGER,
+    finished_at INTEGER,
+    skips INTEGER NOT NULL DEFAULT 0,
+    field_hlc TEXT NOT NULL DEFAULT '{}'
 );
-
--- Saga lookup (undo of a whole capture batch: item + its reminder).
-CREATE INDEX IF NOT EXISTS ev_saga ON events(saga_id);

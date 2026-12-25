@@ -149,7 +149,7 @@ class DriftNudgeEngine(
         val row = queries.selectActivePlanBlocksForDay(day).executeAsList()
             .firstOrNull { it.start_at <= nowMs && nowMs < it.end_at } ?: return null
         val projectId = row.item_id?.let { queries.selectItemById(it).executeAsOneOrNull()?.project_id }
-        return CurrentBlock(row.id, row.item_id, row.title, row.start_at, row.end_at, projectId)
+        return CurrentBlock(row.id, row.item_id, blockTitle(database, row.kind, row.item_id, row.title), row.start_at, row.end_at, projectId)
     }
 
     fun nudgesToday(nowMs: Long = clockNowMs()): Int =
@@ -200,4 +200,19 @@ class DriftNudgeEngine(
     companion object {
         const val KIND_DRIFT = "drift"
     }
+}
+
+/**
+ * Display title of a plan block. Plan events carry ids only (Slice 5a provenance fix), so the title
+ * is joined from `items` / `habits` by id; the legacy `plan_blocks.title` is only a fallback.
+ */
+internal fun blockTitle(database: VaultFlowDatabase, kind: String, itemId: String?, legacyTitle: String): String {
+    val resolved = itemId?.let {
+        if (kind == DayPlanService.KIND_HABIT) {
+            database.goalsQueries.selectHabitById(it).executeAsOneOrNull()?.title
+        } else {
+            database.vaultFlowQueries.selectItemById(it).executeAsOneOrNull()?.title
+        }
+    }
+    return resolved?.takeIf { it.isNotBlank() } ?: legacyTitle
 }

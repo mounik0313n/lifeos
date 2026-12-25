@@ -12,6 +12,8 @@ import com.vaultflow.shared.events.EventCodec
 import com.vaultflow.shared.events.EventHasher
 import com.vaultflow.shared.events.EventPayload
 import com.vaultflow.shared.events.FieldChange
+import com.vaultflow.shared.events.FieldUpdatePayload
+import com.vaultflow.shared.events.HabitCheckinSetPayload
 import com.vaultflow.shared.events.FixedEventCreatedPayload
 import com.vaultflow.shared.events.FixedEventDeletedPayload
 import com.vaultflow.shared.events.IrreversiblePayload
@@ -73,7 +75,7 @@ class EventStore(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
     private val queries = database.vaultFlowQueries
-    val projector = Projector(queries, database.workQueries)
+    val projector = Projector(queries, database.goalsQueries, database.workQueries)
     private val writerMutex = Mutex()
 
     suspend fun append(
@@ -460,6 +462,8 @@ class EventStore(
                 sagaId = sagaId,
                 payload = SignalRecordedPayload(cmd.source, cmd.kind, cmd.at, cmd.data, cmd.ttlUntil, cmd.sensitivity),
             )
+            // Slice 5a: goals / projects / habits / habit check-ins / block progress.
+            is GoalsCommand -> writeEvent(nowMs, cmd.entity, cmd.entityId, actor, cmd.caps, null, sagaId, cmd.payload())
             is Command.Undo -> appendUndoInTx(cmd.targetEventId, actor, sagaId, nowMs)
         }
     }
@@ -488,14 +492,17 @@ class EventStore(
         val fieldChanges: Map<String, FieldChange>? = when (payload) {
             is ItemUpdatedPayload -> payload.changes
             is PlanBlockUpdatedPayload -> payload.changes
+            is FieldUpdatePayload -> payload.changes // Slice 5a
+            is HabitCheckinSetPayload -> mapOf("done" to FieldChange(JsonPrimitive(payload.before), JsonPrimitive(payload.after)))
             else -> null
         }
         if (fieldChanges != null) {
             for ((field, change) in fieldChanges) {
-                val currentValue = if (payload is PlanBlockUpdatedPayload) {
-                    projector.getPlanBlockFieldValue(targetEvent.entityId.value, field)
-                } else {
-                    projector.getItemFieldValue(targetEvent.entityId.value, field)
+                val currentValue = when (payload) {
+                    is PlanBlockUpdatedPayload -> projector.getPlanBlockFieldValue(targetEvent.entityId.value, field)
+                    is FieldUpdatePayload -> projector.getGoalsFieldValue(payload, targetEvent.entityId.value, field)
+                    is HabitCheckinSetPayload -> JsonPrimitive(projector.getHabitCheckinDone(targetEvent.entityId.value))
+                    else -> projector.getItemFieldValue(targetEvent.entityId.value, field)
                 }
                 if (!jsonValuesEqual(currentValue, change.after)) {
                     val warningId = Id.uuidv7(nowMs)

@@ -1,6 +1,7 @@
 package com.vaultflow.shared.engines
 
 import com.vaultflow.shared.model.CapSource
+import com.vaultflow.shared.store.PlanEditResult
 import com.vaultflow.shared.store.VaultFlowRuntime
 
 /** Hotkey command-bar input (Slice 6). Plain text = capture; `/x` = command. */
@@ -40,7 +41,8 @@ data class DeskCommandResult(
 
 /**
  * Executes command-bar input against the shared runtime. Honest about what is not wired:
- * - `/done`: the runtime has no "mark task done" command yet (Slice 5a), so nothing is changed.
+ * - `/done`: marks the CURRENT plan block done via the Slice 5a `doneBlock` path (undoable
+ *   `plan.block.progress` + task done + re-plan trigger); with no current block, nothing changes.
  * - `/ask`: forwards only if an [askBridge] (real brain, Slice 8a/8c) is supplied; Desk passes none.
  */
 class DeskCommandHandler(
@@ -48,6 +50,7 @@ class DeskCommandHandler(
     private val currentFocusTarget: () -> FocusTarget?,
     private val startFocus: (FocusTarget) -> Boolean,
     private val askBridge: (suspend (String) -> String)? = null,
+    private val onBlockDone: (blockId: String) -> Unit = {},
 ) {
     suspend fun execute(input: String): DeskCommandResult = when (val cmd = DeskCommandParser.parse(input)) {
         DeskCommand.Empty -> DeskCommandResult("Type to capture, or /plan /focus /done /ask", ok = false, close = false)
@@ -67,11 +70,20 @@ class DeskCommandHandler(
                 else -> DeskCommandResult("That block has already ended.", ok = false, close = false)
             }
         }
-        DeskCommand.Done -> DeskCommandResult(
-            "/done is not available yet: the runtime has no 'mark task done' command (Slice 5a). Nothing changed.",
-            ok = false,
-            close = false,
-        )
+        DeskCommand.Done -> {
+            val target = currentFocusTarget()
+            if (target == null) {
+                DeskCommandResult("No plan block right now. Nothing changed.", ok = false, close = false)
+            } else {
+                when (val r = runtime.doneBlock(target.blockId)) {
+                    is PlanEditResult.Applied -> {
+                        onBlockDone(target.blockId)
+                        DeskCommandResult("Done: ${target.title.take(48)}", ok = true, close = true)
+                    }
+                    is PlanEditResult.Rejected -> DeskCommandResult("Not done: ${r.reason}", ok = false, close = false)
+                }
+            }
+        }
         is DeskCommand.Ask -> {
             val bridge = askBridge
             when {

@@ -19,7 +19,7 @@ class DeskCommandHandlerTest {
     private val start = IstTime.toEpochMs(LocalDateTime(2026, 12, 25, 10, 0))
 
     @Test
-    fun captureReplanFocusAndHonestDoneAsk() = runBlockingTest {
+    fun captureReplanFocusDoneAndHonestAsk() = runBlockingTest {
         val clock = MutableStateFlow(start)
         val runtime = VaultFlowRuntime(
             nodeId = "n_cmd01",
@@ -36,6 +36,7 @@ class DeskCommandHandlerTest {
             runtime = runtime,
             currentFocusTarget = { drift.currentBlock(clock.value)?.let { FocusTarget(it.blockId, it.title, it.endAtMs) } },
             startFocus = { focus.start(it) },
+            onBlockDone = { if (focus.activeBlockId == it) focus.stop() },
         )
 
         // No block yet → /focus explains instead of pretending.
@@ -61,11 +62,8 @@ class DeskCommandHandlerTest {
         assertTrue(f.ok, f.message)
         assertEquals(block.id, focus.activeBlockId)
 
-        // /done and /ask are honest: nothing changes, nothing is sent.
+        // /ask (no brain) and bad input are honest: nothing changes, nothing is sent.
         val eventsBefore = ready.eventStore.readAllRawEvents().size
-        val done = handler.execute("/done")
-        assertFalse(done.ok)
-        assertTrue(done.message.contains("not available"))
         val ask = handler.execute("/ask what next?")
         assertFalse(ask.ok)
         assertTrue(ask.message.startsWith("Brain not connected yet"))
@@ -73,6 +71,14 @@ class DeskCommandHandlerTest {
         assertFalse(handler.execute("/bogus").ok)
         assertFalse(handler.execute("  ").ok)
         assertEquals(eventsBefore, ready.eventStore.readAllRawEvents().size)
+
+        // /done completes the current block through the Slice 5a path: task done, block done, focus stops.
+        val done = handler.execute("/done")
+        assertTrue(done.ok, done.message)
+        assertEquals("done", ready.database.vaultFlowQueries.selectItemById(item.id).executeAsOne().status)
+        assertEquals("done", ready.database.goalsQueries.selectBlockProgress(block.id).executeAsOne().status)
+        assertEquals(null, focus.activeBlockId)
+        assertTrue(ready.eventStore.readAllRawEvents().size > eventsBefore)
 
         // With a bridge, /ask forwards the text.
         val bridged = DeskCommandHandler(runtime, { null }, { false }, askBridge = { q -> "echo:$q" })

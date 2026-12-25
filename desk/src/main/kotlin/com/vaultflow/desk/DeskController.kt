@@ -76,8 +76,9 @@ internal class DeskController(
     val commands = DeskCommandHandler(
         runtime = runtime,
         currentFocusTarget = { currentBlock()?.let { FocusTarget(it.blockId, it.title, it.endAtMs) } },
-        startFocus = { focus.start(it) },
+        startFocus = { beginFocus(it) },
         askBridge = null, // brain (Slice 8a/8c) not wired into Desk yet: /ask says so honestly.
+        onBlockDone = { blockId -> if (focus.activeBlockId == blockId) focus.stop() },
     )
 
     fun start() {
@@ -182,7 +183,17 @@ internal class DeskController(
             notices.post(DeskNotice("Focus", "No plan block right now.", DeskNotice.Kind.INFO))
             return false
         }
-        return focus.start(FocusTarget(b.blockId, b.title, b.endAtMs))
+        return beginFocus(FocusTarget(b.blockId, b.title, b.endAtMs))
+    }
+
+    /**
+     * Starts the in-memory focus timer and records the existing Slice 5a "block started" event
+     * (`runtime.startBlock`, undoable). A block that was already started is simply left as is.
+     */
+    private fun beginFocus(target: FocusTarget): Boolean {
+        val ok = focus.start(target)
+        if (ok) scope.launch { runCatching { runtime.startBlock(target.blockId) } }
+        return ok
     }
 
     fun openCommandBar() {

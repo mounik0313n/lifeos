@@ -1,0 +1,160 @@
+-- Slice 5a planning inputs (ARCHITECTURE §2.2, §8). Event-sourced, synced, rebuildable read models.
+-- Same rules as plan_blocks / fixed_events: per-field LWW via field_hlc, tombstones via deleted,
+-- placeholder rows (an update that arrived before its create) have no "title" key in field_hlc.
+-- Migration for existing devices: 3.sqm.
+
+CREATE TABLE goals (
+    id TEXT PRIMARY KEY NOT NULL,
+    area TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL DEFAULT '',
+    metric TEXT NOT NULL DEFAULT '',
+    target TEXT NOT NULL DEFAULT '',
+    period TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'active',
+    created_at INTEGER NOT NULL DEFAULT 0,
+    caps TEXT NOT NULL DEFAULT '[]',
+    field_hlc TEXT NOT NULL DEFAULT '{}',
+    deleted INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE projects (
+    id TEXT PRIMARY KEY NOT NULL,
+    goal_id TEXT,
+    area TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'active',
+    deadline INTEGER,
+    created_at INTEGER NOT NULL DEFAULT 0,
+    caps TEXT NOT NULL DEFAULT '[]',
+    field_hlc TEXT NOT NULL DEFAULT '{}',
+    deleted INTEGER NOT NULL DEFAULT 0
+);
+
+-- schedule: 'daily' | 'weekdays' | comma list of mon,tue,wed,thu,fri,sat,sun (see HabitSchedule).
+-- target: free-text target ("20 pages"); duration_min: length of the planned habit block.
+CREATE TABLE habits (
+    id TEXT PRIMARY KEY NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    schedule TEXT NOT NULL DEFAULT 'daily',
+    target TEXT NOT NULL DEFAULT '',
+    duration_min INTEGER NOT NULL DEFAULT 15,
+    status TEXT NOT NULL DEFAULT 'active',
+    created_at INTEGER NOT NULL DEFAULT 0,
+    caps TEXT NOT NULL DEFAULT '[]',
+    field_hlc TEXT NOT NULL DEFAULT '{}',
+    deleted INTEGER NOT NULL DEFAULT 0
+);
+
+-- One row per (habit, IST day); id = 'hc:<habitId>:<YYYY-MM-DD>' so both devices converge on one row.
+CREATE TABLE habit_checkins (
+    id TEXT PRIMARY KEY NOT NULL,
+    habit_id TEXT NOT NULL,
+    day TEXT NOT NULL,
+    done INTEGER NOT NULL DEFAULT 0,
+    field_hlc TEXT NOT NULL DEFAULT '{}'
+);
+
+-- Start / Done / Skip state of a plan block (keyed by plan_blocks.id). status: planned|started|done|skipped.
+CREATE TABLE plan_block_progress (
+    block_id TEXT PRIMARY KEY NOT NULL,
+    status TEXT NOT NULL DEFAULT 'planned',
+    started_at INTEGER,
+    finished_at INTEGER,
+    skips INTEGER NOT NULL DEFAULT 0,
+    field_hlc TEXT NOT NULL DEFAULT '{}'
+);
+
+-- QUERIES: goals
+selectGoalById:
+SELECT * FROM goals WHERE id = ?;
+
+selectAllGoals:
+SELECT * FROM goals ORDER BY id ASC;
+
+selectVisibleGoals:
+SELECT * FROM goals WHERE deleted = 0 AND field_hlc LIKE '%"title"%' ORDER BY created_at ASC, id ASC;
+
+upsertGoal:
+INSERT OR REPLACE INTO goals(id, area, title, metric, target, period, status, created_at, caps, field_hlc, deleted)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+deleteAllGoals:
+DELETE FROM goals;
+
+-- QUERIES: projects
+selectProjectById:
+SELECT * FROM projects WHERE id = ?;
+
+selectAllProjects:
+SELECT * FROM projects ORDER BY id ASC;
+
+selectVisibleProjects:
+SELECT * FROM projects WHERE deleted = 0 AND field_hlc LIKE '%"title"%' ORDER BY created_at ASC, id ASC;
+
+-- "Goal-linked" (ARCHITECTURE §8 importance): an active project whose goal is active.
+selectGoalLinkedProjectIds:
+SELECT p.id FROM projects p
+JOIN goals g ON g.id = p.goal_id
+WHERE p.deleted = 0 AND p.status = 'active' AND p.field_hlc LIKE '%"title"%'
+  AND g.deleted = 0 AND g.status = 'active' AND g.field_hlc LIKE '%"title"%'
+ORDER BY p.id ASC;
+
+upsertProject:
+INSERT OR REPLACE INTO projects(id, goal_id, area, title, status, deadline, created_at, caps, field_hlc, deleted)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+deleteAllProjects:
+DELETE FROM projects;
+
+-- QUERIES: habits
+selectHabitById:
+SELECT * FROM habits WHERE id = ?;
+
+selectAllHabits:
+SELECT * FROM habits ORDER BY id ASC;
+
+selectVisibleHabits:
+SELECT * FROM habits WHERE deleted = 0 AND field_hlc LIKE '%"title"%' ORDER BY created_at ASC, id ASC;
+
+upsertHabit:
+INSERT OR REPLACE INTO habits(id, title, schedule, target, duration_min, status, created_at, caps, field_hlc, deleted)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+deleteAllHabits:
+DELETE FROM habits;
+
+-- QUERIES: habit_checkins
+selectHabitCheckinById:
+SELECT * FROM habit_checkins WHERE id = ?;
+
+selectAllHabitCheckins:
+SELECT * FROM habit_checkins ORDER BY id ASC;
+
+selectDoneHabitDays:
+SELECT day FROM habit_checkins WHERE habit_id = ? AND done = 1 ORDER BY day DESC;
+
+selectHabitIdsDoneOnDay:
+SELECT habit_id FROM habit_checkins WHERE day = ? AND done = 1 ORDER BY habit_id ASC;
+
+upsertHabitCheckin:
+INSERT OR REPLACE INTO habit_checkins(id, habit_id, day, done, field_hlc) VALUES (?, ?, ?, ?, ?);
+
+deleteAllHabitCheckins:
+DELETE FROM habit_checkins;
+
+-- QUERIES: plan_block_progress
+selectBlockProgress:
+SELECT * FROM plan_block_progress WHERE block_id = ?;
+
+selectAllBlockProgress:
+SELECT * FROM plan_block_progress ORDER BY block_id ASC;
+
+selectBlockProgressForDay:
+SELECT * FROM plan_block_progress WHERE block_id LIKE ? ORDER BY block_id ASC;
+
+upsertBlockProgress:
+INSERT OR REPLACE INTO plan_block_progress(block_id, status, started_at, finished_at, skips, field_hlc)
+VALUES (?, ?, ?, ?, ?, ?);
+
+deleteAllBlockProgress:
+DELETE FROM plan_block_progress;

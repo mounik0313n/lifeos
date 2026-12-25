@@ -87,4 +87,31 @@ class SyncSimulationTest {
         assertEquals(-1L, ack.maxSeqApplied, "Quarantined event must NEVER advance ACK")
         assertEquals(0, dbB.vaultFlowQueries.selectActiveItems().executeAsList().size)
     }
+    @Test
+    fun foreignNodeAndUndecodableRecordsAreHeldNotFatal() = runBlockingTest {
+        val dbA = createTestDatabase()
+        val storeA = EventStore(dbA, node = "node_a", clockNowMs = { baseNow })
+        CaptureHandler(storeA, clockNowMs = { baseNow }).capture("Task A1", source = "phone")
+        val good = storeA.readAllRawEvents()
+        val dbB = createTestDatabase()
+        val sessionB = SyncSession("node_b", dbB, EventStore(dbB, node = "node_b", clockNowMs = { baseNow }), { baseNow })
+
+        // 1) node_a may not push events claiming to come from node_x (identity bound to pinned key).
+        val forged = good[0].copy(node = "node_x")
+        val ack1 = sessionB.receivePush(SyncMessage.Push("node_a", listOf(forged)))
+        assertEquals(-1L, ack1.maxSeqApplied)
+        assertEquals(1, ack1.heldCount)
+
+        // 2) A malformed HLC / unknown future payload must not throw out of the session.
+        val broken = good[0].copy(hlc = "not-an-hlc", type = "future.type.v9")
+        val ack2 = sessionB.receivePush(SyncMessage.Push("node_a", listOf(broken)))
+        assertEquals(-1L, ack2.maxSeqApplied, "Cursor must not advance past an undecodable record")
+        assertEquals(1, ack2.heldCount)
+        assertTrue(dbB.vaultFlowQueries.selectActiveWarnings().executeAsList().any { it.kind == SyncSession.WARN_SYNC_REJECTED })
+        assertTrue(dbB.vaultFlowQueries.selectActiveItems().executeAsList().isEmpty())
+
+        // 3) The real records still apply afterwards.
+        val ack3 = sessionB.receivePush(SyncMessage.Push("node_a", good))
+        assertEquals(1L, ack3.maxSeqApplied)
+    }
 }

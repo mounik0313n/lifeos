@@ -8,6 +8,7 @@ import com.vaultflow.shared.sync.SyncSession.Companion.toWire
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import kotlinx.coroutines.runBlocking
@@ -17,8 +18,13 @@ import org.kotlincrypto.random.CryptoRand
 
 private val syncJson = Json { ignoreUnknownKeys = true }
 
+/** Per-socket read timeout: a silent or stalled peer can never block sync (audit finding #18). */
+internal const val SYNC_SOCKET_TIMEOUT_MS = 30_000
+
 /**
  * Real LAN/loopback TCP sync server encrypted with `Noise_XXpsk3_25519_ChaChaPoly_BLAKE2s`.
+ * Only peers paired via [SyncSession.pinPeer] whose Noise static key matches the pin are served;
+ * each connection runs on its own thread with a read timeout.
  */
 class DesktopTcpSyncServer(
     private val localNode: String,
@@ -36,10 +42,21 @@ class DesktopTcpSyncServer(
     fun start() {
         acceptThread = Thread({
             while (running) {
-                try {
-                    serverSocket.accept().use { socket -> handleClient(socket) }
+                val socket = try {
+                    serverSocket.accept()
                 } catch (_: Throwable) {
-                    if (!running) break
+                    if (!running) break else continue
+                }
+                Thread({
+                    socket.use {
+                        runCatching {
+                            it.soTimeout = SYNC_SOCKET_TIMEOUT_MS
+                            handleClient(it)
+                        }
+                    }
+                }, "vf-sync-conn").apply {
+                    isDaemon = true
+                    start()
                 }
             }
         }, "vf-sync-server").apply {
@@ -73,6 +90,10 @@ class DesktopTcpSyncServer(
         val peerHello = syncJson.decodeFromString<SyncHelloWire>(
             transport.recvCipher.decryptWithAd(ByteArray(0), readFrame(inp)).decodeToString(),
         )
+        // Pinned-key check: the claimed node must be paired AND authenticated by its pinned static key.
+        if (!session.isPinned(peerHello.node, peerPubHex)) {
+            throw SecurityException("Unpaired peer or pinned key mismatch")
+        }
         val myHello = session.createHello(peerHello.node)
         writeFrame(
             out,
@@ -85,6 +106,7 @@ class DesktopTcpSyncServer(
         val incomingPush = syncJson.decodeFromString<SyncPushWire>(
             transport.recvCipher.decryptWithAd(ByteArray(0), readFrame(inp)).decodeToString(),
         ).toDomain()
+        if (incomingPush.fromNode != peerHello.node) throw SecurityException("PUSH node differs from authenticated peer")
         val ack = runBlocking { session.receivePush(incomingPush, peerPubkey = peerPubHex) }
         writeFrame(
             out,
@@ -117,8 +139,14 @@ class DesktopTcpSyncClient(
     private val psk: ByteArray,
     private val session: SyncSession,
 ) {
-    suspend fun syncWith(host: String, port: Int, expectedPeerPubHex: String? = null): SyncMessage.Ack {
-        Socket(host, port).use { socket ->
+    /**
+     * Syncs with the paired peer [peerNode]. The peer must have been pinned via [SyncSession.pinPeer];
+     * its Noise static key must match the pin, otherwise [SecurityException].
+     */
+    suspend fun syncWith(host: String, port: Int, peerNode: String): SyncMessage.Ack {
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress(host, port), SYNC_SOCKET_TIMEOUT_MS)
+            socket.soTimeout = SYNC_SOCKET_TIMEOUT_MS
             val inp = DataInputStream(socket.getInputStream())
             val out = DataOutputStream(socket.getOutputStream())
             val crypto = platformNoiseCrypto()
@@ -136,11 +164,12 @@ class DesktopTcpSyncClient(
             writeFrame(out, init.writeMessage(ByteArray(0)))
             val transport = init.split()
             val peerPubHex = SyncSession.bytesToHex(transport.remoteStaticPublicKey)
-            if (expectedPeerPubHex != null && !peerPubHex.equals(expectedPeerPubHex, ignoreCase = true)) {
+            if (!session.isPinned(peerNode, peerPubHex)) {
                 throw SecurityException("Pinned peer public key mismatch!")
             }
 
-            val myHello = session.createHello("pending")
+            // Real peer cursor (was "pending", which made the peer resend from seq 0 forever).
+            val myHello = session.createHello(peerNode)
             writeFrame(
                 out,
                 transport.sendCipher.encryptWithAd(
@@ -151,6 +180,7 @@ class DesktopTcpSyncClient(
             val peerHello = syncJson.decodeFromString<SyncHelloWire>(
                 transport.recvCipher.decryptWithAd(ByteArray(0), readFrame(inp)).decodeToString(),
             )
+            if (peerHello.node != peerNode) throw SecurityException("Peer node differs from pinned node")
             val myPush = session.buildPush(SyncMessage.Hello(peerHello.node, peerHello.lastAckHlc, peerHello.lastAckSeq))
             writeFrame(
                 out,
@@ -165,6 +195,7 @@ class DesktopTcpSyncClient(
             val peerPush = syncJson.decodeFromString<SyncPushWire>(
                 transport.recvCipher.decryptWithAd(ByteArray(0), readFrame(inp)).decodeToString(),
             ).toDomain()
+            if (peerPush.fromNode != peerNode) throw SecurityException("PUSH node differs from pinned node")
             val myAck = session.receivePush(peerPush, peerPubkey = peerPubHex)
             writeFrame(
                 out,

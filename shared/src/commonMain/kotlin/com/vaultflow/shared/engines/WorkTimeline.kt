@@ -135,7 +135,7 @@ class WorkTimelineService(
         val q = database.vaultFlowQueries
         val blocks = q.selectActivePlanBlocksForDay(DayPlanService.istDay(nowMs)).executeAsList().map { r ->
             val projectId = r.item_id?.let { q.selectItemById(it).executeAsOneOrNull()?.project_id }
-            CurrentBlock(r.id, r.item_id, r.title, r.start_at, r.end_at, projectId)
+            CurrentBlock(r.id, r.item_id, blockTitle(database, r.kind, r.item_id, r.title), r.start_at, r.end_at, projectId)
         }
         return WorkTimelineView(
             day = date.toString(),

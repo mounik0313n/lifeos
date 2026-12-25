@@ -11,6 +11,18 @@ import com.vaultflow.shared.events.EventCodec
 import com.vaultflow.shared.events.FieldChange
 import com.vaultflow.shared.events.FixedEventCreatedPayload
 import com.vaultflow.shared.events.FixedEventDeletedPayload
+import com.vaultflow.shared.events.FieldUpdatePayload
+import com.vaultflow.shared.events.GoalCreatedPayload
+import com.vaultflow.shared.events.GoalDeletedPayload
+import com.vaultflow.shared.events.GoalUpdatedPayload
+import com.vaultflow.shared.events.HabitCheckinSetPayload
+import com.vaultflow.shared.events.HabitCreatedPayload
+import com.vaultflow.shared.events.HabitDeletedPayload
+import com.vaultflow.shared.events.HabitUpdatedPayload
+import com.vaultflow.shared.events.PlanBlockProgressPayload
+import com.vaultflow.shared.events.ProjectCreatedPayload
+import com.vaultflow.shared.events.ProjectDeletedPayload
+import com.vaultflow.shared.events.ProjectUpdatedPayload
 import com.vaultflow.shared.events.ItemCreatedPayload
 import com.vaultflow.shared.events.ItemDeletedPayload
 import com.vaultflow.shared.events.ItemSnapshot
@@ -42,9 +54,14 @@ import kotlinx.serialization.json.longOrNull
  * - `items.caps` = sorted union of all contributing events' envelope caps (conservative: an item
  *   touched by any untrusted event stays untrusted).
  */
-class Projector(private val queries: VaultFlowQueries, workQueries: WorkQueries) {
+class Projector(
+    private val queries: VaultFlowQueries,
+    goalsQueries: GoalsQueries,
+    workQueries: WorkQueries,
+) {
     private val plan = PlanProjector(queries)
-    private val signals = SignalProjector(workQueries)
+    private val goals = GoalsProjector(goalsQueries) // Slice 5a
+    private val signals = SignalProjector(workQueries) // Slice 6
 
     fun apply(event: Event) {
         when (val payload = event.payload) {
@@ -153,6 +170,11 @@ class Projector(private val queries: VaultFlowQueries, workQueries: WorkQueries)
             is FixedEventDeletedPayload -> plan.applyFixedEventDeleted(event.entityId.value, event.hlc, event.caps)
             is CheckinRecordedPayload -> plan.applyCheckin(event.entityId.value, payload)
             is SignalRecordedPayload -> signals.apply(event.entityId.value, event.node, event.hlc, payload)
+            // Slice 5a goals / projects / habits / habit check-ins / block progress.
+            is GoalCreatedPayload, is GoalDeletedPayload, is GoalUpdatedPayload,
+            is ProjectCreatedPayload, is ProjectDeletedPayload, is ProjectUpdatedPayload,
+            is HabitCreatedPayload, is HabitDeletedPayload, is HabitUpdatedPayload,
+            is HabitCheckinSetPayload, is PlanBlockProgressPayload -> goals.apply(event)
             // Irreversible events with no read model. Listed explicitly (no `else`) so a new
             // payload type without a projection is a compile error, not a silent no-op.
             is CaptureReceivedPayload, is ActionRejectedPayload, is SyncAckedPayload -> Unit
@@ -166,10 +188,16 @@ class Projector(private val queries: VaultFlowQueries, workQueries: WorkQueries)
         queries.deleteAllReminders()
         plan.clear()
         signals.clear()
+        goals.clear()
         queries.deleteAllCards()
         queries.deleteAllActionQueue()
         queries.deleteAllAgentRuns()
     }
+
+    fun getGoalsFieldValue(payload: FieldUpdatePayload, entityId: String, field: String): JsonElement? =
+        goals.currentFieldValue(payload, entityId, field)
+
+    fun getHabitCheckinDone(entityId: String): Boolean = goals.currentHabitCheckin(entityId)
 
     fun getPlanBlockFieldValue(blockId: String, field: String): JsonElement? =
         plan.getBlockFieldValue(blockId, field)
