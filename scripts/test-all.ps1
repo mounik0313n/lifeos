@@ -64,6 +64,9 @@ try {
     .\gradlew.bat :desk:run --no-daemon --args="--selftest --profile `"$tmpProfile`" --phase 9"
     $p9Ok = ($LASTEXITCODE -eq 0)
     Add-Row "Desk" "selftest JNA probe + hotkey register" ($(if ($p7Ok) { "PASS" } else { "FAIL" })) "p7=$p7Ok (Windows only)"
+    .\gradlew.bat :desk:run --no-daemon --args="--selftest --profile `"$tmpProfile`" --phase rules"
+    $rulesOk = ($LASTEXITCODE -eq 0)
+    Add-Row "Desk" "selftest rules: drift -> SignalBus -> rules engine (nudge, cooldown, budget, quiet, OTP drop)" ($(if ($rulesOk) { "PASS" } else { "FAIL" })) "rules=$rulesOk"
     Add-Row "Desk" "selftest desk reminders + work sensor -> timeline -> reopen" ($(if ($p8Ok -and $p9Ok) { "PASS" } else { "FAIL" })) "p8=$p8Ok p9=$p9Ok"
     # H1: dev-passphrase DB -> DPAPI-wrapped raw key (in-place rekey), open timings, lock state machine.
     # Own fresh temp profile (the phase refuses a non-empty profile and the real one).

@@ -161,6 +161,34 @@ class DriftNudgeEngine(
 
     fun unmute(key: String) = work.unmuteNudgeKey(key.trim().lowercase())
 
+    /**
+     * Slice 10: detection only, for the rules engine. Same [DriftRule] (block + project/focus, trailing
+     * window since the last nudge, per-app mutes, threshold) but budget, quiet hours and cooldown are left
+     * to [com.vaultflow.shared.rules.RulesEngine], and nothing is recorded here.
+     */
+    fun detect(
+        config: DriftConfig,
+        bucketMs: Long,
+        focusBlockId: String?,
+        liveActivities: List<WorkActivity>,
+        nowMs: Long = clockNowMs(),
+    ): DriftDecision {
+        val block = currentBlock(nowMs)
+        val lookbackFrom = nowMs - (config.windowMin * 60_000L) - bucketMs
+        val activities = reader.activitiesBetween(lookbackFrom, nowMs + 1, nowMs) + liveActivities
+        return DriftRule.decide(
+            nowMs = nowMs,
+            block = block,
+            focusActiveOnBlock = block != null && focusBlockId == block.blockId,
+            activities = activities,
+            mutedKeys = mutedKeys(),
+            nudgesUsedToday = 0,
+            lastNudgeAtMs = work.selectLastNudge().executeAsOneOrNull()?.at,
+            config = config.copy(maxNudgesPerDay = Int.MAX_VALUE, quietStartMin = 0, quietEndMin = 0),
+            bucketMs = bucketMs,
+        )
+    }
+
     /** Evaluates the rule and, if it says nudge, records the nudge (so the budget counts it). */
     fun evaluate(
         config: DriftConfig,

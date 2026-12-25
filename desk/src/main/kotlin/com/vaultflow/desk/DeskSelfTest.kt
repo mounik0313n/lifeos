@@ -48,7 +48,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  * `voice` routing + real SAPI TTS + pinned whisper files; with files: SAPI→WAV→whisper latency/RTF + voice E2E (Slice 10) ·
  * `sync` real two-process Desk<->Desk sync over Noise/TCP on 127.0.0.1 (Slice 7b, sync/SyncSelfTest.kt) ·
  * `security` H1: dev-passphrase DB → DPAPI-wrapped raw key rekey, open timings, lock state machine (SecuritySelfTest.kt) ·
- * `guardian` H2 Guardian checks, sandbox probes, chaos + heal ladder, real 2-crash safe mode (GuardianSelfTest.kt).
+ * `guardian` H2 Guardian checks, sandbox probes, chaos + heal ladder, real 2-crash safe mode (GuardianSelfTest.kt) ·
+ * `rules` drift → SignalBus → rules engine: nudge + card, cooldown, budget, quiet hours, OTP drop (Slice 10, RulesSelfTest.kt) ·
  */
 internal object DeskSelfTest {
     fun run(args: Array<String>): Int {
@@ -64,6 +65,7 @@ internal object DeskSelfTest {
                     "voice" -> PHASE_VOICE // Slice 10 (VoiceSelfTest.kt)
                     "evals" -> PHASE_EVALS // Slice 9c
                     "guardian" -> PHASE_GUARDIAN // H2
+                    "rules" -> PHASE_RULES // Slice 10 (RulesSelfTest.kt)
                     else -> it.toIntOrNull() ?: 1
                 }
             }
@@ -106,6 +108,7 @@ internal object DeskSelfTest {
                 6 -> goalsSelfTestPhase6(db)
                 PHASE_BRAIN -> runBrainSelfTest(profileDir, db, nodeId) // Slice 8a+8c (BrainSelfTest.kt)
                 PHASE_VOICE -> runVoiceSelfTest(profileDir, db, nodeId) // Slice 10 (VoiceSelfTest.kt)
+                PHASE_RULES -> runRulesSelfTest(db, nodeId) // Slice 10 (RulesSelfTest.kt)
                 PHASE_VAULT -> runVaultSelfTest(profileDir, db, nodeId, withChat = "--with-chat" in args) // Slice 9a (VaultSelfTest.kt)
                 PHASE_NIGHT -> runNightSelfTest(profileDir, db, nodeId) // Slice 9b (NightSelfTest.kt)
                 PHASE_EVALS -> runEvalSelfTest(profileDir, db, args) // Slice 9c (EvalSelfTest.kt)
@@ -132,6 +135,7 @@ internal object DeskSelfTest {
     private const val PHASE_EVALS = 104
     private const val PHASE_SECURITY = 105
     private const val PHASE_GUARDIAN = 106
+    private const val PHASE_RULES = 107
 
     private fun pass(ok: Boolean) = if (ok) "PASS" else "FAIL"
     private fun code(ok: Boolean) = if (ok) 0 else 1

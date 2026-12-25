@@ -85,7 +85,7 @@ class EventStore(
     private val queries = database.vaultFlowQueries
     val projector = Projector(
         queries, database.goalsQueries, database.brainQueries, database.workQueries, database.retrievalQueries,
-        database.memoryQueries, database.brainToolsQueries, database.selfUpdateQueries,
+        database.memoryQueries, database.brainToolsQueries, database.selfUpdateQueries, database.connectorsQueries,
     )
     private val writerMutex = Mutex()
     private var clockJumpWarned = false
@@ -545,6 +545,7 @@ class EventStore(
                 sagaId = sagaId,
                 payload = SignalRecordedPayload(cmd.source, cmd.kind, cmd.at, cmd.data, cmd.ttlUntil, cmd.sensitivity),
             )
+            is RecordLedgerEntryCommand -> writeEvent(nowMs, ENTITY_LEDGER, cmd.entryId, actor, cmd.caps, null, sagaId, cmd.payload) // Slice 10
             // Slice 5a: goals / projects / habits / habit check-ins / block progress.
             is GoalsCommand -> writeEvent(nowMs, cmd.entity, cmd.entityId, actor, cmd.caps, null, sagaId, cmd.payload())
             // Slice 9a: per-command actor (Reflex-filed item inside a user capture batch) + ClarifyCards.
@@ -834,6 +835,7 @@ class EventStore(
         const val ENTITY_FIXED_EVENT = "fixed_event"
         const val ENTITY_CHECKIN = "checkin"
         const val ENTITY_SIGNAL = "signal"
+        const val ENTITY_LEDGER = "ledger" // Slice 10
     }
 }
 

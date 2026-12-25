@@ -60,6 +60,8 @@ import kotlinx.serialization.json.jsonPrimitive
 class EventCodecTest {
 
     private val allSamples: List<EventPayload> = listOf(
+        // Slice 10
+        com.vaultflow.shared.events.LedgerEntryRecordedPayload(1_798_000_000_000L, 25_000L, "debit", "Demo Shop", source = "upi.gpay", rawRef = "sig-1"),
         // Slice 9a
         com.vaultflow.shared.events.ClarifyRequestedPayload("item-1", "area", "Which area is this?", listOf("work", "home", "money")),
         com.vaultflow.shared.events.ClarifyResolvedPayload("item-1", "area", "work"),

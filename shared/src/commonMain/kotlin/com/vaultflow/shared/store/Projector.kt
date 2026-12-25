@@ -42,6 +42,7 @@ import com.vaultflow.shared.events.PlanProposedPayload
 import com.vaultflow.shared.events.ReminderCancelledPayload
 import com.vaultflow.shared.events.ReminderFiredPayload
 import com.vaultflow.shared.events.ReminderScheduledPayload
+import com.vaultflow.shared.events.LedgerEntryRecordedPayload
 import com.vaultflow.shared.events.SignalRecordedPayload
 import com.vaultflow.shared.events.SyncAckedPayload
 import com.vaultflow.shared.events.ExternalRunRecordedPayload
@@ -77,6 +78,7 @@ class Projector(
     memoryQueries: MemoryQueries,
     brainToolsQueries: BrainToolsQueries, // Slice 8d
     selfUpdateQueries: SelfUpdateQueries, // Slice 9c
+    connectorsQueries: ConnectorsQueries, // Slice 10
 ) {
     private val plan = PlanProjector(queries)
     private val goals = GoalsProjector(goalsQueries) // Slice 5a
@@ -86,6 +88,7 @@ class Projector(
     private val memory = MemoryProjector(memoryQueries) // Slice 9b
     private val brainVersions = BrainVersionProjector(selfUpdateQueries) // Slice 9c
     private val drafts = PlanDraftProjector(brainToolsQueries) // Slice 8d
+    private val ledger = LedgerProjector(connectorsQueries) // Slice 10
 
     fun apply(event: Event) {
         when (val payload = event.payload) {
@@ -164,6 +167,7 @@ class Projector(
             is FixedEventDeletedPayload -> plan.applyFixedEventDeleted(event.entityId.value, event.hlc, event.caps)
             is CheckinRecordedPayload -> plan.applyCheckin(event.entityId.value, payload)
             is SignalRecordedPayload -> signals.apply(event.entityId.value, event.node, event.hlc, payload)
+            is LedgerEntryRecordedPayload -> ledger.apply(event.entityId.value, event.hlc, event.caps, payload) // Slice 10
             // Slice 5a goals / projects / habits / habit check-ins / block progress.
             is GoalCreatedPayload, is GoalDeletedPayload, is GoalUpdatedPayload,
             is ProjectCreatedPayload, is ProjectDeletedPayload, is ProjectUpdatedPayload,
@@ -197,6 +201,7 @@ class Projector(
         queries.deleteAllReminders()
         plan.clear()
         signals.clear()
+        ledger.clear() // Slice 10
         goals.clear()
         memory.clear() // Slice 9b
         queries.deleteAllCards()

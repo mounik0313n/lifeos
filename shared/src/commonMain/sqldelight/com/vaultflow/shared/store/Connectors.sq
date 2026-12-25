@@ -1,0 +1,91 @@
+-- Slice 10: phone connectors + rules engine (ARCHITECTURE §2.2 ledger, §10).
+
+-- Money movements (event-sourced via `ledger.recorded`, synced, rebuildable).
+-- raw_ref = id of the `money.upi` signal; the raw notification text is NEVER stored.
+CREATE TABLE ledger (
+    id TEXT PRIMARY KEY NOT NULL,
+    at INTEGER NOT NULL,
+    amount_paise INTEGER NOT NULL,
+    direction TEXT NOT NULL,
+    counterparty TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL,
+    raw_ref TEXT,
+    caps TEXT NOT NULL DEFAULT '[]',
+    -- HLC of the projected event: on an id collision the EARLIEST event wins (order-independent).
+    hlc TEXT NOT NULL
+);
+
+CREATE INDEX ledger_at ON ledger(at);
+
+-- DEVICE-LOCAL (NOT event-sourced, NOT synced, NOT wiped by rebuildProjections()).
+-- Per-rule cooldown bookkeeping for the rules engine on THIS device.
+CREATE TABLE local_rule_state (
+    rule_id TEXT PRIMARY KEY NOT NULL,
+    last_fired_at INTEGER NOT NULL,
+    fires INTEGER NOT NULL DEFAULT 0
+);
+
+-- Device-local nudge cards (what a rule nudge said), shown in Desk Settings → Rules / phone Settings. Not synced.
+CREATE TABLE local_rule_nudges (
+    id TEXT PRIMARY KEY NOT NULL,
+    rule_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    dismissed_at INTEGER
+);
+-- QUERIES: ledger (written only by LedgerProjector)
+upsertLedgerEarliestWins:
+INSERT INTO ledger(id, at, amount_paise, direction, counterparty, category, source, raw_ref, caps, hlc)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET
+    at = excluded.at, amount_paise = excluded.amount_paise, direction = excluded.direction,
+    counterparty = excluded.counterparty, category = excluded.category, source = excluded.source,
+    raw_ref = excluded.raw_ref, caps = excluded.caps, hlc = excluded.hlc
+WHERE excluded.hlc < ledger.hlc;
+
+selectLedgerById:
+SELECT * FROM ledger WHERE id = ?;
+
+selectAllLedger:
+SELECT * FROM ledger ORDER BY id ASC;
+
+selectLedgerBetween:
+SELECT * FROM ledger WHERE at >= ? AND at < ? ORDER BY at ASC, id ASC;
+
+sumLedgerBetween:
+SELECT COUNT(*) AS n, COALESCE(SUM(amount_paise), 0) AS total FROM ledger WHERE direction = ? AND at >= ? AND at < ?;
+
+deleteAllLedger:
+DELETE FROM ledger;
+
+-- QUERIES: signals dedupe (connectors never append the same signal id twice)
+selectSignalById:
+SELECT * FROM signals WHERE id = ?;
+
+selectLatestSignalOfKind:
+SELECT * FROM signals WHERE kind = ? ORDER BY at DESC, id DESC LIMIT 1;
+
+countSignalsOfKind:
+SELECT COUNT(*) FROM signals WHERE kind = ?;
+
+-- QUERIES: local_rule_state
+selectRuleState:
+SELECT * FROM local_rule_state WHERE rule_id = ?;
+
+upsertRuleState:
+INSERT OR REPLACE INTO local_rule_state(rule_id, last_fired_at, fires) VALUES (?, ?, ?);
+
+selectAllRuleState:
+SELECT * FROM local_rule_state ORDER BY rule_id ASC;
+
+-- QUERIES: local_rule_nudges
+insertRuleNudge:
+INSERT OR IGNORE INTO local_rule_nudges(id, rule_id, title, body, at, dismissed_at) VALUES (?, ?, ?, ?, ?, NULL);
+
+selectOpenRuleNudgesSince:
+SELECT * FROM local_rule_nudges WHERE at >= ? AND dismissed_at IS NULL ORDER BY at DESC, id DESC LIMIT 20;
+
+dismissRuleNudge:
+UPDATE local_rule_nudges SET dismissed_at = ? WHERE id = ?;

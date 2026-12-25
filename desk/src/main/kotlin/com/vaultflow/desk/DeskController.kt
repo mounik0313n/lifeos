@@ -17,6 +17,13 @@ import com.vaultflow.shared.engines.WorkSensorRunner
 import com.vaultflow.shared.engines.WorkTimelineService
 import com.vaultflow.shared.engines.WorkTimelineView
 import com.vaultflow.shared.store.VaultFlowRuntime
+import com.vaultflow.shared.connectors.SignalBus
+import com.vaultflow.shared.rules.DefaultRules
+import com.vaultflow.shared.rules.NudgePolicy
+import com.vaultflow.shared.rules.NudgeSink
+import com.vaultflow.shared.rules.RuleNudge
+import com.vaultflow.shared.rules.RuleView
+import com.vaultflow.shared.rules.RulesEngine
 import com.vaultflow.shared.ui.AskMessages
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -45,6 +52,11 @@ internal data class DeskWorkState(
     val hotkeyRegistered: Boolean = false,
     val settings: DeskSettingsLoad? = null,
     val settingsPath: String = "",
+    /** Slice 10 rules engine (Settings → Rules). */
+    val rules: List<RuleView> = emptyList(),
+    val ruleCards: List<RuleNudge> = emptyList(),
+    val ruleNudgesToday: Int = 0,
+    val maxNudgesPerDay: Int = NudgePolicy().maxPerDay,
 )
 
 /**
@@ -80,6 +92,9 @@ internal class DeskController(
     @Volatile private var runner: WorkSensorRunner? = null
     @Volatile private var drift: DriftNudgeEngine? = null
     @Volatile private var timeline: WorkTimelineService? = null
+    /** Slice 10: SignalBus → [RulesEngine] (drift + time rules); nudges become tray notices + cards. */
+    private val signalBus = SignalBus()
+    @Volatile private var rules: RulesEngine? = null
     private var hotkey: GlobalHotkey? = null
 
     // H2 Guardian: sensor heartbeat (every loop pass, sampled or not) + restartable loop.
@@ -120,6 +135,17 @@ internal class DeskController(
             val db = ready.database
             val s = WorkSensor(ready.eventStore, DeskSettingsCodec.sensorConfig(settings.settings))
             val d = DriftNudgeEngine(db, clockNowMs)
+            val engine = RulesEngine(
+                database = db,
+                eventStore = ready.eventStore,
+                clockNowMs = clockNowMs,
+                sink = NudgeSink { n -> notices.post(DeskNotice(n.title, n.text, DeskNotice.Kind.NUDGE)) },
+                rules = DefaultRules.all(settings.settings.driftThresholdMin),
+                deviceAffinity = DESK_AFFINITY,
+                onStateChanged = { runtime.refreshState() },
+            )
+            rules = engine
+            engine.attach(signalBus, scope) { refreshWork() }
             sensor = s
             drift = d
             timeline = WorkTimelineService(db, clockNowMs)
@@ -131,6 +157,7 @@ internal class DeskController(
                 repos = { repoReader.heads() },
                 driftConfig = { DeskSettingsCodec.driftConfig(settings.settings) },
                 focusBlockId = { focus.activeBlockId },
+                signalBus = signalBus, // Slice 10: drift → rules engine (budget/quiet/cooldown/mute there)
             )
             runCatching { runtime.ensureTodayPlanned() }
             _state.value = _state.value.copy(ready = true)
@@ -152,6 +179,7 @@ internal class DeskController(
         while (currentCoroutineContext().isActive) {
             lastTickAtMs = clockNowMs()
             val result = runCatching { r.tick() }
+            rules?.let { e -> runCatching { e.onTimeTick(clockNowMs()) } }
             result.onSuccess { tick ->
                 tick.nudge?.let { n ->
                     notices.post(
@@ -165,7 +193,7 @@ internal class DeskController(
                 _state.value = _state.value.copy(
                     sensorOk = true,
                     lastSampleAtMs = if (tick.sampled) clockNowMs() else _state.value.lastSampleAtMs,
-                    lastNudge = tick.nudge ?: _state.value.lastNudge,
+                    lastNudge = tick.nudge ?: tick.driftSignal?.let { tick.decision } ?: _state.value.lastNudge,
                     lastDecisionReason = tick.decision.reason,
                 )
             }.onFailure {
@@ -189,6 +217,9 @@ internal class DeskController(
                     currentBlock = d.currentBlock(now),
                     nudgesToday = d.nudgesToday(now),
                     mutedKeys = d.mutedKeys(),
+                    rules = rules?.views().orEmpty(),
+                    ruleCards = rules?.cards(now).orEmpty(),
+                    ruleNudgesToday = rules?.nudgesToday(now) ?: 0,
                 )
             }
         }
@@ -209,6 +240,23 @@ internal class DeskController(
         val d = drift ?: return
         scope.launch {
             runCatching { d.unmute(key) }
+            refreshWork()
+        }
+    }
+
+    /** Settings → Rules: "stop suggesting this" toggle. */
+    fun setRuleSuggesting(ruleId: String, suggesting: Boolean) {
+        val e = rules ?: return
+        scope.launch {
+            runCatching { if (suggesting) e.unmute(ruleId) else e.mute(ruleId, clockNowMs()) }
+            refreshWork()
+        }
+    }
+
+    fun dismissRuleCard(nudgeId: String) {
+        val e = rules ?: return
+        scope.launch {
+            runCatching { e.dismissCard(nudgeId, clockNowMs()) }
             refreshWork()
         }
     }

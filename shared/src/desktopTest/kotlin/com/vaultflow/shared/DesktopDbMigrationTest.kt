@@ -22,6 +22,8 @@ import com.vaultflow.shared.store.MemoryCommand
 import com.vaultflow.shared.events.EpisodeRecordedPayload
 import com.vaultflow.shared.events.SUMMARIZER_DETERMINISTIC
 import com.vaultflow.shared.store.RecordSignalCommand
+import com.vaultflow.shared.store.RecordLedgerEntryCommand
+import com.vaultflow.shared.events.LedgerEntryRecordedPayload
 import com.vaultflow.shared.store.VaultFlowDatabase
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -389,10 +391,10 @@ class DesktopDbMigrationTest {
 
     @Test
     fun v8DatabaseMigratesToV9KeepingAllRowsAndAddsPlanDrafts() = runBlockingTest {
-        val dir = createTempDirectory("vf-desk-migrate9-").toFile()
+        val dir = createTempDirectory("vf-desk-migrate10-").toFile()
         try {
             val factory = DesktopDbFactory(dir)
-            val name = "migrate9.db"
+            val name = "migrate10.db"
             val d1 = factory.createDriver(name)
             val store1 = EventStore(VaultFlowDatabase(d1), node = "desk01", clockNowMs = { 1_798_000_000_000L })
             store1.append(listOf(Command.CreateItem(Id("keep-9"), ItemSnapshot(kind = "task", title = "Survives v9"))), Actor.USER)
@@ -627,10 +629,53 @@ class DesktopDbMigrationTest {
         assertEquals(1L, g.selectBlockProgress("plan:2026-12-25:x").executeAsOne().skips)
     }
 
+    @Test
+    fun v12DatabaseMigratesToV13KeepingAllRowsAndAddsLedgerAndRuleState() = runBlockingTest {
+        val dir = createTempDirectory("vf-desk-migrate13-").toFile()
+        try {
+            val factory = DesktopDbFactory(dir)
+            val name = "migrate13.db"
+            val d1 = factory.createDriver(name)
+            val store1 = EventStore(VaultFlowDatabase(d1), node = "desk01", clockNowMs = { 1_798_000_000_000L })
+            store1.append(listOf(Command.CreateItem(Id("keep-9"), ItemSnapshot(kind = "task", title = "Survives v9"))), Actor.USER)
+            val eventsBefore = store1.readAllRawEvents()
+            for (t in SLICE_10_TABLES) d1.execute(null, "DROP TABLE $t", 0)
+            d1.execute(null, "PRAGMA user_version = 12", 0)
+            d1.close()
+
+            val d2 = factory.createDriver(name)
+            try {
+                assertEquals(EXPECTED_SCHEMA_VERSION, userVersion(d2))
+                val db = VaultFlowDatabase(d2)
+                assertEquals("Survives v9", db.vaultFlowQueries.selectItemById("keep-9").executeAsOne().title)
+                val store2 = EventStore(db, node = "desk01", clockNowMs = { 1_798_000_100_000L })
+                assertEquals(eventsBefore, store2.readAllRawEvents())
+                store2.append(
+                    listOf(
+                        RecordLedgerEntryCommand(
+                            Id("led-migrate"),
+                            LedgerEntryRecordedPayload(1_798_000_050_000L, 12_300L, "debit", "Demo Shop", source = "upi.gpay", rawRef = "sig-x"),
+                            listOf(CapSource.notif("com.google.android.apps.nbu.paisa.user")),
+                        ),
+                    ),
+                    Actor.SYSTEM,
+                )
+                db.connectorsQueries.upsertRuleState("upi_large_debit", 1_798_000_060_000L, 1)
+                store2.rebuildProjections()
+                assertEquals(12_300L, db.connectorsQueries.selectAllLedger().executeAsList().single().amount_paise)
+                assertEquals(1L, db.connectorsQueries.selectRuleState("upi_large_debit").executeAsOne().fires)
+            } finally {
+                d2.close()
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
     private companion object {
         val SLICE_5A_TABLES = listOf("goals", "projects", "habits", "habit_checkins", "plan_block_progress")
         val SLICE_6_TABLES = listOf("signals", "local_nudges", "local_nudge_mutes")
         val SLICE_9A_TABLES = listOf("local_vec_map", "local_reflex_heads", "local_reflex_log", "clarify_cards")
+        val SLICE_10_TABLES = listOf("ledger", "local_rule_state", "local_rule_nudges")
         val SLICE_9B_TABLES = listOf("episodes", "facts", "local_night_runs", "local_morning_pack", "local_backups")
         val SLICE_9C_TABLES = listOf(
             "brain_versions", "brain_stage_history", "local_brain_blobs", "local_eval_cases", "local_eval_baselines",
@@ -639,7 +684,7 @@ class DesktopDbMigrationTest {
 
         val H2_TABLES = listOf("local_capture_dead_letter", "local_quarantine", "local_chain_anchors", "local_guardian_state")
 
-        /** Schema version after the latest migration (H2: 11.sqm migrates 11 -> 12). Bump with every new .sqm. */
-        const val EXPECTED_SCHEMA_VERSION = 12L
+        /** Schema version after the latest migration (Slice 10: 12.sqm migrates 12 -> 13). Bump with every new .sqm. */
+        const val EXPECTED_SCHEMA_VERSION = 13L // 10 = sync, 11 = H2, 12 = Slice 10 rules/ledger
     }
 }
