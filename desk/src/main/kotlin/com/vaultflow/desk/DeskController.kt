@@ -314,6 +314,18 @@ internal class DeskController(
         return errors
     }
 
+    /** Persisted Settings-screen theme (`system` | `light` | `dark`). */
+    fun theme(): String = settings.settings.theme
+
+    fun saveTheme(theme: String) {
+        if (theme == settings.settings.theme) return
+        val errors = settingsStore.save(settingsStore.load().settings.copy(theme = theme))
+        if (errors.isEmpty()) {
+            settings = settings.copy(settings = settings.settings.copy(theme = theme))
+            _state.value = _state.value.copy(settings = settings)
+        }
+    }
+
     private fun registerHotkey() {
         hotkey?.stop()
         hotkey = null

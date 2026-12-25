@@ -98,8 +98,8 @@ sealed interface AskIntent : VaultFlowIntent {
 }
 
 object AskMessages {
-    const val MODEL_NOT_RUNNING = "Local model not running. Press Start on the Brain card at the top of this tab, then try again."
-    const val MODEL_MISSING = "Local model file not found. Put the model file at the path in brain.json (see the Brain card), then press Refresh."
+    const val MODEL_NOT_RUNNING = "The local model is not running. Start it from the Brain card (Ask, right side) and try again."
+    const val MODEL_MISSING = "Local model file not found. Put the model file at the path in brain.json (see the Brain card on the right), then press Refresh."
     const val MODEL_MISMATCH = "The local model file does not match its pinned checksum, so it was not loaded. Replace it, then press Refresh."
     const val MODEL_STARTING = "The local model is still starting. Try again in a few seconds."
 
@@ -117,7 +117,7 @@ object AskMessages {
         code.startsWith("unavailable") -> MODEL_NOT_RUNNING
         code == "timeout" -> "The local model took too long. Nothing was changed."
         code.startsWith("invalid_plan") -> "The model returned an invalid plan twice. Nothing was changed."
-        else -> "The brain failed ($code). Nothing was changed."
+        else -> "Something went wrong, so nothing was changed. (Details: $code)"
     }
 
     fun outcomeLabel(decision: String): String = when (decision) {

@@ -1,282 +1,217 @@
 package com.vaultflow.shared.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import com.vaultflow.shared.model.IstTime
+import com.vaultflow.shared.ui.kit.AppScaffold
+import com.vaultflow.shared.ui.kit.Banner
+import com.vaultflow.shared.ui.kit.ButtonKind
+import com.vaultflow.shared.ui.kit.CommandEntry
+import com.vaultflow.shared.ui.kit.InlineCapture
+import com.vaultflow.shared.ui.kit.NavItem
+import com.vaultflow.shared.ui.kit.Tone
+import com.vaultflow.shared.ui.kit.VfButton
+import com.vaultflow.shared.ui.kit.VfSnackbarHost
+import com.vaultflow.shared.ui.kit.VfTopBar
+import com.vaultflow.shared.ui.theme.ThemeMode
+import com.vaultflow.shared.ui.theme.VfIcons
+import com.vaultflow.shared.ui.theme.VfMotion
+import com.vaultflow.shared.ui.theme.VfSpace
+import com.vaultflow.shared.ui.theme.VfTheme
+import kotlinx.coroutines.delay
 
+/**
+ * A platform screen added to the shared shell's sidebar (Desk Work / Voice, sync, guardian, ...).
+ * Selecting it is UI-local; the shared [VaultFlowTab] state is untouched.
+ */
+data class ExtraDestination(
+    val nav: NavItem,
+    val title: String,
+    val subtitle: String? = null,
+    /** Show the inline capture bar above the content. */
+    val showCapture: Boolean = false,
+    val content: @Composable () -> Unit,
+)
+
+internal const val SETTINGS_ID = "settings"
+
+/**
+ * Root UI. Signature-compatible with the pre-redesign version: [state], [onIntent], [onInputFocused]
+ * keep their meaning. New optional parameters:
+ * - [themeMode]: fixed theme (screenshots); null = follow Settings (default System).
+ * - [clockNowMs]: wall clock for the Plan "now" line and dates; null = none drawn.
+ * - [extraDestinations]: platform screens appended to the sidebar.
+ * - [onCommandEntry]: top-bar search / Ctrl+K; default opens Vault search.
+ * - [initialExtraId]: pre-select an extra destination (screenshots / deep links).
+ * - [topBarActions]: platform buttons left of the search entry (Desk mic).
+ * - [initialTheme] / [onThemeChange]: persisted Settings theme (Desk stores it in desk-settings.json).
+ */
 @Composable
 fun VaultFlowApp(
     state: VaultFlowUiState,
     onIntent: (VaultFlowIntent) -> Unit,
     onInputFocused: (() -> Unit)? = null,
+    themeMode: ThemeMode? = null,
+    clockNowMs: (() -> Long)? = null,
+    extraDestinations: List<ExtraDestination> = emptyList(),
+    onCommandEntry: (() -> Unit)? = null,
+    initialExtraId: String? = null,
+    topBarActions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {},
+    initialTheme: ThemeMode = ThemeMode.SYSTEM,
+    onThemeChange: (ThemeMode) -> Unit = {},
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val focusRequester = remember { FocusRequester() }
+    var settingsTheme by remember { mutableStateOf(initialTheme) }
+    var extraId by remember { mutableStateOf(initialExtraId) }
+    val nowMs by produceState<Long?>(clockNowMs?.invoke(), clockNowMs) {
+        val clock = clockNowMs ?: return@produceState
+        while (true) {
+            value = clock()
+            delay(30_000)
+        }
+    }
 
     LaunchedEffect(state.focusCaptureNonce) {
         if (state.focusCaptureNonce > 0) {
-            focusRequester.requestFocus()
+            if (extraId != null || !showsCapture(state.selectedTab)) {
+                extraId = null
+                onIntent(VaultFlowIntent.SelectTab(VaultFlowTab.NOW))
+                withFrameNanos { }
+                withFrameNanos { }
+            }
+            runCatching { focusRequester.requestFocus() }
             onInputFocused?.invoke()
         }
     }
 
     LaunchedEffect(state.plan.undo) {
         val prompt = state.plan.undo ?: return@LaunchedEffect
-        val result = snackbarHostState.showSnackbar(
-            message = prompt.label,
-            actionLabel = "Undo",
-            duration = SnackbarDuration.Short,
-        )
-        if (result == SnackbarResult.ActionPerformed) {
-            onIntent(VaultFlowIntent.UndoPlanChange(prompt))
-        } else {
-            onIntent(VaultFlowIntent.DismissPlanUndo)
-        }
+        val result = snackbarHostState.showSnackbar(message = prompt.label, actionLabel = "Undo", duration = SnackbarDuration.Short)
+        if (result == SnackbarResult.ActionPerformed) onIntent(VaultFlowIntent.UndoPlanChange(prompt)) else onIntent(VaultFlowIntent.DismissPlanUndo)
     }
 
     LaunchedEffect(state.undoPrompt) {
         val prompt = state.undoPrompt ?: return@LaunchedEffect
-        val result = snackbarHostState.showSnackbar(
-            message = "Captured: ${prompt.label}",
-            actionLabel = "Undo",
-            duration = SnackbarDuration.Short,
-        )
-        if (result == SnackbarResult.ActionPerformed) {
-            onIntent(VaultFlowIntent.UndoLast(prompt))
-        } else {
-            onIntent(VaultFlowIntent.DismissUndo)
-        }
+        val result = snackbarHostState.showSnackbar(message = "Captured: ${prompt.label}", actionLabel = "Undo", duration = SnackbarDuration.Short)
+        if (result == SnackbarResult.ActionPerformed) onIntent(VaultFlowIntent.UndoLast(prompt)) else onIntent(VaultFlowIntent.DismissUndo)
     }
 
-    MaterialTheme {
-        Scaffold(
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-        ) { padding ->
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .padding(16.dp),
-            ) {
-                HeaderRow(state, onIntent)
-                Spacer(Modifier.height(12.dp))
-                CaptureBar(state, focusRequester, onIntent)
-                Spacer(Modifier.height(12.dp))
-                if (state.warnings.isNotEmpty()) {
-                    WarningsStrip(state.warnings, state.guardian.incidents, onIntent)
-                    Spacer(Modifier.height(8.dp))
-                }
-                if (state.selectedTab != VaultFlowTab.HEALTH && (state.deadLetters.isNotEmpty() || state.quarantine.isNotEmpty())) {
-                    H2Banners(state, onIntent) // H2: capture failed — Retry · clock-skew Accept / Discard
-                    Spacer(Modifier.height(8.dp))
-                }
-                if (state.cards.isNotEmpty()) {
-                    CardsStrip(state.cards) { onIntent(VaultFlowIntent.DismissCard(it)) }
-                    Spacer(Modifier.height(8.dp))
-                }
-                if (state.selectedTab == VaultFlowTab.NOW) {
-                    state.morningPack?.let { MorningPackCard(it, onIntent) } // Slice 9b
-                }
-                val displayed = if (state.selectedTab == VaultFlowTab.NOW) state.nowItems else state.inboxItems
-                if (state.selectedTab == VaultFlowTab.NIGHT) {
-                    NightTab(state.night, onIntent) // Slice 9b
-                } else if (state.selectedTab == VaultFlowTab.PLAN) {
-                    PlanTab(state.plan, onIntent)
-                } else if (state.selectedTab == VaultFlowTab.ASK) {
-                    AskTab(state.ask, onIntent, state.brainUpdates) // Slice 9c: + Brain / Updates
-                } else if (state.selectedTab == VaultFlowTab.GOALS) {
-                    GoalsTab(state.goals, onIntent) // Slice 5a
-                } else if (state.selectedTab == VaultFlowTab.VAULT) {
-                    VaultTab(state.vault, state.goals.projects, onIntent) // Slice 9a
-                } else if (state.selectedTab == VaultFlowTab.HEALTH) {
-                    GuardianTab(state, onIntent) // H2
-                } else if (displayed.isEmpty()) {
-                    Text(
-                        text = if (state.selectedTab == VaultFlowTab.NOW) {
-                            "Nothing for Now. Capture something above."
-                        } else {
-                            "Inbox is empty."
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(top = 16.dp),
-                    )
+    val settings = ExtraDestination(
+        nav = NavItem(SETTINGS_ID, "Settings", VfIcons.Settings),
+        title = "Settings",
+        subtitle = "Appearance, device and storage",
+    ) { SettingsScreen(state, settingsTheme, { settingsTheme = it; onThemeChange(it) }, onIntent) }
+    val extras = extraDestinations + settings
+    val openCommand = onCommandEntry ?: {
+        extraId = null
+        onIntent(VaultFlowIntent.SelectTab(VaultFlowTab.VAULT))
+    }
+
+    VfTheme(mode = themeMode ?: settingsTheme, nowMs = nowMs) {
+        val items = navItems(state) + extraDestinations.map { it.nav }
+        val selectedId = extraId ?: state.selectedTab.name
+        AppScaffold(
+            brand = "VaultFlow",
+            brandCaption = "${state.appLabel} · on-device",
+            items = items,
+            footer = listOf(settings.nav),
+            selectedId = selectedId,
+            onSelect = { id ->
+                val tab = VaultFlowTab.entries.firstOrNull { it.name == id }
+                if (tab != null) {
+                    extraId = null
+                    onIntent(VaultFlowIntent.SelectTab(tab))
                 } else {
-                    state.goals.message?.let { msg ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
-                            TextButton(onClick = { onIntent(GoalsIntent.DismissGoalsMessage) }) { Text("OK") }
-                        }
-                    }
-                    LazyColumn(
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
-                        items(displayed, key = { it.id }) { item ->
-                            TaskItemCard(item, state.goals.projects, onIntent) // Slice 5a: done / edit
-                        }
-                    }
+                    extraId = id
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun HeaderRow(state: VaultFlowUiState, onIntent: (VaultFlowIntent) -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column {
-            Text(
-                text = "VaultFlow ${state.appLabel}",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-            )
-            Text(
-                text = if (state.dbReady) "Local encrypted DB ready" else "Opening DB… (capture queued)",
-                style = MaterialTheme.typography.labelSmall,
-            )
-        }
-        Row {
-            TextButton(onClick = { onIntent(VaultFlowIntent.SelectTab(VaultFlowTab.NOW)) }) {
-                Text(
-                    text = "Now (${state.nowItems.size})",
-                    fontWeight = if (state.selectedTab == VaultFlowTab.NOW) FontWeight.Bold else FontWeight.Normal,
-                )
-            }
-            TextButton(onClick = { onIntent(VaultFlowIntent.SelectTab(VaultFlowTab.PLAN)) }) {
-                Text(
-                    text = "Plan (${state.plan.blocks.size})",
-                    fontWeight = if (state.selectedTab == VaultFlowTab.PLAN) FontWeight.Bold else FontWeight.Normal,
-                )
-            }
-            TextButton(onClick = { onIntent(VaultFlowIntent.SelectTab(VaultFlowTab.INBOX)) }) {
-                Text(
-                    text = "Inbox (${state.inboxItems.size})",
-                    fontWeight = if (state.selectedTab == VaultFlowTab.INBOX) FontWeight.Bold else FontWeight.Normal,
-                )
-            }
-            TextButton(onClick = { onIntent(VaultFlowIntent.SelectTab(VaultFlowTab.ASK)) }) {
-                Text(
-                    text = "Ask (${state.ask.approvals.size})",
-                    fontWeight = if (state.selectedTab == VaultFlowTab.ASK) FontWeight.Bold else FontWeight.Normal,
-                )
-            }
-            TextButton(onClick = { onIntent(VaultFlowIntent.SelectTab(VaultFlowTab.GOALS)) }) {
-                Text(
-                    text = "Goals",
-                    fontWeight = if (state.selectedTab == VaultFlowTab.GOALS) FontWeight.Bold else FontWeight.Normal,
-                )
-            }
-            TextButton(onClick = { onIntent(VaultFlowIntent.SelectTab(VaultFlowTab.VAULT)) }) {
-                Text(
-                    text = "Vault",
-                    fontWeight = if (state.selectedTab == VaultFlowTab.VAULT) FontWeight.Bold else FontWeight.Normal,
-                )
-            }
-            TextButton(onClick = { onIntent(VaultFlowIntent.SelectTab(VaultFlowTab.NIGHT)) }) { // Slice 9b
-                Text("Night", fontWeight = if (state.selectedTab == VaultFlowTab.NIGHT) FontWeight.Bold else FontWeight.Normal)
-            }
-            if (state.guardian.available) { // H2: only where Guardian runs (Desk in this build)
-                val bad = state.guardian.incidents.size
-                TextButton(onClick = { onIntent(VaultFlowIntent.SelectTab(VaultFlowTab.HEALTH)) }) {
-                    Text(
-                        text = if (bad == 0) "Health" else "Health ($bad)",
-                        fontWeight = if (state.selectedTab == VaultFlowTab.HEALTH) FontWeight.Bold else FontWeight.Normal,
-                    )
+            },
+            statusLine = if (state.dbReady) "Encrypted vault ready" else "Opening vault… (capture queued)",
+            statusOk = state.dbReady,
+            modifier = Modifier.onPreviewKeyEvent { e ->
+                if (e.type == KeyEventType.KeyDown && (e.isCtrlPressed || e.isMetaPressed) && e.key == Key.K) {
+                    openCommand()
+                    true
+                } else {
+                    false
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CaptureBar(
-    state: VaultFlowUiState,
-    focusRequester: FocusRequester,
-    onIntent: (VaultFlowIntent) -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        OutlinedTextField(
-            value = state.captureInput,
-            onValueChange = { onIntent(VaultFlowIntent.CaptureInputChanged(it)) },
-            placeholder = { Text("Capture task (e.g. Kal 5 baje call)") },
-            singleLine = true,
-            modifier = Modifier
-                .weight(1f)
-                .focusRequester(focusRequester),
-        )
-        Spacer(Modifier.width(8.dp))
-        Button(
-            onClick = {
-                if (state.captureInput.isNotBlank()) {
-                    onIntent(VaultFlowIntent.SubmitCapture(source = "app"))
+            },
+            overlay = {
+                Box(Modifier.fillMaxSize().padding(bottom = VfSpace.xxl), contentAlignment = Alignment.BottomCenter) {
+                    VfSnackbarHost(snackbarHostState)
                 }
             },
         ) {
-            Text("Add")
-        }
-    }
-}
-
-@Composable
-private fun WarningsStrip(warnings: List<WarningUiModel>, incidents: List<IncidentUi>, onIntent: (VaultFlowIntent) -> Unit) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(modifier = Modifier.padding(10.dp)) {
-            for (w in warnings) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    val guardianText = if (w.kind == "guardian") incidents.firstOrNull { it.componentId == w.scope }?.summary else null
-                    Text(
-                        text = guardianText ?: "Warning [${w.kind}]: ${w.messageCode}",
-                        style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.weight(1f),
+            val extra = extras.firstOrNull { it.nav.id == extraId }
+            val title = extra?.title ?: tabTitle(state.selectedTab)
+            val subtitle = extra?.subtitle ?: tabSubtitle(state, nowMs)
+            val capture = extra?.showCapture ?: showsCapture(state.selectedTab)
+            Column(Modifier.fillMaxSize().padding(horizontal = VfSpace.xxxl)) {
+                VfTopBar(title, subtitle) {
+                    topBarActions()
+                    CommandEntry("Search vault", "Ctrl K", onClick = openCommand)
+                }
+                if (capture) {
+                    InlineCapture(
+                        value = state.captureInput,
+                        onValueChange = { onIntent(VaultFlowIntent.CaptureInputChanged(it)) },
+                        onSubmit = { if (state.captureInput.isNotBlank()) onIntent(VaultFlowIntent.SubmitCapture(source = "app")) },
+                        focusRequester = focusRequester,
                     )
-                    // H2: every warning card that has a resolve path gets its button.
-                    when (w.kind) {
-                        "local_clock_jump" -> TextButton(onClick = { onIntent(GuardianIntent.TrustClock) }) { Text("Trust clock") }
-                        "guardian" -> TextButton(onClick = { onIntent(VaultFlowIntent.SelectTab(VaultFlowTab.HEALTH)) }) { Text("Fix") }
-                        "skew_quarantine" -> {
-                            TextButton(onClick = { onIntent(GuardianIntent.AcceptQuarantine(w.scope)) }) { Text("Accept") }
-                            TextButton(onClick = { onIntent(GuardianIntent.DiscardQuarantine(w.scope)) }) { Text("Discard") }
+                }
+                val h2 = state.selectedTab != VaultFlowTab.HEALTH && extra == null && (state.deadLetters.isNotEmpty() || state.quarantine.isNotEmpty())
+                if (state.warnings.isNotEmpty() || state.cards.isNotEmpty() || h2) {
+                    Column(Modifier.fillMaxWidth().padding(top = VfSpace.m), verticalArrangement = Arrangement.spacedBy(VfSpace.s)) {
+                        for (w in state.warnings) WarningBanner(w, state.guardian.incidents, onIntent) { extraId = null }
+                        if (h2) H2Banners(state, onIntent) // H2: capture failed · Retry; clock-skew Accept / Discard
+                        for (card in state.cards) {
+                            Banner(
+                                humanize(card.kind) + (card.ref?.let { " · $it" } ?: ""),
+                                tone = severityTone(card.severity),
+                            ) { VfButton("Dismiss", { onIntent(VaultFlowIntent.DismissCard(card.id)) }, kind = ButtonKind.GHOST, compact = true) }
                         }
-                        else -> Unit
+                    }
+                }
+                Box(Modifier.weight(1f).fillMaxWidth().padding(top = VfSpace.l)) {
+                    AnimatedContent(
+                        targetState = extra?.nav?.id ?: state.selectedTab.name,
+                        transitionSpec = { fadeIn(VfMotion.base()) togetherWith fadeOut(VfMotion.fast()) },
+                    ) { key ->
+                        val e = extras.firstOrNull { it.nav.id == key }
+                        if (e != null) {
+                            e.content()
+                        } else {
+                            TabContent(state, VaultFlowTab.entries.first { it.name == key }, onIntent)
+                        }
                     }
                 }
             }
@@ -285,24 +220,91 @@ private fun WarningsStrip(warnings: List<WarningUiModel>, incidents: List<Incide
 }
 
 @Composable
-private fun CardsStrip(cards: List<CardUiModel>, onDismiss: (String) -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        for (c in cards) {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "${c.kind}${c.ref?.let { ": $it" } ?: ""}",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    TextButton(onClick = { onDismiss(c.id) }) {
-                        Text("Dismiss")
-                    }
-                }
+private fun TabContent(state: VaultFlowUiState, tab: VaultFlowTab, onIntent: (VaultFlowIntent) -> Unit) {
+    when (tab) {
+        VaultFlowTab.NOW -> NowTab(state, onIntent)
+        VaultFlowTab.INBOX -> InboxTab(state, onIntent)
+        VaultFlowTab.PLAN -> PlanTab(state.plan, onIntent)
+        VaultFlowTab.ASK -> AskTab(state.ask, onIntent, state.brainUpdates) // Slice 9c: + Brain updates
+        VaultFlowTab.GOALS -> GoalsTab(state.goals, onIntent) // Slice 5a
+        VaultFlowTab.VAULT -> VaultTab(state.vault, state.goals.projects, onIntent) // Slice 9a
+        VaultFlowTab.NIGHT -> NightTab(state.night, onIntent, pack = state.morningPack) // Slice 9b
+        VaultFlowTab.HEALTH -> GuardianTab(state, onIntent) // H2
+    }
+}
+
+private fun showsCapture(tab: VaultFlowTab): Boolean = tab == VaultFlowTab.NOW || tab == VaultFlowTab.INBOX ||
+    tab == VaultFlowTab.PLAN || tab == VaultFlowTab.GOALS
+
+private fun navItems(state: VaultFlowUiState): List<NavItem> = listOf(
+    NavItem(VaultFlowTab.NOW.name, "Now", VfIcons.Now, state.nowItems.count { it.status != "done" }),
+    NavItem(VaultFlowTab.PLAN.name, "Plan", VfIcons.Plan, state.plan.blocks.size),
+    NavItem(VaultFlowTab.INBOX.name, "Inbox", VfIcons.Inbox, state.inboxItems.size),
+    NavItem(VaultFlowTab.ASK.name, "Ask", VfIcons.Sparkle, state.ask.approvals.size),
+    NavItem(VaultFlowTab.GOALS.name, "Goals", VfIcons.Target, group = "Library"),
+    NavItem(VaultFlowTab.VAULT.name, "Vault", VfIcons.Vault, group = "Library"),
+    NavItem(VaultFlowTab.NIGHT.name, "Night", VfIcons.Moon, group = "Library"),
+) + if (state.guardian.available) {
+    // H2: only where Guardian runs (Desk in this build); badge = open incidents.
+    listOf(NavItem(VaultFlowTab.HEALTH.name, "Health", VfIcons.Activity, state.guardian.incidents.size.takeIf { it > 0 }, group = "Library"))
+} else {
+    emptyList()
+}
+
+private fun tabTitle(tab: VaultFlowTab): String = when (tab) {
+    VaultFlowTab.NOW -> "Now"
+    VaultFlowTab.PLAN -> "Plan"
+    VaultFlowTab.INBOX -> "Inbox"
+    VaultFlowTab.ASK -> "Ask"
+    VaultFlowTab.GOALS -> "Goals & habits"
+    VaultFlowTab.VAULT -> "Vault"
+    VaultFlowTab.NIGHT -> "Night"
+    VaultFlowTab.HEALTH -> "Health"
+}
+
+private fun tabSubtitle(state: VaultFlowUiState, nowMs: Long?): String = when (state.selectedTab) {
+    VaultFlowTab.NOW -> (nowMs?.let { longDate(it) + " · " } ?: "") + "${state.nowItems.count { it.status != "done" }} open"
+    VaultFlowTab.PLAN -> (nowMs?.let { longDate(it) + " · " } ?: "${state.plan.day} · ") + if (state.plan.hasPlan) "${state.plan.blocks.size} blocks · drag to move, click to edit" else "no plan yet"
+    VaultFlowTab.INBOX -> "${state.inboxItems.size} captured · triage, edit or mark done"
+    VaultFlowTab.ASK -> "Your on-device companion · changes need your approval"
+    VaultFlowTab.GOALS -> "${state.goals.goals.count { !it.archived }} goals · ${state.goals.habits.count { !it.archived }} habits"
+    VaultFlowTab.VAULT -> "Everything you've captured, searchable on this device"
+    VaultFlowTab.NIGHT -> "Night Mind, Morning Pack, backups and memory"
+    VaultFlowTab.HEALTH -> if (state.guardian.safeMode) "Safe mode · core features only until repaired" else "Guardian checks, incidents and repairs"
+}
+
+/** "Friday, 25 December" in IST. */
+internal fun longDate(epochMs: Long): String {
+    val dt = IstTime.toLocalDateTime(epochMs)
+    val dow = dt.dayOfWeek.name.lowercase().replaceFirstChar { it.uppercase() }
+    val month = dt.month.name.lowercase().replaceFirstChar { it.uppercase() }
+    return "$dow, ${dt.day} $month"
+}
+
+internal fun humanize(code: String): String = code.replace('_', ' ').replace('-', ' ').trim().replaceFirstChar { it.uppercase() }
+
+internal fun severityTone(severity: String): Tone = when (severity.lowercase()) {
+    "error", "high", "critical" -> Tone.DANGER
+    "warn", "warning", "medium" -> Tone.WARNING
+    else -> Tone.INFO
+}
+
+/** H2: a warning card with its resolve action (Trust clock / Fix / Accept / Discard) where one exists. */
+@Composable
+private fun WarningBanner(w: WarningUiModel, incidents: List<IncidentUi>, onIntent: (VaultFlowIntent) -> Unit, onLeaveExtra: () -> Unit) {
+    val guardianText = if (w.kind == "guardian") incidents.firstOrNull { it.componentId == w.scope }?.summary else null
+    Banner(guardianText ?: humanize(w.messageCode), tone = Tone.WARNING, title = humanize(w.kind)) {
+        when (w.kind) {
+            "local_clock_jump" -> VfButton("Trust clock", { onIntent(GuardianIntent.TrustClock) }, compact = true)
+            "guardian" -> VfButton("Fix", {
+                onLeaveExtra()
+                onIntent(VaultFlowIntent.SelectTab(VaultFlowTab.HEALTH))
+            }, kind = ButtonKind.PRIMARY, compact = true)
+            "skew_quarantine" -> {
+                VfButton("Accept", { onIntent(GuardianIntent.AcceptQuarantine(w.scope)) }, compact = true)
+                VfButton("Discard", { onIntent(GuardianIntent.DiscardQuarantine(w.scope)) }, kind = ButtonKind.GHOST, compact = true)
             }
+            else -> Unit
         }
     }
 }

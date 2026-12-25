@@ -1,0 +1,413 @@
+package com.vaultflow.desk
+
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.unit.Density
+import com.vaultflow.shared.brain.llm.BrainStatus
+import com.vaultflow.shared.brain.llm.ModelStatus
+import com.vaultflow.shared.brain.llm.ServerStatus
+import com.vaultflow.shared.jobs.JobStatus
+import com.vaultflow.shared.model.CapSource
+import com.vaultflow.shared.night.NightRunView
+import com.vaultflow.shared.night.NightStepView
+import com.vaultflow.shared.night.PackEntry
+import com.vaultflow.shared.night.PackEntryKind
+import com.vaultflow.shared.ui.ApprovalCardUi
+import com.vaultflow.shared.ui.AskResultUi
+import com.vaultflow.shared.ui.AskRunUi
+import com.vaultflow.shared.ui.AskStepUi
+import com.vaultflow.shared.ui.AskUiState
+import com.vaultflow.shared.ui.BackupUiModel
+import com.vaultflow.shared.ui.ClarifyUiModel
+import com.vaultflow.shared.ui.EpisodeUiModel
+import com.vaultflow.shared.ui.ExtraDestination
+import com.vaultflow.shared.ui.FactUiModel
+import com.vaultflow.shared.ui.FixedEventUiModel
+import com.vaultflow.shared.ui.GoalUiModel
+import com.vaultflow.shared.ui.GoalsUiState
+import com.vaultflow.shared.ui.HabitUiModel
+import com.vaultflow.shared.ui.ItemUiModel
+import com.vaultflow.shared.ui.MorningPackUiModel
+import com.vaultflow.shared.ui.NightUiState
+import com.vaultflow.shared.ui.NotTodayUiModel
+import com.vaultflow.shared.ui.PlanBlockUiModel
+import com.vaultflow.shared.ui.PlanUiState
+import com.vaultflow.shared.ui.ProjectUiModel
+import com.vaultflow.shared.ui.VaultFlowApp
+import com.vaultflow.shared.ui.VaultFlowTab
+import com.vaultflow.shared.ui.VaultFlowUiState
+import com.vaultflow.shared.ui.VaultResultUiModel
+import com.vaultflow.shared.ui.VaultUiState
+import com.vaultflow.shared.ui.theme.ThemeMode
+import com.vaultflow.shared.ui.theme.VfTheme
+import com.vaultflow.shared.ui.PlanDraftUi
+import com.vaultflow.shared.ui.PlanDraftBlockUi
+import com.vaultflow.shared.engines.DeskScript
+import com.vaultflow.desk.sync.DESK_SYNC_ID
+import com.vaultflow.desk.sync.DeskSyncSettings
+import com.vaultflow.desk.sync.DeskSyncUiState
+import com.vaultflow.desk.sync.LanInterface
+import com.vaultflow.desk.sync.SyncActions
+import com.vaultflow.desk.sync.SyncPeerRow
+import com.vaultflow.desk.sync.SyncScreen
+import com.vaultflow.desk.sync.syncDestination
+import com.vaultflow.shared.sync.HeldSyncEntry
+import com.vaultflow.shared.sync.PairedPeer
+import com.vaultflow.shared.sync.PeerSyncState
+import com.vaultflow.shared.sync.SyncSessionRecord
+import java.io.File
+import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Image
+
+/**
+ * `--selftest --phase ui [--out <dir>] [--only <screen>]`: renders every Desk screen off-screen
+ * (ImageComposeScene, 1280×800) with SYNTHETIC data in light and dark, asserts no crash and
+ * non-empty content (enough distinct colours), and optionally writes PNGs. Opens no DB, no window.
+ */
+internal object UiSelfTest {
+    const val WIDTH = 1280
+    const val HEIGHT = 800
+    const val CMD_W = 680
+    const val CMD_H = 400
+    private const val MIN_COLOURS = 24
+
+    data class Shot(val name: String, val tab: VaultFlowTab, val extraId: String? = null, val commandBar: Boolean = false)
+
+    private val shots = listOf(
+        Shot("now", VaultFlowTab.NOW),
+        Shot("plan", VaultFlowTab.PLAN),
+        Shot("inbox", VaultFlowTab.INBOX),
+        Shot("ask", VaultFlowTab.ASK),
+        Shot("goals", VaultFlowTab.GOALS),
+        Shot("vault", VaultFlowTab.VAULT),
+        Shot("night", VaultFlowTab.NIGHT),
+        Shot("health", VaultFlowTab.HEALTH),
+        Shot("work", VaultFlowTab.NOW, extraId = DESK_WORK_ID),
+        Shot("settings", VaultFlowTab.NOW, extraId = "settings"),
+        Shot("scripts", VaultFlowTab.NOW, extraId = DESK_SCRIPTS_ID),
+        Shot("sync", VaultFlowTab.NOW, extraId = DESK_SYNC_ID),
+        Shot("commandbar", VaultFlowTab.NOW, commandBar = true),
+    )
+
+    fun run(args: Array<String>): Int {
+        val outIdx = args.indexOf("--out")
+        val out = if (outIdx >= 0 && outIdx + 1 < args.size) File(args[outIdx + 1]).also { it.mkdirs() } else null
+        val onlyIdx = args.indexOf("--only")
+        val only = if (onlyIdx >= 0 && onlyIdx + 1 < args.size) args[onlyIdx + 1] else null
+        var failures = 0
+        for (shot in shots.filter { only == null || it.name == only }) {
+            for (mode in listOf(ThemeMode.LIGHT, ThemeMode.DARK)) {
+                val label = "${shot.name}-${mode.name.lowercase()}"
+                val result = runCatching {
+                    val state = SyntheticUi.state(shot.tab)
+                    if (shot.commandBar) {
+                        renderPng(CMD_W, CMD_H) {
+                            VfTheme(mode) {
+                                CommandBarContent("/pl", {}, "Hold the hotkey to talk", busy = false, focusRequester = null, onPick = {}, onSubmit = {})
+                            }
+                        }
+                    } else renderPng(WIDTH, HEIGHT) {
+                        VaultFlowApp(
+                            state = state,
+                            onIntent = {},
+                            themeMode = mode,
+                            clockNowMs = { SyntheticUi.NOW_MS },
+                            extraDestinations = previewExtras(),
+                            initialExtraId = shot.extraId,
+                        )
+                    }
+                }
+                val png = result.getOrNull()
+                val colours = png?.let(::distinctColours) ?: 0
+                val ok = png != null && colours >= MIN_COLOURS
+                if (!ok) failures++
+                if (png != null && out != null) File(out, "$label.png").writeBytes(png)
+                val err = result.exceptionOrNull()?.let { " error=${it::class.simpleName}: ${it.message}" } ?: ""
+                println("UI_SELFTEST $label=${if (ok) "PASS" else "FAIL"} colours=$colours$err")
+            }
+        }
+        println("DESK_SELFTEST_UI=${if (failures == 0) "PASS" else "FAIL"} failures=$failures" + (out?.let { " out=${it.absolutePath}" } ?: ""))
+        return if (failures == 0) 0 else 1
+    }
+
+    /** Desk extras with synthetic content (the live app wires the real controller in [DeskApp]). */
+    private fun previewExtras(): List<ExtraDestination> = listOf(
+        workDestination { WorkScreen(SyntheticWork.state(SyntheticUi.NOW_MS), SyntheticUi.NOW_MS, onMute = {}, onUnmute = {}, onReload = {}) },
+        scriptsDestination {
+            ScriptsScreen(
+                scripts = listOf(
+                    DeskScript(id = "build_site", kind = DeskScript.KIND_SCRIPT, command = listOf("C:\\tools\\build.cmd", "--release"), workingDir = "C:\\Dev\\site", timeoutSec = 120),
+                    DeskScript(id = "lifeos", kind = DeskScript.KIND_WORKSPACE, command = listOf("C:\\Tools\\editor.exe", "."), workingDir = "C:\\Dev\\lifeos", timeoutSec = 30),
+                ),
+                errors = emptyList(),
+                onSave = { true },
+            )
+        },
+        syncDestination { SyncScreen(syntheticSync(), SyntheticUi.NOW_MS, SyncActions()) },
+    )
+
+    private fun syntheticSync(): DeskSyncUiState {
+        val now = SyntheticUi.NOW_MS
+        val last = SyncSessionRecord(peer = "node-phone-01", reason = "debounce", startedAtMs = now - 6 * 60_000L, durationMs = 840, rounds = 2, sent = 14, received = 9, heldByUs = 0, heldByPeer = 0, ok = true, error = null)
+        return DeskSyncUiState(
+            ready = true,
+            nodeId = "node-desk-7f3a",
+            settings = DeskSyncSettings(enabled = true, bindAddress = "192.168.1.20", port = DeskSyncSettings.DEFAULT_PORT),
+            interfaces = listOf(LanInterface("wlan0", "Wi-Fi", "192.168.1.20"), LanInterface("eth0", "Ethernet", "192.168.1.31")),
+            listening = "192.168.1.20:${DeskSyncSettings.DEFAULT_PORT}",
+            listenerStatus = "listening on 192.168.1.20:${DeskSyncSettings.DEFAULT_PORT}",
+            peers = listOf(
+                SyncPeerRow(
+                    PairedPeer(node = "node-phone-01", pubkeyHex = "00", lanHint = "", lastAckSeq = 1284, lastAckHlc = null, lastSeenMs = now - 6 * 60_000L, pairedAtMs = now - 3 * 86_400_000L),
+                    PeerSyncState(node = "node-phone-01", lastOkAtMs = now - 6 * 60_000L, last = last),
+                ),
+            ),
+            held = listOf(HeldSyncEntry(kind = "sync_conflict", scope = "item 01J…a4", messageCode = "same_field_60s", createdAtMs = now - 40 * 60_000L)),
+        )
+    }
+
+    /** Renders [content] for ~1 s of frames (animations settle) and returns PNG bytes. */
+    fun renderPng(width: Int, height: Int, content: @Composable () -> Unit): ByteArray {
+        val scene = ImageComposeScene(width, height, Density(1f), content = content)
+        try {
+            var image: Image = scene.render(0L)
+            for (frame in 1..30) image = scene.render(frame * 33_000_000L)
+            return checkNotNull(image.encodeToData(EncodedImageFormat.PNG)).bytes
+        } finally {
+            scene.close()
+        }
+    }
+
+    private fun distinctColours(png: ByteArray): Int {
+        val img = javax.imageio.ImageIO.read(png.inputStream()) ?: return 0
+        val seen = HashSet<Int>()
+        for (y in 0 until img.height step 7) for (x in 0 until img.width step 7) seen += img.getRGB(x, y)
+        return seen.size
+    }
+}
+
+/** Synthetic, obviously fake data for screenshots and the UI self-test. */
+internal object SyntheticUi {
+    fun at(h: Int, m: Int, day: Int = 25): Long = java.time.ZonedDateTime.of(2026, 12, day, h, m, 0, 0, java.time.ZoneId.of("Asia/Kolkata")).toInstant().toEpochMilli()
+    val NOW_MS: Long = at(14, 10)
+    private val user = listOf(CapSource.USER)
+
+    private val projects = listOf(
+        ProjectUiModel("p1", "VaultFlow launch", "g1", "work", false, at(23, 59, 31), 4),
+        ProjectUiModel("p2", "Kitchen renovation", "g2", "home", false, null, 2),
+        ProjectUiModel("p3", "Half marathon block", "g3", "health", false, null, 0),
+    )
+
+    private fun item(
+        id: String,
+        title: String,
+        due: Long? = null,
+        kind: String = "task",
+        priority: Int = 0,
+        est: Int? = null,
+        energy: Int? = null,
+        project: String? = null,
+        area: String? = null,
+        done: Boolean = false,
+        reminder: Boolean = false,
+        body: String = "",
+        caps: List<CapSource> = user,
+    ) = ItemUiModel(
+        id, kind, title, body, due, NOW_MS, caps,
+        hasReminder = reminder, status = if (done) "done" else "open", priority = priority, energy = energy,
+        estimateMin = est, projectId = project, area = area,
+    )
+
+    private val nowItems = listOf(
+        item("i1", "Write onboarding copy for the VaultFlow beta", at(17, 0), priority = 3, est = 90, energy = 4, project = "p1", area = "work", body = "Three screens: welcome, privacy promise, first capture."),
+        item("i2", "Send invoice to Studio North", at(16, 0), priority = 2, est = 15, project = "p1", area = "money", reminder = true),
+        item("i3", "Pay electricity bill", at(11, 0), priority = 2, est = 10, area = "money"),
+        item("i4", "Book physio appointment", at(10, 0, 26), area = "health", est = 10),
+        item("i5", "Buy groceries for the week", area = "home", est = 40),
+        item("i6", "Morning run 5 km", done = true, area = "health"),
+    )
+
+    private val inboxItems = nowItems + listOf(
+        item("i7", "Idea: weekly review template", kind = "note", body = "Wins, misses, next week's top three."),
+        item("i8", "Renew passport", at(23, 59, 30), est = 60, area = "personal"),
+        item("i9", "Courier pickup window 3–5 pm", kind = "reminder", caps = listOf(CapSource("NOTIF:courier"))),
+    )
+
+    private val plan = PlanUiState(
+        day = "2026-12-25",
+        dayStartMs = at(6, 30),
+        dayEndMs = at(22, 30),
+        hasPlan = true,
+        latestEnergy = 3,
+        blocks = listOf(
+            PlanBlockUiModel("b1", null, "Morning run", at(7, 0), at(7, 45), false, kind = "habit", status = "done"),
+            PlanBlockUiModel("b2", "i10", "Inbox triage", at(9, 0), at(9, 30), false, status = "done"),
+            PlanBlockUiModel("b3", "i11", "Refactor sync tests", at(11, 0), at(12, 30), false, status = "done"),
+            PlanBlockUiModel("b4", "i1", "Write onboarding copy for the VaultFlow beta", at(13, 45), at(15, 15), true, status = "started"),
+            PlanBlockUiModel("b5", "i3", "Pay electricity bill", at(15, 30), at(15, 45), false, overdue = true),
+            PlanBlockUiModel("b6", "i2", "Send invoice to Studio North", at(16, 0), at(16, 30), false, skips = 1),
+            PlanBlockUiModel("b7", null, "Read 20 pages", at(18, 0), at(18, 30), false, kind = "habit"),
+            PlanBlockUiModel("b8", "i5", "Buy groceries for the week", at(19, 0), at(19, 45), false),
+        ),
+        fixedEvents = listOf(
+            FixedEventUiModel("f1", "Design review", at(10, 0), at(11, 0)),
+            FixedEventUiModel("f2", "Lunch with Asha", at(13, 0), at(13, 45)),
+        ),
+        notToday = listOf(
+            NotTodayUiModel("i8", "Renew passport", "no_capacity"),
+            NotTodayUiModel("i12", "Plan Goa trip", "energy_mismatch"),
+        ),
+        drafts = listOf(
+            PlanDraftUi(
+                id = "d1", day = "2026-12-26", scope = "tomorrow",
+                blocks = listOf(
+                    PlanDraftBlockUi("Deep work: beta launch checklist", "task", at(9, 30, 26), at(11, 0, 26)),
+                    PlanDraftBlockUi("Read 20 pages", "habit", at(18, 0, 26), at(18, 30, 26)),
+                ),
+                supersededCount = 1, notTodayCount = 0,
+            ),
+        ),
+    )
+
+    private val ask = AskUiState(
+        last = AskResultUi(
+            runId = "r3",
+            outcome = "committed",
+            reply = "Done. I added \"Call the bank about the card limit\" for tomorrow at 17:00 with a reminder 15 minutes before. Moving Friday's review needs your OK below.",
+            failure = null,
+            latencyMs = 1840,
+            steps = listOf(
+                AskStepUi("s1", "create_item", "auto-committed", "LOW", listOf("USER"), "", "title=text(31), due=time"),
+                AskStepUi("s2", "create_reminder", "auto-committed", "LOW", listOf("USER"), "", "item=ref(s1.id), at=time"),
+                AskStepUi("s3", "reschedule", "queued for approval", "MEDIUM", listOf("USER"), "mutate needs approval", "item=ref, at=time"),
+            ),
+            canUndo = true,
+        ),
+        approvals = listOf(
+            ApprovalCardUi(
+                actionId = "a1", runId = "r3", planStep = "s3", tool = "reschedule", risk = "MEDIUM", sources = listOf("USER"),
+                why = "you asked to move the review",
+                before = listOf("scheduled_at: Fri 26 Dec 10:00"),
+                after = listOf("scheduled_at: Mon 29 Dec 11:30"),
+                args = mapOf("at" to "2026-12-29 11:30"), previewError = null, expiresAt = at(14, 10, 27),
+            ),
+        ),
+        history = listOf(
+            AskRunUi("r2", at(11, 20), "committed", "qwen3-8b-q4", 2210, listOf(AskStepUi("s1", "create_item", "auto-committed", "LOW", listOf("USER"), "")), canUndo = false),
+            AskRunUi("r1", at(9, 5), "read", "qwen3-8b-q4", 960, listOf(AskStepUi("s1", "list_day", "read", "READ", listOf("USER"), "")), canUndo = false),
+        ),
+        brain = BrainStatus(modelId = "qwen3-8b-q4_k_m", model = ModelStatus.VERIFIED, server = ServerStatus.READY, lastLatencyMs = 1840, lastTokensPerSecond = 41.7),
+    )
+
+    private val goals = GoalsUiState(
+        goals = listOf(
+            GoalUiModel("g1", "Ship the VaultFlow beta", "work", "beta users", "25", "Q1 2027", false),
+            GoalUiModel("g2", "Finish the kitchen", "home", "", "", "Q1 2027", false),
+            GoalUiModel("g3", "Run a half marathon", "health", "km per week", "30", "2027", false),
+        ),
+        projects = projects + ProjectUiModel("p4", "Learn Kannada basics", null, "learning", false, null, 3),
+        habits = listOf(
+            HabitUiModel("h1", "Morning run", "mon,wed,fri", "5 km", 45, false, true, true, 12),
+            HabitUiModel("h2", "Read 20 pages", "daily", "20 pages", 30, false, true, false, 4),
+            HabitUiModel("h3", "Weekly review", "sun", "", 30, false, false, false, 7),
+        ),
+    )
+
+    private fun vaultRow(i: ItemUiModel, reasons: List<String>, project: String? = null, trusted: Boolean = true, via: String? = null) =
+        VaultResultUiModel(i, i.area, project, reasons, via, trusted)
+
+    private val vault = VaultUiState(
+        query = "invoice",
+        semanticOn = true,
+        semanticStatus = "Semantic search on · 42/42 indexed",
+        reflexStatus = "Reflex: trained on 186 labels",
+        results = listOf(
+            vaultRow(nowItems[1], listOf("keyword", "semantic"), "VaultFlow launch"),
+            vaultRow(item("v2", "Studio North payment terms", kind = "note", body = "Invoice net-30, send the PDF to their accounts inbox."), listOf("semantic", "linked"), "VaultFlow launch", via = "Studio North"),
+            vaultRow(item("v3", "Courier invoice photo", kind = "note", body = "Scanned receipt, 2 pages.", caps = listOf(CapSource("OCR"))), listOf("keyword"), trusted = false),
+        ),
+        clarify = listOf(ClarifyUiModel("c1", "i5", "Buy groceries for the week", "area", "Which area is this?", listOf("home", "money", "personal"))),
+    )
+
+    private val pack = MorningPackUiModel(
+        day = "2026-12-25", kind = "full", builtAt = at(5, 10),
+        entries = listOf(
+            PackEntry(PackEntryKind.TOP_TASKS, "Write onboarding copy for the VaultFlow beta", "P3 · 90 min", listOf("USER")),
+            PackEntry(PackEntryKind.TOP_TASKS, "Send invoice to Studio North", "due 16:00", listOf("USER")),
+            PackEntry(PackEntryKind.PLAN_PREVIEW, "Deep work 13:45–15:15", "task", listOf("USER")),
+            PackEntry(PackEntryKind.HABITS_DUE, "Read 20 pages", "streak 4", listOf("USER")),
+            PackEntry(PackEntryKind.REMINDERS_TODAY, "Courier pickup 15:00", "", listOf("NOTIF:courier")),
+            PackEntry(PackEntryKind.YESTERDAY_STATS, "6 h 10 m focused · 3 tasks done", "", listOf("system")),
+        ),
+    )
+
+    private val night = NightUiState(
+        available = true,
+        lastRun = NightRunView(
+            "n42", "2026-12-25", "auto", "done", at(1, 2), at(1, 14),
+            listOf(
+                NightStepView("A", "Ingest + normalize", JobStatus.DONE, "128 signals", 820, 1, null),
+                NightStepView("B", "Stats", JobStatus.DONE, "money, health, usage", 410, 1, null),
+                NightStepView("C", "Embed new items", JobStatus.DONE, "14 items", 2300, 1, null),
+                NightStepView("D", "Memory consolidate", JobStatus.DONE, "5 episodes · 3 facts", 6100, 1, null),
+                NightStepView("F", "Judge yesterday", JobStatus.NOT_IMPLEMENTED, "", null, 0, null),
+                NightStepView("I", "Backup", JobStatus.DONE, "age · 2.1 MiB", 950, 1, null),
+                NightStepView("J", "Morning Pack", JobStatus.DONE, "6 entries", 120, 1, null),
+            ),
+        ),
+        backupAvailable = true,
+        recoveryRecipient = "age1examplexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        backups = listOf(
+            BackupUiModel("bk1", "vf-2026-12-25.age", "2026-12-25", at(1, 13), 2_202_000, "pass", at(1, 14), "rows + chain head match"),
+            BackupUiModel("bk2", "vf-2026-12-24.age", "2026-12-24", at(1, 11, 24), 2_150_000, null, null, null),
+        ),
+        episodes = listOf(
+            EpisodeUiModel("e1", "2026-12-24", "Deep work on sync tests, then a long call about the beta launch.", "reader", 0.72, "normal", listOf("USER"), false, null),
+            EpisodeUiModel("e2", "2026-12-24", "Paid two bills via UPI.", "deterministic", 0.41, "money", listOf("NOTIF:upi"), false, null),
+        ),
+        facts = listOf(
+            FactUiModel("x1", "Asha", "works_at", "Studio North", 0.86, "active", false, listOf("USER"), false),
+            FactUiModel("x2", "Owner", "prefers", "deep work before lunch", 0.74, "active", false, listOf("USER"), false),
+        ),
+    )
+
+    fun state(tab: VaultFlowTab): VaultFlowUiState = VaultFlowUiState(
+        appLabel = "DESK",
+        selectedTab = tab,
+        dbReady = true,
+        nowItems = nowItems,
+        inboxItems = inboxItems,
+        plan = plan,
+        ask = ask,
+        goals = goals,
+        vault = vault,
+        night = night,
+        morningPack = pack,
+        nowMoreCount = 3,
+        guardian = guardian,
+    )
+
+    private val guardian = com.vaultflow.shared.ui.GuardianUiState(
+        available = true,
+        lastRunAtMs = NOW_MS - 2 * 60_000L,
+        lastDurationMs = 41,
+        lastDeepAtMs = NOW_MS - 3 * 3_600_000L,
+        lastTrigger = "loop",
+        components = listOf(
+            com.vaultflow.shared.ui.ComponentHealthUi("EVENT_STORE", "Event store", "GREEN", "hash chain ok · 1 284 events"),
+            com.vaultflow.shared.ui.ComponentHealthUi("REMINDERS", "Reminders", "GREEN", "6 armed = 6 due"),
+            com.vaultflow.shared.ui.ComponentHealthUi("PROJECTIONS", "Projections", "GREEN", "search index 212 / 212"),
+            com.vaultflow.shared.ui.ComponentHealthUi("CHAT_MODEL", "Chat model", "RED", "not responding on 127.0.0.1", suspect = true),
+            com.vaultflow.shared.ui.ComponentHealthUi("EMBEDDER", "Embedder", "YELLOW", "slow: 2.4 s per batch"),
+            com.vaultflow.shared.ui.ComponentHealthUi("WORK_SENSOR", "Work sensor", "GREEN", "last sample 20 s ago"),
+        ),
+        incidents = listOf(
+            com.vaultflow.shared.ui.IncidentUi("inc-1", "CHAT_MODEL", "Chat model", "escalated", listOf("retry", "restart", "degrade"), NOW_MS - 25 * 60_000L, "chat_model:timeout"),
+        ),
+        probes = listOf(
+            com.vaultflow.shared.ui.ProbeUi("capture_to_remind", "PASS", "ok", 38),
+            com.vaultflow.shared.ui.ProbeUi("approval_undo", "PASS", "ok", 22),
+            com.vaultflow.shared.ui.ProbeUi("brain_round_trip", "SKIP", "model_down", 0),
+        ),
+    )
+}

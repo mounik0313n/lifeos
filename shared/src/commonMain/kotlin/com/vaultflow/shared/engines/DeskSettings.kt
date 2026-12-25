@@ -28,6 +28,8 @@ data class DeskSettings(
      * tab. Ships EMPTY: with nothing configured both tools are hidden from the planner and every id is denied.
      */
     val scripts: List<DeskScript> = emptyList(),
+    /** UI theme override from the Settings screen: `system` | `light` | `dark`. */
+    val theme: String = DeskSettingsCodec.THEME_SYSTEM,
 )
 
 /**
@@ -60,6 +62,9 @@ object DeskSettingsCodec {
 
     /** Hard cap from ARCHITECTURE §10/§21: at most 3 proactive nudges per day. */
     const val MAX_NUDGES_CAP = 3
+
+    const val THEME_SYSTEM = "system"
+    val THEMES = setOf(THEME_SYSTEM, "light", "dark")
 
     private val json = Json {
         prettyPrint = true
@@ -114,6 +119,10 @@ object DeskSettingsCodec {
             why == null
         }
         if (scripts.size != s.scripts.size) s = s.copy(scripts = scripts)
+        if (s.theme !in THEMES) {
+            errors += "theme '${s.theme.take(20)}' is not system/light/dark; using system"
+            s = s.copy(theme = THEME_SYSTEM)
+        }
         return DeskSettingsLoad(s, errors)
     }
 

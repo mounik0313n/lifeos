@@ -1,0 +1,79 @@
+# UI redesign (Desk first)
+
+Status: Desk restyled screen by screen. The kit is shared (commonMain). Phone layout work (bottom nav, swipe actions, phone screenshots) is **paused by owner decision**; the phone currently renders the same sidebar shell.
+
+## Before / after
+
+**Before (f7d426b):** stock Material 3 on a white surface; a row of `TextButton` tabs ("Now (5) Plan (8) …") in the header; every row a default `Card` with `TextButton`s; status strings like `caps:USER`; Plan = flat coloured boxes with emoji locks; Ask = debug console text; Desk had a second tab strip ("VaultFlow / Work / Command bar / Voice") above the shared app. No dark theme, no tokens, no icons. (No PNGs of the old UI were captured; the old code is at `f7d426b`.)
+
+**After:** `docs/ui/desk/<screen>-{light,dark}.png` (1280×800, synthetic data), rendered by `--selftest --phase ui`:
+
+| Screen | Light | Dark |
+|---|---|---|
+| Now | `docs/ui/desk/now-light.png` | `docs/ui/desk/now-dark.png` |
+| Plan | `plan-light.png` | `plan-dark.png` |
+| Inbox | `inbox-light.png` | `inbox-dark.png` |
+| Ask | `ask-light.png` | `ask-dark.png` |
+| Goals | `goals-light.png` | `goals-dark.png` |
+| Vault | `vault-light.png` | `vault-dark.png` |
+| Night | `night-light.png` | `night-dark.png` |
+| Work (Desk) | `work-light.png` | `work-dark.png` |
+| Settings | `settings-light.png` | `settings-dark.png` |
+| Scripts (Desk, Slice 8d) | `scripts-light.png` | `scripts-dark.png` |
+| Command bar (Desk, 680×400) | `commandbar-light.png` | `commandbar-dark.png` |
+
+Regenerate: `.\gradlew.bat :desk:run --args="--selftest --phase ui --profile <temp dir> --out <abs path>\docs\ui\desk"` (add `--only plan` for one screen). Without `--out` it only asserts: no crash and ≥ 24 distinct colours per frame.
+
+### Critique log
+- Round 1: Morning-Pack overline "DRAFT PLAN (PREVIEW — OPEN PLAN TO COMMIT)" wrapped → short "Draft plan" in the briefing. Plan subtitle was a raw ISO date → long date. Work durations "1h 25m" wrapped → wider column.
+- Round 2 (after merging Slice 8d): command bar rendered blank because `VfTextField` applied the caller's `Modifier.weight` to an inner Column child (vertical weight) → modifier now goes on the outer container. Vault showed two "external" chips → removed the duplicate. Plan draft card header wrapped into three lines in the 320 dp rail → stats moved to their own line.
+- Slice 8d pieces restyled with the kit, behaviour unchanged: Plan draft Accept / Reject (right rail, AI-tinted card) and "Draft accepted · Undo accept" banner; Ask `ask_user` question card (option buttons, answer field, Skip / Answer) and READ-tool facts block (untrusted lines get a warning chip); Desk Scripts tab is now an `ExtraDestination` in the sidebar.
+- Slice 9c (merged 93ef45b): "Brain updates" (active versions with roll back, candidate cards with gate chips, eval report lines, +/- diff, Approve / Reject, Run eval gates / Judge / Edit prompt, stage history) restyled with the kit; it sits at the bottom of the Ask chat column. Not in a screenshot yet (synthetic state has no candidates).
+
+### QA pass (docs/qa/desk-qa-2026-12-25.md, commit 49647e6)
+- Debug strings gone from day-to-day screens: Ask steps read "Set a reminder · done" / "Move to a new time · waiting for your OK"; raw step ids, tool names, `args …`, sources and risk codes sit behind a per-run **Details** disclosure. Untrusted provenance shows only as a "from a notification / note / scan" chip. Approval cards use the plain action name, the reason, an expiry like "Sun 27 Dec 14:10" and field names like "Scheduled:" in the before/after diff.
+- Reflex status (τ) and "Retrain" moved to **Settings → Developer** (with semantic-search status). Vault shows only "Searching by meaning too" / "Keyword search".
+- Dues: `HumanFormat.due` shows "16:00", "tomorrow 10:00", "Sat 26 Dec 10:00"; date-only dues (stored 23:59 IST) show "today" / "tomorrow" / "Fri 27 Dec" and are not overdue until the day ends.
+- Now: hero + at most 6 more rows, then "+N more in Inbox" (UI cap until the ranked `nowItems` field lands in state).
+- Plan: already auto-scrolls to now − 90 min and draws the now-line; Not-today is capped at 10 with "Show all N"; energy label explains the 1–5 scale.
+- Model-not-running and failure messages rewritten in plain words (`AskMessages`; tests reference the constants).
+
+### Polish round (after merging main 307eeb5, Slice 7b Desk sync)
+- **Sync** is a sidebar `ExtraDestination` ("Desk" group, link icon). `SyncPanel` is now a thin wrapper over a stateless `SyncScreen(state, nowMs, SyncActions)`: a status chip ("Listening" / "Off"), a Listener card (interface chips, port field, Apply / Turn off), a Pair card (pairing code + QR, copy / cancel, "Pair with code" field with an inline Pair button), paired-device cards (last-sync chip, Sync now / Unpair, session counts) and held/conflict rows (kind chip, Retry / Dismiss). Same service calls. Screenshot `sync-*.png` uses synthetic state.
+- Ask: chat column gets extra bottom padding and the composer has top spacing, so the floating ask bar no longer covers "Brain updates". The approval diff maps field keys to labels ("Scheduled", "Due", "Title", "Priority", "Status", …) and rewrites ISO / epoch times with `HumanFormat` (`HumanFormat.diffLine`).
+- Plan: timeline blocks have a minimum height of one control (34 dp), so 15-minute blocks show title + time on one line, vertically centred. The now-line is drawn before the blocks, so blocks paint over it and only the "14:10" pill in the gutter stays on top.
+- Item rows: at most 3 chips (external / queued flags first, then area, priority, then estimate or project); the "Task" kind chip is gone (other kinds still show). Due stays as the trailing label.
+- `readableWidth()` now comes before `fillMaxSize()` in Vault, Scripts, Settings, Inbox and Sync, so the content width cap applies.
+- Theme override is persisted: `DeskSettings.theme` (`system` / `light` / `dark`, validated) in `desk-settings.json`; `VaultFlowApp(initialTheme, onThemeChange)`; Desk reads/saves it through `DeskController.theme()` / `saveTheme()`.
+- Voice: `MicButton` is a round icon button (accent soft / danger while recording); `VoiceStrip` uses chips, a segmented level meter, Segmented route picker ("Save as capture" / "Ask VaultFlow"), kit buttons and key hints; `VoicePanel` is three kit cards (Speech model with a Verified chip, Microphone with Hold/Click segmented, Spoken replies with On/Off, rate stepper, voice picker, Test voice).
+### Integration on main c72bcd6 (H1, H2, rules, UX fixes)
+- H1: the lock screen replaces the whole shell while locked (inside `VfTheme`); Lock is a ghost button in the top bar; Security is a sidebar destination; `LocalSensitiveOpenGate` wraps the app and the row Edit button calls `gate.requestOpen(item.sensitivity)`; non-normal items get a sensitivity chip (counts toward the 3-chip cap, after safety flags).
+- H2: Health is a Library nav item shown only when `guardian.available`, badged with open incidents; safe mode switches to it and shows a "Safe mode" chip in the top bar. Warnings render as kit `Banner`s with Trust clock / Fix / Accept / Discard; `H2Banners` (dead-letter Retry, quarantine Accept / Discard) sit above every tab except Health. `GuardianTab` is rebuilt with the kit (run buttons + health chip, incidents with Fix, component lights card, probe chips); labels and intents unchanged. Screenshot `health-*.png`.
+- Rules (Slice 10 engine) is a sidebar destination wrapping `RulesPanel`, not yet restyled.
+- UX: Now renders the runtime's ranked, capped `nowItems` and "+N more in Inbox" from `nowMoreCount`; the Morning Pack card labels `PLAN_TODAY` "Today's plan". `CaptureResult.dueRolledForward` is not surfaced in UI state, so no hint yet.
+## Design system (`shared/src/commonMain/kotlin/com/vaultflow/shared/ui/theme/`)
+- `VfTokens.kt`: `VfColors` (light + true dark #0F1013, never pure black): bg / chrome / surface / raised / sunken / hover, border / borderStrong, text / muted / faint, one accent (indigo), semantic success / warning / danger / info, and **ai** (violet) used only for brain/companion content. `VfSpace` (4-pt), `VfSize` (touch 48, control 34, sidebar, gutter…), `VfRadius`, `VfMotion` (120/180/220 ms tweens, springs for list placement and expand).
+- `VfTheme.kt`: `VfTheme(mode, nowMs)`; `ThemeMode.SYSTEM|LIGHT|DARK`; `Vf.colors`, `Vf.type`; `LocalVfNowMs`. Also maps tokens onto `MaterialTheme` so leftover Material components (menus, snackbars) match.
+- Type scale: display 26/32, headline 20/26, title 16/22, subtitle 14/20, body 14/20, bodySmall 13/18, label 12/16, overline 11/14, caption 11/14, mono 12/16, `time` with tabular figures (`tnum`).
+- `VfIcons.kt`: ~40 line icons drawn as `ImageVector`s in code (material-icons is not on the classpath; no icon fonts or downloads).
+
+## Component kit (`shared/.../ui/kit/`)
+`AppScaffold` (sidebar: icons, labels, counts, Ctrl 1–9 hints on hover, groups, status dot; Ctrl/Cmd+1..9 wired), `VfTopBar`, `CommandEntry` (Ctrl K), `SectionHeader`, `ListRow` (leading check, title, meta chips, trailing time, hover actions), `VfChip` + `Tone`, `KeyHint`, `VfButton` (primary/secondary/ghost/danger/ai, focus ring, hover), `VfIconButton`, `VfTextField`, `Segmented`, `VfCheck`, `VfSurface`/`VfCard`, `EmptyState` (vector-only illustration), `InlineCapture` (button text stays **"Add"** for the phone harness), `TimelineBlock` (accent bar, hatched fixed events, lock, done), `ProgressRing`, `ChatBubble`, `DiffBlock` (before/after), `VfToast` + `VfSnackbarHost` (Undo), `Banner`, `ConfirmStrip`, `Skeleton`/`SkeletonRows`, `Modifier.vfFocusRing()`.
+
+Accessibility: icon buttons and checks carry `contentDescription`; tab rows set `selected`; toasts are polite live regions; every clickable has a 2 dp focus ring for keyboard users; `VfButton(touch = true)` gives 48 dp targets (phone pass pending).
+
+## How other branches adopt the kit
+1. Wrap nothing: `VaultFlowApp` already applies `VfTheme`. Inside, use `Vf.colors.*`, `Vf.type.*`, `VfSpace.*`, `VfRadius.*` — never hex colours or raw dp.
+2. **New Desk screen** (sync, guardian, brain tools…): pass an `ExtraDestination(NavItem(id, "Sync", VfIcons.Link, group = "Desk"), title, subtitle) { MyScreen() }` in `extraDestinations` from `DeskApp.kt`. It appears in the sidebar with a Ctrl+N shortcut; no change to `VaultFlowTab` or the runtime.
+3. **New shared screen**: keep it in its own file, build it from `VfCard`, `SectionHeader`, `ListRow`, `VfButton`, `Banner`, `EmptyState`. Cards for guardian/warnings: `Banner(text, tone = Tone.WARNING, title = …) { VfButton("Fix", …) }`.
+4. App lock screen: render it outside `VaultFlowApp` inside `VfTheme { … }` and use `VfSurface(raised = true)` + `VfTextField` + `VfButton(kind = PRIMARY)`.
+5. Phone connectors settings: add rows to `SettingsScreen.kt` using its `SettingRow` pattern, or an `ExtraDestination` with `showCapture = false`.
+6. Widgets (Glance) cannot use Compose UI components; copy colour values from `VfPalette` only.
+
+## Known gaps (honest)
+- Not restyled: tray menu (OS-native), focus overlay window, H1 lock screen / Security panel and Rules panel (stock Material on kit colours). Voice has no screenshot (needs a live `DeskVoice`).
+- Goal progress = share of projects with zero open tasks, so most goals show 0% until a project is cleared; it is honest but not motivating.
+- Theme persistence is Desk-only; the phone still starts on System each launch.
+- Item rows with chips are about 64 px (title line + chip line), not the 48 px target: chips stay on their own line for readability.
+- Phone: no bottom nav / swipe actions / phone screenshots yet (paused). `scripts/phone-screenshots.ps1` not written.
+- `VfTextField` uses the value-based `BasicTextField` (deprecated; suppressed) because all UI state is plain `String`.

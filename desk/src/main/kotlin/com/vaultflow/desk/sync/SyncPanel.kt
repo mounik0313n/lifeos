@@ -2,19 +2,17 @@ package com.vaultflow.desk.sync
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -24,10 +22,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
+import com.vaultflow.shared.sync.HeldSyncEntry
+import com.vaultflow.shared.ui.ExtraDestination
 import com.vaultflow.shared.ui.IstFormatter
+import com.vaultflow.shared.ui.kit.Banner
+import com.vaultflow.shared.ui.kit.ButtonKind
+import com.vaultflow.shared.ui.kit.NavItem
+import com.vaultflow.shared.ui.kit.SectionHeader
+import com.vaultflow.shared.ui.kit.Tone
+import com.vaultflow.shared.ui.kit.VfButton
+import com.vaultflow.shared.ui.kit.VfCard
+import com.vaultflow.shared.ui.kit.VfChip
+import com.vaultflow.shared.ui.kit.VfDivider
+import com.vaultflow.shared.ui.kit.VfTextField
+import com.vaultflow.shared.ui.kit.readableWidth
+import com.vaultflow.shared.ui.theme.Vf
+import com.vaultflow.shared.ui.theme.VfIcons
+import com.vaultflow.shared.ui.theme.VfSpace
 import java.awt.Toolkit
 import java.awt.datatransfer.StringSelection
 import kotlinx.coroutines.CoroutineScope
@@ -36,125 +47,207 @@ import kotlinx.coroutines.launch
 
 private fun time(ms: Long?): String = if (ms == null || ms <= 0L) "-" else IstFormatter.formatTime(ms)
 
+internal const val DESK_SYNC_ID = "desk-sync"
+
+/** Sidebar destination for the Sync screen; [onOpen] refreshes the service when the screen is shown. */
+internal fun syncDestination(content: @Composable () -> Unit) = ExtraDestination(
+    nav = NavItem(DESK_SYNC_ID, "Sync", VfIcons.Link, group = "Desk"),
+    title = "Sync",
+    subtitle = "Phone and laptop over your home network only · end-to-end encrypted",
+    content = content,
+)
+
 /**
  * Desk Sync tab (Slice 7b): listener (interface + port + on/off), pairing QR + copyable code,
  * "Pair with code", paired peers (last seen / last ack seq / last session), held & conflict notes,
  * Sync now, Unpair. Counts and ids only; never event content.
  */
+/** Callbacks for [SyncScreen]; defaults are no-ops (screenshots). */
+internal class SyncActions(
+    val applySettings: (DeskSyncSettings) -> Unit = {},
+    val createOffer: () -> Unit = {},
+    val cancelOffer: () -> Unit = {},
+    val pairWithCode: (String) -> Unit = {},
+    val syncNow: () -> Unit = {},
+    val unpair: (String) -> Unit = {},
+    val retryHeld: (HeldSyncEntry) -> Unit = {},
+    val dismissHeld: (HeldSyncEntry) -> Unit = {},
+    val copy: (String) -> Unit = {},
+)
+
 @Composable
 internal fun SyncPanel(service: DeskSyncService, scope: CoroutineScope) {
     val s by service.state.collectAsState()
-    var address by remember(s.settings.bindAddress) { mutableStateOf(s.settings.bindAddress) }
-    var portText by remember(s.settings.port) { mutableStateOf(s.settings.port.toString()) }
-    var pairCode by remember { mutableStateOf("") }
     var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
+        service.refresh()
         while (true) {
             nowMs = System.currentTimeMillis()
             delay(1_000)
         }
     }
-    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item {
-            Text("Sync (LAN only)", style = MaterialTheme.typography.titleLarge)
-            Text("This device: ${s.nodeId} · listener: ${s.listenerStatus}", style = MaterialTheme.typography.bodySmall)
-            s.message?.let { Text(it, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold) }
+    val actions = remember(service, scope) {
+        SyncActions(
+            applySettings = { scope.launch { service.applySettings(it) } },
+            createOffer = { scope.launch { service.createPairingOffer() } },
+            cancelOffer = { scope.launch { service.cancelPairingOffer() } },
+            pairWithCode = { code -> scope.launch { service.pairWithCode(code) } },
+            syncNow = { scope.launch { service.syncNow("manual") } },
+            unpair = { node -> scope.launch { service.unpair(node) } },
+            retryHeld = { h -> scope.launch { service.retryHeld(h) } },
+            dismissHeld = { h -> scope.launch { service.dismissHeld(h) } },
+            copy = { Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(it), null) },
+        )
+    }
+    SyncScreen(s, nowMs, actions)
+}
+
+/** Stateless Sync screen (rendered by the UI selftest with synthetic state). */
+@Composable
+internal fun SyncScreen(s: DeskSyncUiState, nowMs: Long, actions: SyncActions) {
+    var address by remember(s.settings.bindAddress) { mutableStateOf(s.settings.bindAddress) }
+    var portText by remember(s.settings.port) { mutableStateOf(s.settings.port.toString()) }
+    var pairCode by remember { mutableStateOf("") }
+    val c = Vf.colors
+    LazyColumn(
+        Modifier.readableWidth().fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(VfSpace.m),
+        contentPadding = PaddingValues(bottom = VfSpace.huge),
+    ) {
+        item(key = "status") {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
+                VfChip(
+                    if (s.listening != null) "Listening" else if (s.settings.enabled) "Starting" else "Off",
+                    tone = if (s.listening != null) Tone.SUCCESS else Tone.NEUTRAL,
+                    icon = VfIcons.Dot,
+                )
+                Text("This device ${s.nodeId}", style = Vf.type.caption, color = c.textFaint)
+                Spacer(Modifier.weight(1f))
+                Text(s.listenerStatus, style = Vf.type.caption, color = c.textFaint)
+            }
+            s.message?.let { Banner(it, tone = Tone.INFO, modifier = Modifier.padding(top = VfSpace.s)) }
         }
-        item {
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Listener", fontWeight = FontWeight.Bold)
+        item(key = "listener") {
+            VfCard {
+                Text("Listener", style = Vf.type.title, color = c.text)
+                Column(Modifier.padding(top = VfSpace.s), verticalArrangement = Arrangement.spacedBy(VfSpace.s)) {
                     if (s.loopbackMode) {
-                        Text("Loopback selftest mode: 127.0.0.1 only", style = MaterialTheme.typography.bodySmall)
+                        Text("Loopback selftest mode: 127.0.0.1 only", style = Vf.type.bodySmall, color = c.textMuted)
                     } else if (s.interfaces.isEmpty()) {
-                        Text("No up, site-local IPv4 interface found (connect to your home Wi-Fi / LAN).", style = MaterialTheme.typography.bodySmall)
+                        Text("No up, site-local IPv4 interface found (connect to your home Wi-Fi / LAN).", style = Vf.type.bodySmall, color = c.warning)
                     } else {
-                        Text("Bind to (one interface only, never all):", style = MaterialTheme.typography.bodySmall)
-                        for (ni in s.interfaces) {
-                            TextButton(onClick = { address = ni.address }) {
-                                Text("${if (address == ni.address) "(*)" else "( )"} ${ni.address}  ${ni.displayName}")
+                        Text("Bind to one interface only, never all:", style = Vf.type.label, color = c.textMuted)
+                        Row(horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
+                            for (ni in s.interfaces) {
+                                VfChip(
+                                    "${ni.address}  ${ni.displayName}",
+                                    selected = address == ni.address,
+                                    tone = Tone.ACCENT,
+                                    onClick = { address = ni.address },
+                                )
                             }
                         }
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(portText, { portText = it.filter(Char::isDigit).take(5) }, label = { Text("Port") }, singleLine = true)
+                    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
+                        VfTextField(portText, { portText = it.filter(Char::isDigit).take(5) }, placeholder = "Port", label = "Port", modifier = Modifier.width(VfSpace.huge * 3))
                         val port = portText.toIntOrNull()?.takeIf { it in 1..65535 }
-                        Button(
+                        VfButton(
+                            if (s.settings.enabled) "Apply" else "Turn sync on",
+                            { actions.applySettings(DeskSyncSettings(enabled = true, bindAddress = address, port = port ?: DeskSyncSettings.DEFAULT_PORT)) },
+                            kind = ButtonKind.PRIMARY,
                             enabled = port != null,
-                            onClick = { scope.launch { service.applySettings(DeskSyncSettings(enabled = true, bindAddress = address, port = port ?: DeskSyncSettings.DEFAULT_PORT)) } },
-                        ) { Text(if (s.settings.enabled) "Apply" else "Turn sync on") }
+                        )
                         if (s.settings.enabled) {
-                            TextButton(onClick = { scope.launch { service.applySettings(s.settings.copy(enabled = false)) } }) { Text("Turn off") }
+                            VfButton("Turn off", { actions.applySettings(s.settings.copy(enabled = false)) }, kind = ButtonKind.GHOST)
                         }
                     }
-                    Text("Windows may ask once to allow Java on private networks: allow it for Private only.", style = MaterialTheme.typography.bodySmall)
+                    Text("Windows may ask once to allow Java on private networks: allow it for Private only.", style = Vf.type.caption, color = c.textFaint)
                 }
             }
         }
-        item {
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Pair a device", fontWeight = FontWeight.Bold)
+        item(key = "pair") {
+            VfCard {
+                Text("Pair a device", style = Vf.type.title, color = c.text)
+                Column(Modifier.padding(top = VfSpace.s), verticalArrangement = Arrangement.spacedBy(VfSpace.s)) {
                     val offer = s.offer?.takeIf { nowMs < it.expiresAtMs }
                     if (offer == null) {
-                        Button(enabled = s.listening != null, onClick = { scope.launch { service.createPairingOffer() } }) { Text("Show pairing code") }
+                        Row { VfButton("Show pairing code", actions.createOffer, icon = VfIcons.Link, enabled = s.listening != null) }
                     } else {
-                        Text("Scan with the phone, or paste the code into the other Desk. One use, expires in ${(offer.expiresAtMs - nowMs) / 1000}s.", style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            "Scan with the phone, or paste the code into the other Desk. One use, expires in ${(offer.expiresAtMs - nowMs) / 1000}s.",
+                            style = Vf.type.bodySmall,
+                            color = c.textMuted,
+                        )
                         PairingQrImage(offer.code)
-                        SelectionContainer { Text(offer.code, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(onClick = { Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(offer.code), null) }) { Text("Copy code") }
-                            TextButton(onClick = { scope.launch { service.cancelPairingOffer() } }) { Text("Cancel") }
+                        SelectionContainer { Text(offer.code, style = Vf.type.mono, color = c.text) }
+                        Row(horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
+                            VfButton("Copy code", { actions.copy(offer.code) }, compact = true)
+                            VfButton("Cancel", actions.cancelOffer, kind = ButtonKind.GHOST, compact = true)
                         }
                     }
-                    OutlinedTextField(pairCode, { pairCode = it }, label = { Text("Pair with code (from the other Desk)") }, modifier = Modifier.fillMaxWidth())
-                    Button(enabled = pairCode.isNotBlank() && s.settings.enabled, onClick = {
-                        val code = pairCode
-                        pairCode = ""
-                        scope.launch { service.pairWithCode(code) }
-                    }) { Text("Pair") }
+                    VfDivider(Modifier.padding(vertical = VfSpace.xs))
+                    VfTextField(
+                        pairCode,
+                        { pairCode = it },
+                        placeholder = "Paste the code shown on the other Desk",
+                        label = "Pair with code",
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        VfButton("Pair", {
+                            val code = pairCode
+                            pairCode = ""
+                            actions.pairWithCode(code)
+                        }, kind = ButtonKind.PRIMARY, enabled = pairCode.isNotBlank() && s.settings.enabled, compact = true)
+                    }
                 }
             }
         }
-        item { Text("Paired peers (${s.peers.size})", fontWeight = FontWeight.Bold) }
+        item(key = "peers-h") { SectionHeader("Paired devices", count = s.peers.size) }
+        if (s.peers.isEmpty()) {
+            item(key = "peers-empty") { Text("No paired devices yet.", style = Vf.type.bodySmall, color = c.textMuted) }
+        }
         items(s.peers, key = { it.peer.node }) { row ->
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp)) {
-                    Text("${row.peer.node} · ${row.peer.lanHint.ifEmpty { "dials us (phone)" }}")
-                    Text(
-                        "last seen ${time(row.peer.lastSeenMs)} · last ack seq ${row.peer.lastAckSeq} · paired ${time(row.peer.pairedAtMs)}",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    row.state?.let { st ->
-                        val last = st.last
+            VfCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(row.peer.lanHint.ifEmpty { "Phone (dials this Desk)" }, style = Vf.type.bodyStrong, color = c.text)
                         Text(
-                            buildString {
-                                append(if (st.inFlight) "syncing… " else "")
-                                if (last != null) append("last session ${time(last.startedAtMs)} (${last.reason}): ${if (last.ok) "ok" else "failed"} · sent ${last.sent} · received ${last.received} · held ${last.heldByUs}/${last.heldByPeer}")
-                                if (st.failures > 0) append(" · ${st.failures} failure(s), retry ${time(st.retryAtMs)}")
-                                last?.error?.let { append(" · $it") }
-                            },
-                            style = MaterialTheme.typography.bodySmall,
+                            "${row.peer.node} · last seen ${time(row.peer.lastSeenMs)} · last ack seq ${row.peer.lastAckSeq} · paired ${time(row.peer.pairedAtMs)}",
+                            style = Vf.type.caption,
+                            color = c.textFaint,
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(enabled = row.peer.lanHint.isNotEmpty() && s.settings.enabled, onClick = { scope.launch { service.syncNow("manual") } }) { Text("Sync now") }
-                        TextButton(onClick = { scope.launch { service.unpair(row.peer.node) } }) { Text("Unpair") }
+                    val st = row.state
+                    if (st?.inFlight == true) VfChip("Syncing…", tone = Tone.ACCENT)
+                    else st?.last?.let { VfChip(if (it.ok) "Last sync ok" else "Last sync failed", tone = if (it.ok) Tone.SUCCESS else Tone.DANGER) }
+                    Spacer(Modifier.width(VfSpace.s))
+                    VfButton("Sync now", actions.syncNow, icon = VfIcons.Refresh, enabled = row.peer.lanHint.isNotEmpty() && s.settings.enabled, compact = true)
+                    VfButton("Unpair", { actions.unpair(row.peer.node) }, kind = ButtonKind.GHOST, compact = true)
+                }
+                row.state?.let { st ->
+                    val last = st.last
+                    val detail = buildString {
+                        if (last != null) append("Last session ${time(last.startedAtMs)} (${last.reason}) · sent ${last.sent} · received ${last.received} · held ${last.heldByUs}/${last.heldByPeer}")
+                        if (st.failures > 0) append(" · ${st.failures} failure(s), retry ${time(st.retryAtMs)}")
+                        last?.error?.let { append(" · $it") }
                     }
+                    if (detail.isNotEmpty()) Text(detail, style = Vf.type.caption, color = c.textMuted, modifier = Modifier.padding(top = VfSpace.xs))
                 }
             }
         }
-        item {
+        item(key = "held-h") {
             s.lastServed?.let { r ->
-                Text("Last session served: ${r.peer} · sent ${r.sent} · received ${r.received} · held ${r.heldByUs}", style = MaterialTheme.typography.bodySmall)
+                Text("Last session served: ${r.peer} · sent ${r.sent} · received ${r.received} · held ${r.heldByUs}", style = Vf.type.caption, color = c.textFaint)
             }
-            Text("Held / quarantined / conflict notes (${s.held.size})", fontWeight = FontWeight.Bold)
+            SectionHeader("Held, quarantined and conflict notes", count = s.held.size)
         }
         items(s.held, key = { "${it.kind}:${it.scope}" }) { h ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("[${h.kind}] ${h.scope} · ${h.messageCode} · ${time(h.createdAtMs)}", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                if (h.kind != "sync_conflict") TextButton(onClick = { scope.launch { service.retryHeld(h) } }) { Text("Retry") }
-                TextButton(onClick = { scope.launch { service.dismissHeld(h) } }) { Text("Dismiss") }
+                VfChip(h.kind.replace('_', ' '), tone = if (h.kind == "sync_conflict") Tone.WARNING else Tone.NEUTRAL)
+                Spacer(Modifier.width(VfSpace.s))
+                Text("${h.scope} · ${h.messageCode} · ${time(h.createdAtMs)}", style = Vf.type.bodySmall, color = c.text, modifier = Modifier.weight(1f))
+                if (h.kind != "sync_conflict") VfButton("Retry", { actions.retryHeld(h) }, kind = ButtonKind.GHOST, compact = true)
+                VfButton("Dismiss", { actions.dismissHeld(h) }, kind = ButtonKind.GHOST, compact = true)
             }
         }
     }

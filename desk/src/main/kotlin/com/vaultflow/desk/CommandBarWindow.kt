@@ -1,14 +1,27 @@
 package com.vaultflow.desk
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import com.vaultflow.shared.ui.kit.KeyHint
+import com.vaultflow.shared.ui.kit.ListRow
+import com.vaultflow.shared.ui.kit.VfDivider
+import com.vaultflow.shared.ui.kit.VfTextField
+import com.vaultflow.shared.ui.theme.ThemeMode
+import com.vaultflow.shared.ui.theme.Vf
+import com.vaultflow.shared.ui.theme.VfIcons
+import com.vaultflow.shared.ui.theme.VfRadius
+import com.vaultflow.shared.ui.theme.VfSize
+import com.vaultflow.shared.ui.theme.VfSpace
+import com.vaultflow.shared.ui.theme.VfTheme
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -21,7 +34,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -43,11 +55,11 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun CommandBarWindow(controller: DeskController, notices: DeskNotices, voice: DeskVoice?) {
     var input by remember { mutableStateOf("") }
-    var message by remember { mutableStateOf("Capture, or /plan  /focus  /done  /ask <q>  /voice   (Esc closes; hold the hotkey to talk)") }
+    var message by remember { mutableStateOf("Hold the hotkey to talk") }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val focusRequester = remember { FocusRequester() }
-    val windowState = rememberWindowState(position = WindowPosition(Alignment.Center), size = DpSize(680.dp, 190.dp))
+    val windowState = rememberWindowState(position = WindowPosition(Alignment.Center), size = DpSize(680.dp, 400.dp))
     val voiceState = voice?.state?.collectAsState()?.value ?: VoiceState.Idle
 
     LaunchedEffect(voiceState::class) {
@@ -112,28 +124,115 @@ internal fun CommandBarWindow(controller: DeskController, notices: DeskNotices, 
             window.requestFocus()
             focusRequester.requestFocus()
         }
-        MaterialTheme {
-            Surface(tonalElevation = 4.dp) {
-                Column(Modifier.padding(12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(
-                            value = input,
-                            onValueChange = { input = it },
-                            singleLine = true,
-                            placeholder = { Text("e.g. call plumber tomorrow 10am") },
-                            modifier = Modifier.weight(1f).focusRequester(focusRequester),
-                        )
-                        if (voice != null) {
-                            Spacer(Modifier.width(8.dp))
-                            MicButton(voice)
-                        }
-                    }
-                    Text(message, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
-                    if (voice != null) {
-                        Column(Modifier.fillMaxWidth().padding(top = 4.dp)) { VoiceStrip(voice) }
-                    }
-                }
+        VfTheme(ThemeMode.SYSTEM) {
+            CommandBarContent(
+                input = input,
+                onInput = { input = it },
+                message = message,
+                busy = busy,
+                focusRequester = focusRequester,
+                onPick = { prefix -> input = prefix; runCatching { focusRequester.requestFocus() } },
+                onSubmit = { submit() },
+                mic = if (voice != null) ({ MicButton(voice) }) else null,
+                voiceStrip = if (voice != null) ({ VoiceStrip(voice) }) else null,
+            )
+        }
+    }
+}
+
+/** One command-bar suggestion: [prefix] goes into the field when picked. */
+internal data class CommandHint(val prefix: String, val title: String, val detail: String)
+
+internal val COMMAND_HINTS = listOf(
+    CommandHint("", "Capture", "Plain text becomes a task: \u201Ccall plumber tomorrow 10am\u201D"),
+    CommandHint("/plan", "Plan my day", "Re-plan today from your tasks and energy"),
+    CommandHint("/focus", "Focus", "Start the current block and show the focus overlay"),
+    CommandHint("/done", "Done", "Mark the current block done"),
+    CommandHint("/ask ", "Ask the companion", "/ask move my review to Monday"),
+    CommandHint("/voice", "Voice", "Talk instead of typing (or hold the hotkey)"),
+)
+
+/** Raycast-style command bar body (stateless; also rendered by the UI selftest). */
+@Composable
+internal fun CommandBarContent(
+    input: String,
+    onInput: (String) -> Unit,
+    message: String,
+    busy: Boolean,
+    focusRequester: FocusRequester?,
+    onPick: (String) -> Unit,
+    onSubmit: () -> Unit,
+    mic: (@Composable () -> Unit)? = null,
+    voiceStrip: (@Composable () -> Unit)? = null,
+) {
+    val c = Vf.colors
+    val q = input.trim().lowercase()
+    val hints = if (q.isEmpty()) COMMAND_HINTS else COMMAND_HINTS.filter { it.prefix.isNotEmpty() && it.prefix.trim().startsWith(q.substringBefore(' ')) }
+    Column(
+        Modifier.fillMaxSize().background(c.raised).border(VfSize.hairline, c.borderStrong, VfRadius.l).padding(VfSpace.m),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            VfTextField(
+                value = input,
+                onValueChange = onInput,
+                placeholder = "Capture a task, or type / for commands",
+                leadingIcon = VfIcons.Command,
+                large = true,
+                focusRequester = focusRequester,
+                onSubmit = onSubmit,
+                modifier = Modifier.weight(1f),
+            )
+            if (mic != null) {
+                Spacer(Modifier.width(VfSpace.s))
+                mic()
             }
+        }
+        if (voiceStrip != null) Column(Modifier.fillMaxWidth().padding(top = VfSpace.xs)) { voiceStrip() }
+        Text(
+            if (q.isEmpty()) "SUGGESTIONS" else if (q.startsWith("/")) "COMMANDS" else "ENTER CAPTURES",
+            style = Vf.type.overline,
+            color = c.textFaint,
+            modifier = Modifier.padding(top = VfSpace.m, bottom = VfSpace.xs, start = VfSpace.s),
+        )
+        Column(Modifier.weight(1f)) {
+            hints.forEachIndexed { i, h ->
+                ListRow(
+                    title = h.title,
+                    subtitle = h.detail,
+                    selected = i == 0 && q.isNotEmpty(),
+                    onClick = { onPick(h.prefix) },
+                    leading = {
+                        Icon(
+                            when (h.title) {
+                                "Capture" -> VfIcons.Plus
+                                "Plan my day" -> VfIcons.Plan
+                                "Focus" -> VfIcons.Play
+                                "Done" -> VfIcons.Check
+                                "Ask the companion" -> VfIcons.Sparkle
+                                else -> VfIcons.Mic
+                            },
+                            contentDescription = null,
+                            tint = if (h.title == "Ask the companion") c.ai else c.textMuted,
+                            modifier = Modifier.size(VfSize.iconM),
+                        )
+                    },
+                    trailing = { if (h.prefix.isNotBlank()) KeyHint(h.prefix.trim()) },
+                )
+            }
+        }
+        VfDivider()
+        Row(Modifier.fillMaxWidth().padding(top = VfSpace.s, start = VfSpace.xs), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (busy) "Working\u2026" else message,
+                style = Vf.type.caption,
+                color = c.textMuted,
+                maxLines = 1,
+                modifier = Modifier.weight(1f),
+            )
+            KeyHint("Enter")
+            Text(" run   ", style = Vf.type.caption, color = c.textFaint)
+            KeyHint("Esc")
+            Text(" close", style = Vf.type.caption, color = c.textFaint)
         }
     }
 }

@@ -1,7 +1,6 @@
 package com.vaultflow.shared.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
@@ -9,173 +8,238 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.vaultflow.shared.ui.kit.Banner
+import com.vaultflow.shared.ui.kit.ButtonKind
+import com.vaultflow.shared.ui.kit.EmptyArt
+import com.vaultflow.shared.ui.kit.EmptyState
+import com.vaultflow.shared.ui.kit.Segmented
+import com.vaultflow.shared.ui.kit.Tone
+import com.vaultflow.shared.ui.kit.TimelineBlock
+import com.vaultflow.shared.ui.kit.VfButton
+import com.vaultflow.shared.ui.kit.VfCard
+import com.vaultflow.shared.ui.kit.VfChip
+import com.vaultflow.shared.ui.kit.VfSurface
+import com.vaultflow.shared.ui.theme.LocalVfNowMs
+import com.vaultflow.shared.ui.theme.Vf
+import com.vaultflow.shared.ui.theme.VfIcons
+import com.vaultflow.shared.ui.theme.VfRadius
+import com.vaultflow.shared.ui.theme.VfSize
+import com.vaultflow.shared.ui.theme.VfSpace
 import kotlin.math.roundToInt
 
 private const val DP_PER_MIN = 1.5f
-private const val LABEL_WIDTH_DP = 52
 
 /**
- * Plan tab (ARCHITECTURE §8 + §18): today's timeline, lock, drag (long-press) / ±15 min,
- * fixed events, energy check-in, re-plan, and "Not today". Emits intents only; all state
- * changes happen in the runtime through `EventStore.append()`.
+ * Plan tab (ARCHITECTURE §8 + §18): vertical day timeline with time gutter and current-time line,
+ * lock, drag (long-press) / ±15 min, fixed events, energy check-in, re-plan, and "Not today".
+ * Emits intents only; all state changes happen in the runtime through `EventStore.append()`.
  */
 @Composable
 fun PlanTab(plan: PlanUiState, onIntent: (VaultFlowIntent) -> Unit) {
     var selectedBlockId by remember { mutableStateOf<String?>(null) }
     var selectedFixedId by remember { mutableStateOf<String?>(null) }
+    var fixedFormOpen by remember { mutableStateOf(false) }
 
-    Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        PlanHeader(plan, onIntent)
-        plan.message?.let { msg ->
-            Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
-                TextButton(onClick = { onIntent(VaultFlowIntent.DismissPlanMessage) }) { Text("OK") }
+    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(VfSpace.xxl)) {
+        Column(Modifier.weight(1f).fillMaxHeight()) {
+            PlanToolbar(plan, onIntent, onAddFixed = { fixedFormOpen = true })
+            plan.message?.let { msg ->
+                Banner(msg, tone = Tone.WARNING, modifier = Modifier.padding(top = VfSpace.s)) {
+                    VfButton("OK", { onIntent(VaultFlowIntent.DismissPlanMessage) }, kind = ButtonKind.GHOST, compact = true)
+                }
             }
-        }
-        // Slice 8d: propose_plan drafts (nothing changes until Accept) + undo of the last accepted draft.
-        for (d in plan.drafts) PlanDraftCard(d, onIntent)
-        plan.acceptedDraftId?.let { id ->
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Draft accepted.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                TextButton(onClick = { onIntent(BrainToolsIntent.UndoAcceptDraft(id)) }) { Text("Undo accept") }
+            // Slice 8d: undo of the last accepted propose_plan draft.
+            plan.acceptedDraftId?.let { id ->
+                Banner("Draft accepted.", tone = Tone.SUCCESS, icon = VfIcons.Check, modifier = Modifier.padding(top = VfSpace.s)) {
+                    VfButton("Undo accept", { onIntent(BrainToolsIntent.UndoAcceptDraft(id)) }, kind = ButtonKind.GHOST, icon = VfIcons.Undo, compact = true)
+                }
             }
-        }
-        FixedEventForm(onIntent)
-
-        val block = plan.blocks.firstOrNull { it.id == selectedBlockId }
-        val fixed = plan.fixedEvents.firstOrNull { it.id == selectedFixedId }
-        if (block != null) {
-            SelectedBlockBar(block, onIntent)
-        } else if (fixed != null) {
-            Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("${fixed.title} · ${IstFormatter.formatTime(fixed.startAt)}–${IstFormatter.formatTime(fixed.endAt)}", modifier = Modifier.weight(1f))
-                OutlinedButton(onClick = {
-                    onIntent(VaultFlowIntent.DeleteFixedEvent(fixed.id))
-                    selectedFixedId = null
-                }) { Text("Remove") }
-            }
-        }
-
-        Spacer(Modifier.height(8.dp))
-        if (plan.dayEndMs > plan.dayStartMs) {
-            Timeline(
-                plan = plan,
-                selectedBlockId = selectedBlockId,
-                onSelectBlock = { selectedBlockId = it; selectedFixedId = null },
-                onSelectFixed = { selectedFixedId = it; selectedBlockId = null },
-                onIntent = onIntent,
-            )
-        }
-
-        Spacer(Modifier.height(12.dp))
-        Text("Not today", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-        if (plan.notToday.isEmpty()) {
-            Text("Everything open fits today.", style = MaterialTheme.typography.bodySmall)
-        } else {
-            for (n in plan.notToday) {
-                    Text("• ${n.title.ifEmpty { n.itemId }}: ${PlanMessages.notTodayReason(n.reason)}", style = MaterialTheme.typography.bodySmall)
-            }
-        }
-        Spacer(Modifier.height(24.dp))
-    }
-}
-
-@Composable
-private fun PlanHeader(plan: PlanUiState, onIntent: (VaultFlowIntent) -> Unit) {
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(
-            text = if (plan.hasPlan) "Plan for ${plan.day}" else "No plan yet for ${plan.day}",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-        )
-        Button(onClick = { onIntent(VaultFlowIntent.RequestReplan) }) { Text("Re-plan") }
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("Energy:", modifier = Modifier.padding(top = 12.dp))
-        for (v in 1..5) {
-            val selected = plan.latestEnergy == v
-            if (selected) {
-                Button(onClick = { onIntent(VaultFlowIntent.LogEnergy(v)) }) { Text("$v") }
+            Spacer(Modifier.height(VfSpace.m))
+            if (plan.dayEndMs > plan.dayStartMs) {
+                VfSurface(Modifier.fillMaxWidth().weight(1f)) {
+                    Timeline(
+                        plan = plan,
+                        selectedBlockId = selectedBlockId,
+                        onSelectBlock = { selectedBlockId = it; selectedFixedId = null },
+                        onSelectFixed = { selectedFixedId = it; selectedBlockId = null },
+                        onIntent = onIntent,
+                    )
+                }
             } else {
-                OutlinedButton(onClick = { onIntent(VaultFlowIntent.LogEnergy(v)) }) { Text("$v") }
+                EmptyState(EmptyArt.CALENDAR, "No day to plan yet", "Re-plan to build today from your open tasks.") {
+                    VfButton("Plan my day", { onIntent(VaultFlowIntent.RequestReplan) }, kind = ButtonKind.PRIMARY, icon = VfIcons.Refresh)
+                }
             }
+        }
+        Column(
+            Modifier.width(VfSize.inspector).fillMaxHeight().verticalScroll(rememberScrollState()).padding(bottom = VfSpace.huge),
+            verticalArrangement = Arrangement.spacedBy(VfSpace.l),
+        ) {
+            // Slice 8d: propose_plan drafts. Nothing changes until Accept.
+            for (d in plan.drafts) PlanDraftCard(d, onIntent)
+            val block = plan.blocks.firstOrNull { it.id == selectedBlockId }
+            val fixed = plan.fixedEvents.firstOrNull { it.id == selectedFixedId }
+            when {
+                block != null -> BlockInspector(block, onIntent, onClose = { selectedBlockId = null })
+                fixed != null -> VfCard {
+                    Text("FIXED EVENT", style = Vf.type.overline, color = Vf.colors.textMuted)
+                    Text(fixed.title, style = Vf.type.title, color = Vf.colors.text, modifier = Modifier.padding(top = VfSpace.xs))
+                    Text("${IstFormatter.formatTime(fixed.startAt)}–${IstFormatter.formatTime(fixed.endAt)}", style = Vf.type.time, color = Vf.colors.textMuted)
+                    Row(Modifier.padding(top = VfSpace.m), horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
+                        VfButton("Remove", {
+                            onIntent(VaultFlowIntent.DeleteFixedEvent(fixed.id))
+                            selectedFixedId = null
+                        }, kind = ButtonKind.DANGER)
+                        VfButton("Close", { selectedFixedId = null }, kind = ButtonKind.GHOST)
+                    }
+                }
+                else -> VfCard {
+                    Text("Select a block", style = Vf.type.bodyStrong, color = Vf.colors.text)
+                    Text(
+                        "Click a block to start, finish, skip, nudge or lock it. Long-press and drag to move it in 15-minute steps.",
+                        style = Vf.type.bodySmall,
+                        color = Vf.colors.textMuted,
+                        modifier = Modifier.padding(top = VfSpace.xs),
+                    )
+                }
+            }
+            if (fixedFormOpen) FixedEventForm(onIntent, onClose = { fixedFormOpen = false })
+            NotTodayCard(plan)
         }
     }
 }
 
 @Composable
-private fun FixedEventForm(onIntent: (VaultFlowIntent) -> Unit) {
-    var open by remember { mutableStateOf(false) }
+private fun PlanToolbar(plan: PlanUiState, onIntent: (VaultFlowIntent) -> Unit, onAddFixed: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("Energy now (1 low, 5 high)", style = Vf.type.label, color = Vf.colors.textMuted)
+        Spacer(Modifier.width(VfSpace.s))
+        Segmented((1..5).map { it to "$it" }, plan.latestEnergy, { onIntent(VaultFlowIntent.LogEnergy(it)) }, description = "Energy check-in: 1 low, 5 high. Re-plan puts deep work where your energy fits.")
+        Spacer(Modifier.weight(1f))
+        VfButton("Fixed event", onAddFixed, icon = VfIcons.Plus)
+        Spacer(Modifier.width(VfSpace.s))
+        VfButton("Re-plan", { onIntent(VaultFlowIntent.RequestReplan) }, kind = ButtonKind.PRIMARY, icon = VfIcons.Refresh)
+    }
+}
+
+@Composable
+private fun FixedEventForm(onIntent: (VaultFlowIntent) -> Unit, onClose: () -> Unit) {
     var title by remember { mutableStateOf("") }
     var start by remember { mutableStateOf("") }
     var end by remember { mutableStateOf("") }
-    if (!open) {
-        TextButton(onClick = { open = true }) { Text("+ Fixed event") }
-        return
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(value = start, onValueChange = { start = it }, label = { Text("Start (HH:mm)") }, singleLine = true, modifier = Modifier.weight(1f))
-            OutlinedTextField(value = end, onValueChange = { end = it }, label = { Text("End (HH:mm)") }, singleLine = true, modifier = Modifier.weight(1f))
+    VfCard {
+        Text("New fixed event", style = Vf.type.bodyStrong, color = Vf.colors.text)
+        Spacer(Modifier.height(VfSpace.m))
+        Field("Title", title) { title = it }
+        Spacer(Modifier.height(VfSpace.s))
+        Row(horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
+            Field("Start (HH:mm)", start, Modifier.weight(1f)) { start = it }
+            Field("End (HH:mm)", end, Modifier.weight(1f)) { end = it }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = {
+        Row(Modifier.padding(top = VfSpace.m), horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
+            VfButton("Add", {
                 onIntent(VaultFlowIntent.AddFixedEvent(title, start, end))
-                title = ""; start = ""; end = ""; open = false
-            }) { Text("Add") }
-            TextButton(onClick = { open = false }) { Text("Cancel") }
+                title = ""; start = ""; end = ""
+                onClose()
+            }, kind = ButtonKind.PRIMARY)
+            VfButton("Cancel", onClose, kind = ButtonKind.GHOST)
         }
     }
 }
 
 @Composable
-private fun SelectedBlockBar(block: PlanBlockUiModel, onIntent: (VaultFlowIntent) -> Unit) {
-    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        Text(
-            "${block.title} · ${IstFormatter.formatTime(block.startAt)}–${IstFormatter.formatTime(block.endAt)}" +
-                (if (block.locked) " · locked" else "") + blockTags(block),
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        // Slice 5a: Start / Done / Skip (re-plans on > 50 % overrun or a second skip).
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val open = block.status == "planned" || block.status == "started"
-            if (block.status == "planned") OutlinedButton(onClick = { onIntent(GoalsIntent.StartBlock(block.id)) }) { Text("Start") }
-            if (open) Button(onClick = { onIntent(GoalsIntent.DoneBlock(block.id)) }) { Text("Done") }
-            if (open) OutlinedButton(onClick = { onIntent(GoalsIntent.SkipBlock(block.id)) }) { Text("Skip") }
+private fun BlockInspector(block: PlanBlockUiModel, onIntent: (VaultFlowIntent) -> Unit, onClose: () -> Unit) {
+    val c = Vf.colors
+    VfCard(raised = true) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text((if (block.kind == "habit") "HABIT" else "BLOCK"), style = Vf.type.overline, color = c.textMuted, modifier = Modifier.weight(1f))
+            com.vaultflow.shared.ui.kit.VfIconButton(VfIcons.Close, "Close", onClose, size = VfSize.controlS)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { onIntent(VaultFlowIntent.NudgeBlock(block.id, -PlanTimelineMath.GRID_MIN)) }) { Text("−15") }
-            OutlinedButton(onClick = { onIntent(VaultFlowIntent.NudgeBlock(block.id, PlanTimelineMath.GRID_MIN)) }) { Text("+15") }
-            Button(onClick = { onIntent(VaultFlowIntent.SetBlockLocked(block.id, !block.locked)) }) {
-                Text(if (block.locked) "Unlock" else "Lock")
+        Text(block.title.ifEmpty { "(untitled)" }, style = Vf.type.title, color = c.text)
+        Text("${IstFormatter.formatTime(block.startAt)}–${IstFormatter.formatTime(block.endAt)}", style = Vf.type.time, color = c.textMuted, modifier = Modifier.padding(top = VfSpace.xxs))
+        val tags = blockChips(block)
+        if (tags.isNotEmpty() || block.locked) {
+            Row(Modifier.padding(top = VfSpace.s), horizontalArrangement = Arrangement.spacedBy(VfSpace.xs)) {
+                if (block.locked) VfChip("Locked", icon = VfIcons.Lock)
+                for ((t, tone) in tags) VfChip(t, tone = tone)
+            }
+        }
+        // Slice 5a: Start / Done / Skip (re-plans on > 50 % overrun or a second skip).
+        val open = block.status == "planned" || block.status == "started"
+        if (open) {
+            Row(Modifier.padding(top = VfSpace.l), horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
+                if (block.status == "planned") VfButton("Start", { onIntent(GoalsIntent.StartBlock(block.id)) }, icon = VfIcons.Play)
+                VfButton("Done", { onIntent(GoalsIntent.DoneBlock(block.id)) }, kind = ButtonKind.PRIMARY, icon = VfIcons.Check)
+                VfButton("Skip", { onIntent(GoalsIntent.SkipBlock(block.id)) }, kind = ButtonKind.GHOST, icon = VfIcons.Skip)
+            }
+        }
+        Row(Modifier.padding(top = VfSpace.s), horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
+            VfButton("−15", { onIntent(VaultFlowIntent.NudgeBlock(block.id, -PlanTimelineMath.GRID_MIN)) }, compact = true)
+            VfButton("+15", { onIntent(VaultFlowIntent.NudgeBlock(block.id, PlanTimelineMath.GRID_MIN)) }, compact = true)
+            VfButton(
+                if (block.locked) "Unlock" else "Lock",
+                { onIntent(VaultFlowIntent.SetBlockLocked(block.id, !block.locked)) },
+                icon = if (block.locked) VfIcons.Unlock else VfIcons.Lock,
+                compact = true,
+            )
+        }
+    }
+}
+
+@Composable
+private fun NotTodayCard(plan: PlanUiState) {
+    val c = Vf.colors
+    var showAll by remember { mutableStateOf(false) }
+    VfCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Not today", style = Vf.type.bodyStrong, color = c.text, modifier = Modifier.weight(1f))
+            if (plan.notToday.isNotEmpty()) Text("${plan.notToday.size}", style = Vf.type.time, color = c.textFaint)
+        }
+        if (plan.notToday.isEmpty()) {
+            Text("Everything open fits today.", style = Vf.type.bodySmall, color = c.textMuted, modifier = Modifier.padding(top = VfSpace.xs))
+        } else {
+            for (n in if (showAll) plan.notToday else plan.notToday.take(NOT_TODAY_CAP)) {
+                Column(Modifier.fillMaxWidth().padding(top = VfSpace.s)) {
+                    Text(n.title.ifEmpty { n.itemId }, style = Vf.type.bodySmall, color = c.text)
+                    Text(PlanMessages.notTodayReason(n.reason), style = Vf.type.caption, color = c.textFaint)
+                }
+            }
+            if (plan.notToday.size > NOT_TODAY_CAP) {
+                VfButton(
+                    if (showAll) "Show fewer" else "Show all ${plan.notToday.size}",
+                    { showAll = !showAll },
+                    kind = ButtonKind.GHOST,
+                    compact = true,
+                    modifier = Modifier.padding(top = VfSpace.xs),
+                )
             }
         }
     }
@@ -189,83 +253,131 @@ private fun Timeline(
     onSelectFixed: (String) -> Unit,
     onIntent: (VaultFlowIntent) -> Unit,
 ) {
+    val c = Vf.colors
     val totalMin = PlanTimelineMath.durationMinutes(plan.dayStartMs, plan.dayEndMs)
     val density = LocalDensity.current
     val pxPerMin = with(density) { DP_PER_MIN.dp.toPx() }
-
-    Box(modifier = Modifier.fillMaxWidth().height((totalMin * DP_PER_MIN).dp)) {
-        // Hour grid lines + labels.
-        var m = (60 - IstFormatter.formatTime(plan.dayStartMs).substringAfter(':').toInt()) % 60
-        while (m <= totalMin) {
-            val at = plan.dayStartMs + m * 60_000L
-            Row(modifier = Modifier.offset(y = (m * DP_PER_MIN).dp).fillMaxWidth()) {
-                Text(IstFormatter.formatTime(at), style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(LABEL_WIDTH_DP.dp))
-                Box(Modifier.fillMaxWidth().height(1.dp).background(MaterialTheme.colorScheme.outlineVariant))
+    val nowMs = LocalVfNowMs.current
+    val nowMin = nowMs?.takeIf { it in plan.dayStartMs..plan.dayEndMs }?.let { PlanTimelineMath.minutesFromTop(it, plan.dayStartMs) }
+    val scroll = rememberScrollState()
+    LaunchedEffect(plan.dayStartMs, nowMin != null) {
+        if (nowMin != null) scroll.scrollTo(((nowMin - 90).coerceAtLeast(0) * pxPerMin).roundToInt())
+    }
+    val gutter = VfSize.timeGutter
+    val laneStart = gutter + VfSpace.s
+    Box(Modifier.fillMaxSize().verticalScroll(scroll).padding(vertical = VfSpace.m)) {
+        Box(Modifier.fillMaxWidth().height((totalMin * DP_PER_MIN).dp)) {
+            // Hour + half-hour grid with labels in the gutter.
+            val firstHour = (60 - IstFormatter.formatTime(plan.dayStartMs).substringAfter(':').toInt()) % 60
+            var m = firstHour
+            while (m <= totalMin) {
+                val at = plan.dayStartMs + m * 60_000L
+                Box(Modifier.offset(y = (m * DP_PER_MIN).dp).padding(start = laneStart).fillMaxWidth().height(VfSize.hairline).background(c.border))
+                Text(
+                    IstFormatter.formatTime(at),
+                    style = Vf.type.time,
+                    color = c.textFaint,
+                    modifier = Modifier.offset(y = (m * DP_PER_MIN).dp - VfSpace.s).width(gutter).padding(start = VfSpace.m),
+                )
+                val half = m + 30
+                if (half <= totalMin) {
+                    Box(Modifier.offset(y = (half * DP_PER_MIN).dp).padding(start = laneStart).fillMaxWidth().height(VfSize.hairline).background(c.border.copy(alpha = 0.45f)))
+                }
+                m += 60
             }
-            m += 60
-        }
 
-        for (f in plan.fixedEvents) {
-            val top = PlanTimelineMath.minutesFromTop(f.startAt, plan.dayStartMs)
-            val dur = PlanTimelineMath.durationMinutes(maxOf(f.startAt, plan.dayStartMs), minOf(f.endAt, plan.dayEndMs))
-            Box(
-                modifier = Modifier
-                    .offset(y = (top * DP_PER_MIN).dp)
-                    .padding(start = LABEL_WIDTH_DP.dp)
-                    .fillMaxWidth()
-                    .height((dur * DP_PER_MIN).dp)
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .clickable { onSelectFixed(f.id) }
-                    .padding(4.dp),
-            ) {
-                Text("${f.title} (fixed)", style = MaterialTheme.typography.labelMedium)
+            // Now-line first so blocks draw over it (the label stays visible in the gutter).
+            if (nowMin != null) {
+                Row(Modifier.offset(y = (nowMin * DP_PER_MIN).dp - VfSpace.s).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.width(gutter).padding(start = VfSpace.xs), contentAlignment = Alignment.CenterStart) {
+                        Text(
+                            IstFormatter.formatTime(plan.dayStartMs + nowMin * 60_000L),
+                            style = Vf.type.time,
+                            color = c.onAccent,
+                            modifier = Modifier.clip(VfRadius.xs).background(c.danger).padding(horizontal = VfSpace.xs),
+                        )
+                    }
+                    Box(Modifier.size(VfSpace.s).clip(VfRadius.pill).background(c.danger))
+                    Box(Modifier.weight(1f).height(1.5.dp).background(c.danger))
+                }
             }
-        }
 
-        for (b in plan.blocks) {
-            key(b.id) {
-                var dragPx by remember(b.id, b.startAt) { mutableFloatStateOf(0f) }
-                val top = PlanTimelineMath.minutesFromTop(b.startAt, plan.dayStartMs)
-                val dur = PlanTimelineMath.durationMinutes(b.startAt, b.endAt)
-                val selected = b.id == selectedBlockId
-                Box(
+            for (f in plan.fixedEvents) {
+                val top = PlanTimelineMath.minutesFromTop(f.startAt, plan.dayStartMs)
+                val dur = PlanTimelineMath.durationMinutes(maxOf(f.startAt, plan.dayStartMs), minOf(f.endAt, plan.dayEndMs))
+                TimelineBlock(
+                    title = f.title,
+                    time = "${IstFormatter.formatTime(f.startAt)}–${IstFormatter.formatTime(f.endAt)}",
+                    fixed = true,
+                    compact = dur < 45,
                     modifier = Modifier
-                        .offset { IntOffset(0, (top * pxPerMin + dragPx).roundToInt()) }
-                        .padding(start = LABEL_WIDTH_DP.dp)
+                        .offset(y = (top * DP_PER_MIN).dp)
+                        .padding(start = laneStart, end = VfSpace.m)
                         .fillMaxWidth()
-                        .height((dur * DP_PER_MIN).dp)
-                        .background(blockColor(b))
-                        .border(if (selected) 2.dp else 1.dp, MaterialTheme.colorScheme.primary)
-                        .clickable { onSelectBlock(b.id) }
-                        .pointerInput(b.id, b.startAt) {
-                            detectDragGesturesAfterLongPress(
-                                onDragStart = { onSelectBlock(b.id) },
-                                onDragEnd = {
-                                    val newStart = PlanTimelineMath.draggedStartMs(b.startAt, dragPx, pxPerMin)
-                                    dragPx = 0f
-                                    if (newStart != b.startAt) onIntent(VaultFlowIntent.MoveBlock(b.id, newStart))
-                                },
-                                onDragCancel = { dragPx = 0f },
-                                onDrag = { change, amount ->
-                                    change.consume()
-                                    dragPx += amount.y
-                                },
-                            )
-                        }
-                        .padding(4.dp),
-                ) {
-                    Text(
-                        text = (if (b.locked) "\uD83D\uDD12 " else "") + b.title.ifEmpty { "(untitled)" } +
-                            " · ${IstFormatter.formatTime(b.startAt)}–${IstFormatter.formatTime(b.endAt)}" + blockTags(b),
-                        style = MaterialTheme.typography.labelMedium,
+                        .height(maxOf((dur * DP_PER_MIN).dp - VfSpace.xxs, VfSize.controlS))
+                        .clickable { onSelectFixed(f.id) }
+                        .semantics { contentDescription = "Fixed event ${f.title}" },
+                )
+            }
+
+            for (b in plan.blocks) {
+                key(b.id) {
+                    var dragPx by remember(b.id, b.startAt) { mutableFloatStateOf(0f) }
+                    val top = PlanTimelineMath.minutesFromTop(b.startAt, plan.dayStartMs)
+                    val dur = PlanTimelineMath.durationMinutes(b.startAt, b.endAt)
+                    TimelineBlock(
+                        title = b.title.ifEmpty { "(untitled)" },
+                        time = "${IstFormatter.formatTime(b.startAt)}–${IstFormatter.formatTime(b.endAt)}",
+                        tone = blockTone(b),
+                        locked = b.locked,
+                        done = b.status == "done" || b.status == "skipped",
+                        selected = b.id == selectedBlockId,
+                        compact = dur < 45,
+                        tags = blockChips(b),
+                        modifier = Modifier
+                            .offset { IntOffset(0, (top * pxPerMin + dragPx).roundToInt()) }
+                            .padding(start = laneStart, end = VfSpace.m)
+                            .fillMaxWidth()
+                            .height(maxOf((dur * DP_PER_MIN).dp - VfSpace.xxs, VfSize.controlS))
+                            .clip(VfRadius.m)
+                            .clickable { onSelectBlock(b.id) }
+                            .pointerInput(b.id, b.startAt) {
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = { onSelectBlock(b.id) },
+                                    onDragEnd = {
+                                        val newStart = PlanTimelineMath.draggedStartMs(b.startAt, dragPx, pxPerMin)
+                                        dragPx = 0f
+                                        if (newStart != b.startAt) onIntent(VaultFlowIntent.MoveBlock(b.id, newStart))
+                                    },
+                                    onDragCancel = { dragPx = 0f },
+                                    onDrag = { change, amount ->
+                                        change.consume()
+                                        dragPx += amount.y
+                                    },
+                                )
+                            }
+                            .semantics { contentDescription = "Block ${b.title}" + blockTags(b) },
                     )
                 }
             }
+
         }
     }
 }
 
-/** Slice 5a labels: habit, overdue, progress, skip count. */
+/** Slice 5a chips: habit, overdue, progress, skip count. */
+internal fun blockChips(b: PlanBlockUiModel): List<Pair<String, Tone>> = buildList {
+    if (b.kind == "habit") add("Habit" to Tone.SUCCESS)
+    if (b.overdue) add("Overdue" to Tone.DANGER)
+    when (b.status) {
+        "started" -> add("In progress" to Tone.AI)
+        "done" -> add("Done" to Tone.SUCCESS)
+        "skipped" -> add("Skipped" to Tone.NEUTRAL)
+    }
+    if (b.skips > 0 && b.status != "skipped") add("Skipped ${b.skips}×" to Tone.WARNING)
+}
+
+/** Slice 5a labels: habit, overdue, progress, skip count (accessibility text). */
 internal fun blockTags(b: PlanBlockUiModel): String = buildString {
     if (b.kind == "habit") append(" · habit")
     if (b.overdue) append(" · OVERDUE")
@@ -277,10 +389,4 @@ internal fun blockTags(b: PlanBlockUiModel): String = buildString {
     if (b.skips > 0 && b.status != "skipped") append(" · skipped ${b.skips}×")
 }
 
-@Composable
-private fun blockColor(b: PlanBlockUiModel) = when {
-    b.status == "done" || b.status == "skipped" -> MaterialTheme.colorScheme.surfaceVariant
-    b.overdue -> MaterialTheme.colorScheme.errorContainer
-    b.kind == "habit" -> MaterialTheme.colorScheme.secondaryContainer
-    else -> MaterialTheme.colorScheme.primaryContainer
-}
+private const val NOT_TODAY_CAP = 10

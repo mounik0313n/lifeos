@@ -1,18 +1,12 @@
 package com.vaultflow.shared.ui
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -20,69 +14,112 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.unit.dp
+import com.vaultflow.shared.model.CapSource
+import com.vaultflow.shared.ui.kit.ButtonKind
+import com.vaultflow.shared.ui.kit.ListRow
+import com.vaultflow.shared.ui.kit.Segmented
+import com.vaultflow.shared.ui.kit.Tone
+import com.vaultflow.shared.ui.kit.VfButton
+import com.vaultflow.shared.ui.kit.VfCheck
+import com.vaultflow.shared.ui.kit.VfChip
+import com.vaultflow.shared.ui.kit.VfDivider
+import com.vaultflow.shared.ui.kit.VfIconButton
+import com.vaultflow.shared.ui.theme.LocalVfNowMs
+import com.vaultflow.shared.ui.theme.Vf
+import com.vaultflow.shared.ui.theme.VfIcons
+import com.vaultflow.shared.ui.theme.VfMotion
+import com.vaultflow.shared.ui.theme.VfSpace
 
 /**
- * Item row for Now / Inbox (Slice 5a): Done / Reopen and a plain inline editor for priority 1–3,
+ * Item row for Now / Inbox / Vault (Slice 5a): Done / Reopen and an inline editor for priority 1–3,
  * energy 1–5, estimate minutes, due date and project. Slice 9a adds kind / area pickers: a change is an
  * explicit correction ([VaultIntent.CorrectLabels]) that Reflex trains on. Emits intents only.
+ * Hover (Desk) reveals Edit; the round check toggles done.
  */
 @Composable
-internal fun TaskItemCard(item: ItemUiModel, projects: List<ProjectUiModel>, onIntent: (VaultFlowIntent) -> Unit) {
+internal fun TaskItemCard(
+    item: ItemUiModel,
+    projects: List<ProjectUiModel>,
+    onIntent: (VaultFlowIntent) -> Unit,
+    subtitle: String? = null,
+    extraMeta: @Composable (() -> Unit)? = null,
+) {
     var editing by remember(item.id) { mutableStateOf(false) }
     val done = item.status == "done"
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = item.title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium,
-                    textDecoration = if (done) TextDecoration.LineThrough else null,
-                    modifier = Modifier.weight(1f),
-                )
-                if (!item.isPending) {
-                    TextButton(onClick = { onIntent(GoalsIntent.SetTaskDone(item.id, !done)) }) { Text(if (done) "Reopen" else "Done") }
-                    val gate = LocalSensitiveOpenGate.current
-                    TextButton(onClick = {
-                        if (editing) editing = false else gate.requestOpen(item.sensitivity) { editing = true }
-                    }) { Text(if (editing) "Close" else "Edit") }
-                }
-            }
-            Spacer(Modifier.height(4.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(text = item.kind.uppercase() + if (done) " · DONE" else "", style = MaterialTheme.typography.labelSmall)
-                Text(text = "caps:${item.caps.joinToString(",") { it.tag }}", style = MaterialTheme.typography.labelSmall)
-                item.area?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
-                if (item.sensitivity != "normal") Text("sensitive:${item.sensitivity}", style = MaterialTheme.typography.labelSmall)
-                if (item.priority > 0) Text("P${item.priority}", style = MaterialTheme.typography.labelSmall)
-                item.energy?.let { Text("energy $it", style = MaterialTheme.typography.labelSmall) }
-                item.estimateMin?.let { Text("${it}m", style = MaterialTheme.typography.labelSmall) }
-                item.projectId?.let { pid ->
-                    Text("▸ ${projects.firstOrNull { it.id == pid }?.title ?: "project"}", style = MaterialTheme.typography.labelSmall)
-                }
-                item.dueAt?.let { due ->
+    val nowMs = LocalVfNowMs.current
+    val gate = LocalSensitiveOpenGate.current // H1: sensitive items re-auth before the editor opens
+    ListRow(
+        title = item.title,
+        done = done,
+        subtitle = subtitle,
+        modifier = Modifier.animateContentSize(VfMotion.expand),
+        selected = editing,
+        leading = {
+            VfCheck(
+                checked = done,
+                enabled = !item.isPending,
+                onToggle = { onIntent(GoalsIntent.SetTaskDone(item.id, !done)) },
+                description = if (done) "Reopen ${item.title}" else "Mark ${item.title} done",
+                tone = Tone.SUCCESS,
+            )
+        },
+        meta = {
+            ItemChips(item, projects)
+            extraMeta?.invoke()
+        },
+        trailing = {
+            item.dueAt?.let { due ->
+                val overdue = HumanFormat.isOverdue(due, nowMs) && !done
+                Column(horizontalAlignment = Alignment.End) {
                     Text(
-                        text = if (item.hasReminder) "\uD83D\uDD14 ${IstFormatter.formatShort(due)}" else IstFormatter.formatShort(due),
-                        style = MaterialTheme.typography.labelSmall,
+                        HumanFormat.due(due, nowMs),
+                        style = Vf.type.time,
+                        color = if (overdue) Vf.colors.danger else Vf.colors.textMuted,
                     )
+                    if (overdue) Text("overdue", style = Vf.type.caption, color = Vf.colors.danger)
                 }
-                if (item.isPending) Text(text = "QUEUED", style = MaterialTheme.typography.labelSmall)
             }
-            if (editing) {
-                TaskEditorForm(item, projects) { intent ->
+        },
+        actions = if (item.isPending) null else {
+            {
+                VfIconButton(VfIcons.Edit, if (editing) "Close editor" else "Edit ${item.title}", { if (editing) editing = false else gate.requestOpen(item.sensitivity) { editing = true } }, tint = if (editing) Vf.colors.accent else null)
+            }
+        },
+        alwaysShowActions = editing,
+        expanded = if (editing) {
+            {
+                VfDivider(Modifier.padding(top = VfSpace.s))
+                TaskEditorForm(item, projects, onCancel = { editing = false }) { intent ->
                     onIntent(intent)
                     editing = false
                 }
             }
-        }
-    }
+        } else {
+            null
+        },
+    )
 }
 
 @Composable
-private fun TaskEditorForm(item: ItemUiModel, projects: List<ProjectUiModel>, onSave: (VaultFlowIntent) -> Unit) {
+private fun ItemChips(item: ItemUiModel, projects: List<ProjectUiModel>) {
+    // At most MAX_ROW_CHIPS chips, safety flags first. "Task" is implied and the due time is the trailing label.
+    data class Spec(val text: String, val tone: Tone, val icon: androidx.compose.ui.graphics.vector.ImageVector?)
+    val specs = buildList {
+        if (item.caps.any { it != CapSource.USER }) add(Spec("external", Tone.WARNING, VfIcons.Shield))
+        if (item.isPending) add(Spec("Queued", Tone.WARNING, null))
+        if (item.sensitivity != "normal") add(Spec(item.sensitivity.replaceFirstChar { it.uppercase() }, Tone.AI, VfIcons.Lock))
+        if (item.kind != "task") add(Spec(item.kind.replaceFirstChar { it.uppercase() }, Tone.NEUTRAL, null))
+        item.area?.let { add(Spec(it, Tone.INFO, null)) }
+        if (item.priority > 0) add(Spec("P${item.priority}", if (item.priority >= 3) Tone.DANGER else Tone.WARNING, VfIcons.Flag))
+        item.estimateMin?.let { add(Spec("${it}m", Tone.NEUTRAL, VfIcons.Clock)) }
+            ?: item.projectId?.let { pid -> projects.firstOrNull { it.id == pid }?.let { add(Spec(it.title, Tone.ACCENT, VfIcons.Target)) } }
+    }
+    for (s in specs.take(MAX_ROW_CHIPS)) VfChip(s.text, tone = s.tone, icon = s.icon)
+}
+
+private const val MAX_ROW_CHIPS = 3
+@Composable
+private fun TaskEditorForm(item: ItemUiModel, projects: List<ProjectUiModel>, onCancel: () -> Unit, onSave: (VaultFlowIntent) -> Unit) {
     var priority by remember { mutableStateOf(item.priority.coerceIn(1, 3)) }
     var energy by remember { mutableStateOf(item.energy) }
     var estimate by remember { mutableStateOf(item.estimateMin?.toString() ?: "") }
@@ -90,49 +127,50 @@ private fun TaskEditorForm(item: ItemUiModel, projects: List<ProjectUiModel>, on
     var projectId by remember { mutableStateOf(item.projectId) }
     var kind by remember { mutableStateOf(item.kind) }
     var area by remember { mutableStateOf(item.area) }
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 8.dp)) {
-        ChipRow("Priority", (1..3).toList(), priority) { priority = it }
-        ChipRow("Energy", (1..5).toList(), energy) { energy = if (energy == it) null else it }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(VfSpace.m), modifier = Modifier.fillMaxWidth().padding(top = VfSpace.m, bottom = VfSpace.xs)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(VfSpace.xxl), verticalAlignment = Alignment.CenterVertically) {
+            LabeledControl("Priority") { Segmented((1..3).map { it to "P$it" }, priority, { priority = it }, description = "Priority") }
+            LabeledControl("Energy") {
+                Segmented((1..5).map { it to "$it" }, energy, { energy = if (energy == it) null else it }, description = "Energy")
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(VfSpace.m)) {
             Field("Estimate (min)", estimate, Modifier.weight(1f)) { estimate = it }
             Field("Due (YYYY-MM-DD HH:mm)", due, Modifier.weight(2f)) { due = it }
         }
-        Picker(
-            label = "Project",
-            selected = projects.firstOrNull { it.id == projectId }?.title ?: "None",
-            options = listOf<Pair<String?, String>>(null to "None") + projects.filter { !it.archived }.map { it.id to it.title },
-            onPick = { projectId = it },
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(VfSpace.s), verticalAlignment = Alignment.CenterVertically) {
+            Picker(
+                label = "Project",
+                selected = projects.firstOrNull { it.id == projectId }?.title ?: "None",
+                options = listOf<Pair<String?, String>>(null to "None") + projects.filter { !it.archived }.map { it.id to it.title },
+                onPick = { projectId = it },
+            )
             Picker("Kind", kind, KIND_OPTIONS.map { it to it }) { kind = it }
             Picker("Area", area ?: "None", AREA_OPTIONS.map { it to it }) { area = it }
         }
-        Button(onClick = {
-            val taskChanged = priority != item.priority.coerceIn(1, 3) || energy != item.energy || estimate != (item.estimateMin?.toString() ?: "") ||
-                due != (item.dueAt?.let(DateInput::formatDateTime) ?: "") || projectId != item.projectId
-            val kindChange = kind.takeIf { it != item.kind }
-            val areaChange = area?.takeIf { it != item.area }
-            if (kindChange != null || areaChange != null) onSave(VaultIntent.CorrectLabels(item.id, kindChange, areaChange))
-            if (taskChanged || (kindChange == null && areaChange == null)) {
-                onSave(GoalsIntent.EditTask(item.id, priority, energy, estimate, due, projectId))
-            }
-        }) { Text("Save") }
+        Row(horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
+            VfButton("Save", kind = ButtonKind.PRIMARY, icon = VfIcons.Check, onClick = {
+                val taskChanged = priority != item.priority.coerceIn(1, 3) || energy != item.energy || estimate != (item.estimateMin?.toString() ?: "") ||
+                    due != (item.dueAt?.let(DateInput::formatDateTime) ?: "") || projectId != item.projectId
+                val kindChange = kind.takeIf { it != item.kind }
+                val areaChange = area?.takeIf { it != item.area }
+                if (kindChange != null || areaChange != null) onSave(VaultIntent.CorrectLabels(item.id, kindChange, areaChange))
+                if (taskChanged || (kindChange == null && areaChange == null)) {
+                    onSave(GoalsIntent.EditTask(item.id, priority, energy, estimate, due, projectId))
+                }
+            })
+            VfButton("Cancel", onCancel, kind = ButtonKind.GHOST)
+        }
+    }
+}
+
+@Composable
+internal fun LabeledControl(label: String, content: @Composable () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(VfSpace.xs)) {
+        Text(label, style = Vf.type.label, color = Vf.colors.textMuted)
+        content()
     }
 }
 
 private val KIND_OPTIONS = listOf("task", "note", "reminder")
 private val AREA_OPTIONS = listOf("work", "health", "money", "home", "learning", "social", "personal")
-
-@Composable
-private fun ChipRow(label: String, values: List<Int>, selected: Int?, onPick: (Int) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("$label:", style = MaterialTheme.typography.labelMedium)
-        for (v in values) {
-            if (v == selected) {
-                Button(onClick = { onPick(v) }) { Text("$v") }
-            } else {
-                OutlinedButton(onClick = { onPick(v) }) { Text("$v") }
-            }
-        }
-    }
-}

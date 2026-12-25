@@ -45,6 +45,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * `vault` real EmbeddingGemma indexing + hybrid retrieval eval + Reflex calibration (Slice 9a, VaultSelfTest.kt;
  * `--with-chat` also loads the chat model to measure VRAM side by side) ·
  * `night` real Night Mind run + backup + restore drill (Slice 9b, NightSelfTest.kt) ·
+ * `ui` off-screen render of every Desk screen (light + dark, synthetic data; UiSelfTest.kt) ·
  * `voice` routing + real SAPI TTS + pinned whisper files; with files: SAPI→WAV→whisper latency/RTF + voice E2E (Slice 10) ·
  * `sync` real two-process Desk<->Desk sync over Noise/TCP on 127.0.0.1 (Slice 7b, sync/SyncSelfTest.kt) ·
  * `security` H1: dev-passphrase DB → DPAPI-wrapped raw key rekey, open timings, lock state machine (SecuritySelfTest.kt) ·
@@ -53,6 +54,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 internal object DeskSelfTest {
     fun run(args: Array<String>): Int {
+        if (args.indexOf("--phase").let { it >= 0 && args.getOrNull(it + 1) == "ui" }) return UiSelfTest.run(args) // UI redesign
         val profileDir = DeskProfile.resolve(args)
         val phaseIdx = args.indexOf("--phase")
         val phase = if (phaseIdx >= 0 && phaseIdx + 1 < args.size) {

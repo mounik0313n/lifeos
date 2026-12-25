@@ -1,24 +1,31 @@
 package com.vaultflow.shared.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.draw.clip
+import com.vaultflow.shared.ui.kit.Banner
+import com.vaultflow.shared.ui.kit.ButtonKind
+import com.vaultflow.shared.ui.kit.Tone
+import com.vaultflow.shared.ui.kit.VfButton
+import com.vaultflow.shared.ui.kit.VfCard
+import com.vaultflow.shared.ui.kit.VfChip
+import com.vaultflow.shared.ui.kit.VfDivider
+import com.vaultflow.shared.ui.kit.VfSurface
+import com.vaultflow.shared.ui.kit.VfTextField
+import com.vaultflow.shared.ui.theme.Vf
+import com.vaultflow.shared.ui.theme.VfIcons
+import com.vaultflow.shared.ui.theme.VfRadius
+import com.vaultflow.shared.ui.theme.VfSpace
 import com.vaultflow.shared.brain.PlanParser
 import com.vaultflow.shared.brain.PlannerPromptSet
 import com.vaultflow.shared.brain.selfupdate.BrainComponent
@@ -179,52 +186,71 @@ object BrainUpdatesReadModel {
 
 @Composable
 fun BrainUpdatesSection(s: BrainUpdatesUiState, onIntent: (VaultFlowIntent) -> Unit) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Brain / Updates", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                Button(enabled = !s.running, onClick = { onIntent(UpdatesIntent.RunGatesNow) }) {
-                    Text(if (s.running) "Running…" else "Run eval gates now")
-                }
-                Spacer(Modifier.width(4.dp))
-                TextButton(enabled = !s.running, onClick = { onIntent(UpdatesIntent.JudgeNow) }) { Text("Judge") }
-                TextButton(onClick = { onIntent(UpdatesIntent.StartPromptEdit) }) { Text("Edit prompt") }
+    val c = Vf.colors
+    VfCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Brain updates", style = Vf.type.title, color = c.text)
+                Text("Prompts, few-shots, Reflex heads and model files pass eval gates before they go live.", style = Vf.type.caption, color = c.textFaint)
             }
-            s.message?.let { m ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(m, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { onIntent(UpdatesIntent.DismissMessage) }) { Text("OK") }
-                }
+            VfButton("Judge", { onIntent(UpdatesIntent.JudgeNow) }, kind = ButtonKind.GHOST, enabled = !s.running, compact = true)
+            VfButton("Edit prompt", { onIntent(UpdatesIntent.StartPromptEdit) }, kind = ButtonKind.GHOST, icon = VfIcons.Edit, compact = true)
+            Spacer(Modifier.width(VfSpace.xs))
+            VfButton(
+                if (s.running) "Running\u2026" else "Run eval gates now",
+                { onIntent(UpdatesIntent.RunGatesNow) },
+                kind = ButtonKind.AI,
+                icon = VfIcons.Shield,
+                enabled = !s.running,
+                compact = true,
+            )
+        }
+        s.message?.let { m ->
+            Banner(m, tone = Tone.INFO, modifier = Modifier.padding(top = VfSpace.s)) {
+                VfButton("OK", { onIntent(UpdatesIntent.DismissMessage) }, kind = ButtonKind.GHOST, compact = true)
             }
-            if (s.editingPrompt) {
-                OutlinedTextField(
+        }
+        if (s.editingPrompt) {
+            Column(Modifier.padding(top = VfSpace.m), verticalArrangement = Arrangement.spacedBy(VfSpace.s)) {
+                VfTextField(
                     value = s.promptDraft,
                     onValueChange = { onIntent(UpdatesIntent.PromptDraftChanged(it)) },
-                    label = { Text("Planner instructions (tools are always added by code)") },
+                    placeholder = "Planner instructions",
+                    label = "Planner instructions (tools are always added by code)",
+                    singleLine = false,
+                    textStyle = Vf.type.mono,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Row {
-                    Button(onClick = { onIntent(UpdatesIntent.ProposePrompt) }) { Text("Propose as candidate") }
-                    TextButton(onClick = { onIntent(UpdatesIntent.CancelPromptEdit) }) { Text("Cancel") }
+                Row(horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
+                    VfButton("Propose as candidate", { onIntent(UpdatesIntent.ProposePrompt) }, kind = ButtonKind.PRIMARY, compact = true)
+                    VfButton("Cancel", { onIntent(UpdatesIntent.CancelPromptEdit) }, kind = ButtonKind.GHOST, compact = true)
                 }
             }
-            Text("Active", fontWeight = FontWeight.Medium)
-            for (a in s.active) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    val since = a.sinceMs?.let { " since ${IstFormatter.formatShort(it)}" }.orEmpty()
-                    Text("${a.label}: ${a.tag}$since", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                    if (a.canRollBack) {
-                        TextButton(onClick = { onIntent(UpdatesIntent.RollbackToPrevious(a.component, a.key)) }) { Text("Roll back to previous") }
-                    }
+        }
+        VfDivider(Modifier.padding(vertical = VfSpace.m))
+        Text("ACTIVE", style = Vf.type.overline, color = c.textMuted)
+        for (a in s.active) {
+            Row(Modifier.fillMaxWidth().padding(vertical = VfSpace.xxs), verticalAlignment = Alignment.CenterVertically) {
+                Text(a.label, style = Vf.type.bodySmall, color = c.text, modifier = Modifier.weight(1f))
+                a.sinceMs?.let { Text("since ${IstFormatter.formatShort(it)}", style = Vf.type.caption, color = c.textFaint) }
+                Spacer(Modifier.width(VfSpace.s))
+                VfChip(a.tag, tone = if (a.canRollBack) Tone.AI else Tone.NEUTRAL)
+                if (a.canRollBack) {
+                    VfButton("Roll back", { onIntent(UpdatesIntent.RollbackToPrevious(a.component, a.key)) }, kind = ButtonKind.GHOST, icon = VfIcons.Undo, compact = true)
                 }
             }
-            if (s.pipeline.isNotEmpty()) Text("Candidates", fontWeight = FontWeight.Medium)
-            for (v in s.pipeline) VersionCard(v, onIntent)
-            if (s.history.isNotEmpty()) {
-                Text("Rollback / stage history", fontWeight = FontWeight.Medium)
-                for (h in s.history) {
-                    val color = if (h.to == "rolled_back") Color(0xFFB00020) else Color.Unspecified
-                    Text("${IstFormatter.formatShort(h.atMs)} ${h.tag}: ${h.from} → ${h.to} (${h.reason})", style = MaterialTheme.typography.labelSmall, color = color)
+        }
+        if (s.pipeline.isNotEmpty()) {
+            Text("CANDIDATES", style = Vf.type.overline, color = c.textMuted, modifier = Modifier.padding(top = VfSpace.m, bottom = VfSpace.xs))
+            Column(verticalArrangement = Arrangement.spacedBy(VfSpace.s)) { for (v in s.pipeline) VersionCard(v, onIntent) }
+        }
+        if (s.history.isNotEmpty()) {
+            Text("STAGE HISTORY", style = Vf.type.overline, color = c.textMuted, modifier = Modifier.padding(top = VfSpace.m, bottom = VfSpace.xs))
+            for (h in s.history) {
+                Row(Modifier.padding(vertical = VfSpace.xxs), verticalAlignment = Alignment.CenterVertically) {
+                    Text(IstFormatter.formatShort(h.atMs), style = Vf.type.time, color = c.textFaint, modifier = Modifier.width(VfSpace.huge + VfSpace.xxl))
+                    Text("${h.tag}: ${h.from} \u2192 ${h.to}", style = Vf.type.bodySmall, color = if (h.to == "rolled_back") c.danger else c.text)
+                    Text("  ${h.reason}", style = Vf.type.caption, color = c.textFaint)
                 }
             }
         }
@@ -233,24 +259,52 @@ fun BrainUpdatesSection(s: BrainUpdatesUiState, onIntent: (VaultFlowIntent) -> U
 
 @Composable
 private fun VersionCard(v: VersionRowUi, onIntent: (VaultFlowIntent) -> Unit) {
-    Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        Column(modifier = Modifier.padding(8.dp)) {
-            Text("${v.component}/${v.key} ${v.tag} · ${v.stage} · ${v.stageReason}", fontWeight = FontWeight.Medium)
-            Text("reason: ${v.reason} · approval: ${v.approval}", style = MaterialTheme.typography.labelSmall)
-            for (l in v.report) {
-                val c = when {
-                    l.contains(" FAIL") -> Color(0xFFB00020)
-                    l.contains(" PASS") -> Color(0xFF1B5E20)
-                    else -> Color.Unspecified
-                }
-                Text(l, style = MaterialTheme.typography.labelSmall, color = c)
+    val c = Vf.colors
+    val border = when (v.reportPass) {
+        true -> c.success.copy(alpha = 0.4f)
+        false -> c.danger.copy(alpha = 0.4f)
+        null -> c.border
+    }
+    VfSurface(Modifier.fillMaxWidth(), color = c.sunken, borderColor = border) {
+        Column(Modifier.fillMaxWidth().padding(VfSpace.m), verticalArrangement = Arrangement.spacedBy(VfSpace.xxs)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(VfSpace.xs)) {
+                Text("${v.component}/${v.key}", style = Vf.type.bodyStrong, color = c.text)
+                VfChip(v.tag, tone = Tone.AI)
+                VfChip(v.stage, tone = Tone.INFO)
+                VfChip(
+                    v.approval,
+                    tone = if (v.needsApproval) Tone.WARNING else Tone.NEUTRAL,
+                )
+                v.reportPass?.let { VfChip(if (it) "gates pass" else "gates fail", tone = if (it) Tone.SUCCESS else Tone.DANGER, icon = if (it) VfIcons.Check else VfIcons.Warning) }
             }
-            for (d in v.diff) Text(d, style = MaterialTheme.typography.labelSmall)
+            Text("${v.reason} \u00B7 ${v.stageReason}", style = Vf.type.caption, color = c.textFaint)
+            for (l in v.report) {
+                val col = when {
+                    l.contains(" FAIL") -> c.danger
+                    l.contains(" PASS") -> c.success
+                    else -> c.textMuted
+                }
+                Text(l, style = Vf.type.mono, color = col)
+            }
+            if (v.diff.isNotEmpty()) {
+                Column(Modifier.fillMaxWidth().padding(top = VfSpace.xs).clip(VfRadius.s).background(c.surface).padding(VfSpace.s)) {
+                    for (d in v.diff) {
+                        Text(
+                            d,
+                            style = Vf.type.mono,
+                            color = when {
+                                d.startsWith("+") -> c.success
+                                d.startsWith("-") -> c.danger
+                                else -> c.text
+                            },
+                        )
+                    }
+                }
+            }
             if (v.needsApproval) {
-                Row {
-                    Button(onClick = { onIntent(UpdatesIntent.Approve(v.id)) }) { Text("Approve") }
-                    Spacer(Modifier.width(4.dp))
-                    OutlinedButton(onClick = { onIntent(UpdatesIntent.Reject(v.id)) }) { Text("Reject") }
+                Row(Modifier.padding(top = VfSpace.s), horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
+                    VfButton("Approve", { onIntent(UpdatesIntent.Approve(v.id)) }, kind = ButtonKind.PRIMARY, icon = VfIcons.Check, compact = true)
+                    VfButton("Reject", { onIntent(UpdatesIntent.Reject(v.id)) }, kind = ButtonKind.GHOST, icon = VfIcons.Close, compact = true)
                 }
             }
         }

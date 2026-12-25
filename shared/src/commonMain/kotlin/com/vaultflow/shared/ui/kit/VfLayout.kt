@@ -1,0 +1,300 @@
+package com.vaultflow.shared.ui.kit
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import com.vaultflow.shared.ui.theme.Vf
+import com.vaultflow.shared.ui.theme.VfIcons
+import com.vaultflow.shared.ui.theme.VfRadius
+import com.vaultflow.shared.ui.theme.VfSize
+import com.vaultflow.shared.ui.theme.VfSpace
+
+/** One destination in the sidebar. [hint] is the keyboard shortcut label (Ctrl+N is wired for the first nine). */
+data class NavItem(
+    val id: String,
+    val label: String,
+    val icon: ImageVector,
+    val count: Int? = null,
+    val hint: String? = null,
+    /** Items with the same non-null group are drawn under a small group label. */
+    val group: String? = null,
+)
+
+private val DIGIT_KEYS = listOf(Key.One, Key.Two, Key.Three, Key.Four, Key.Five, Key.Six, Key.Seven, Key.Eight, Key.Nine)
+
+/**
+ * App shell. Desk: left sidebar (icons, labels, counts, keyboard hints) + content.
+ * Ctrl/Cmd+1..9 selects the n-th item of [items] + [footer].
+ */
+@Composable
+fun AppScaffold(
+    brand: String,
+    brandCaption: String,
+    items: List<NavItem>,
+    selectedId: String,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    footer: List<NavItem> = emptyList(),
+    statusLine: String? = null,
+    statusOk: Boolean = true,
+    overlay: @Composable () -> Unit = {},
+    content: @Composable () -> Unit,
+) {
+    val c = Vf.colors
+    val all = items + footer
+    Box(
+        modifier
+            .fillMaxSize()
+            .background(c.bg)
+            .onPreviewKeyEvent { e ->
+                if (e.type != KeyEventType.KeyDown || !(e.isCtrlPressed || e.isMetaPressed)) return@onPreviewKeyEvent false
+                val idx = DIGIT_KEYS.indexOf(e.key)
+                if (idx in all.indices) {
+                    onSelect(all[idx].id)
+                    true
+                } else {
+                    false
+                }
+            },
+    ) {
+        Row(Modifier.fillMaxSize()) {
+            Sidebar(brand, brandCaption, items, footer, selectedId, onSelect, statusLine, statusOk)
+            Box(Modifier.width(VfSize.hairline).fillMaxHeight().background(c.border))
+            Box(Modifier.weight(1f).fillMaxHeight()) { content() }
+        }
+        overlay()
+    }
+}
+
+@Composable
+private fun Sidebar(
+    brand: String,
+    caption: String,
+    items: List<NavItem>,
+    footer: List<NavItem>,
+    selectedId: String,
+    onSelect: (String) -> Unit,
+    statusLine: String?,
+    statusOk: Boolean,
+) {
+    val c = Vf.colors
+    Column(
+        Modifier.width(VfSize.sidebar).fillMaxHeight().background(c.chrome).padding(horizontal = VfSpace.m, vertical = VfSpace.l),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = VfSpace.xs, bottom = VfSpace.xl)) {
+            BrandMark()
+            Spacer(Modifier.width(VfSpace.s + VfSpace.xxs))
+            Column {
+                Text(brand, style = Vf.type.title, color = c.text)
+                Text(caption, style = Vf.type.caption, color = c.textFaint)
+            }
+        }
+        var lastGroup: String? = null
+        items.forEachIndexed { i, item ->
+            if (item.group != null && item.group != lastGroup) {
+                Text(
+                    item.group.uppercase(),
+                    style = Vf.type.overline,
+                    color = c.textFaint,
+                    modifier = Modifier.padding(start = VfSpace.s, top = VfSpace.l, bottom = VfSpace.xs),
+                )
+            }
+            lastGroup = item.group
+            SidebarRow(item, item.id == selectedId, item.hint ?: if (i < 9) "Ctrl ${i + 1}" else null) { onSelect(item.id) }
+        }
+        Spacer(Modifier.weight(1f))
+        footer.forEachIndexed { i, item ->
+            val n = items.size + i
+            SidebarRow(item, item.id == selectedId, item.hint ?: if (n < 9) "Ctrl ${n + 1}" else null) { onSelect(item.id) }
+        }
+        if (statusLine != null) {
+            Row(
+                Modifier.padding(start = VfSpace.s, top = VfSpace.m),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(VfSize.dot).clip(VfRadius.pill).background(if (statusOk) c.success else c.warning))
+                Spacer(Modifier.width(VfSpace.s))
+                Text(statusLine, style = Vf.type.caption, color = c.textFaint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+/** Logo: accent tile with the vault glyph. */
+@Composable
+fun BrandMark(modifier: Modifier = Modifier) {
+    val c = Vf.colors
+    Box(
+        modifier.size(VfSize.avatar).clip(VfRadius.m).background(Brush.linearGradient(listOf(c.accent, c.ai))),
+        contentAlignment = Alignment.Center,
+    ) { Icon(VfIcons.Vault, contentDescription = null, tint = Color.White, modifier = Modifier.size(VfSize.iconS)) }
+}
+
+@Composable
+private fun SidebarRow(item: NavItem, selected: Boolean, hint: String?, onClick: () -> Unit) {
+    val c = Vf.colors
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val shape = VfRadius.m
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = VfSize.control)
+            .vfFocusRing(shape)
+            .clip(shape)
+            .background(
+                when {
+                    selected -> c.surface
+                    hovered -> c.hover
+                    else -> Color.Transparent
+                },
+            )
+            .border(VfSize.hairline, if (selected) c.border else Color.Transparent, shape)
+            .hoverable(interaction)
+            .clickable(interactionSource = interaction, indication = null, role = Role.Tab, onClick = onClick)
+            .semantics { this.selected = selected; contentDescription = item.label }
+            .padding(horizontal = VfSpace.s),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(item.icon, contentDescription = null, tint = if (selected) c.accent else c.textMuted, modifier = Modifier.size(VfSize.iconM))
+        Spacer(Modifier.width(VfSpace.s + VfSpace.xxs))
+        // Text starts with the label so harnesses can find "Now", "Inbox", ... by prefix.
+        Text(item.label, style = Vf.type.bodyStrong, color = if (selected) c.text else c.textMuted, modifier = Modifier.weight(1f), maxLines = 1)
+        if (hovered && hint != null) {
+            KeyHint(hint)
+        } else if (item.count != null && item.count > 0) {
+            Text(item.count.toString(), style = Vf.type.time, color = if (selected) c.textMuted else c.textFaint)
+        }
+    }
+}
+
+/** Screen header: title + subtitle on the left, actions on the right. */
+@Composable
+fun VfTopBar(
+    title: String,
+    subtitle: String?,
+    modifier: Modifier = Modifier,
+    actions: @Composable RowScope.() -> Unit = {},
+) {
+    val c = Vf.colors
+    Row(
+        modifier.fillMaxWidth().padding(top = VfSpace.xl, bottom = VfSpace.m),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = Vf.type.display, color = c.text)
+            if (subtitle != null) Text(subtitle, style = Vf.type.bodySmall, color = c.textMuted, modifier = Modifier.padding(top = VfSpace.xxs))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(VfSpace.s), verticalAlignment = Alignment.CenterVertically, content = actions)
+    }
+}
+
+/** Search / command entry pill for the top bar. */
+@Composable
+fun CommandEntry(label: String, hint: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val c = Vf.colors
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val shape = VfRadius.m
+    Row(
+        modifier
+            .heightIn(min = VfSize.control)
+            .vfFocusRing(shape)
+            .clip(shape)
+            .background(if (hovered) c.raised else c.surface)
+            .border(VfSize.hairline, c.border, shape)
+            .hoverable(interaction)
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
+            .padding(horizontal = VfSpace.m),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(VfIcons.Search, contentDescription = null, tint = c.textFaint, modifier = Modifier.size(VfSize.iconS))
+        Spacer(Modifier.width(VfSpace.s))
+        Text(label, style = Vf.type.bodySmall, color = c.textFaint)
+        Spacer(Modifier.width(VfSpace.xxl))
+        KeyHint(hint)
+    }
+}
+
+/** Section title with optional count and trailing action. */
+@Composable
+fun SectionHeader(
+    title: String,
+    modifier: Modifier = Modifier,
+    count: Int? = null,
+    caption: String? = null,
+    action: @Composable RowScope.() -> Unit = {},
+) {
+    val c = Vf.colors
+    Row(modifier.fillMaxWidth().padding(top = VfSpace.l, bottom = VfSpace.s), verticalAlignment = Alignment.CenterVertically) {
+        Text(title.uppercase(), style = Vf.type.overline, color = c.textMuted)
+        if (count != null) {
+            Spacer(Modifier.width(VfSpace.s))
+            Text(count.toString(), style = Vf.type.caption, color = c.textFaint)
+        }
+        if (caption != null) {
+            Spacer(Modifier.width(VfSpace.s))
+            Text(caption, style = Vf.type.caption, color = c.textFaint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        }
+        Spacer(Modifier.weight(1f))
+        Row(horizontalArrangement = Arrangement.spacedBy(VfSpace.xs), verticalAlignment = Alignment.CenterVertically, content = action)
+    }
+}
+
+/** Card with an optional header row; the standard grouping container. */
+@Composable
+fun VfCard(
+    modifier: Modifier = Modifier,
+    raised: Boolean = false,
+    padding: androidx.compose.ui.unit.Dp = VfSpace.l,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    VfSurface(modifier.fillMaxWidth(), raised = raised) {
+        Column(Modifier.fillMaxWidth().padding(padding), content = content)
+    }
+}
+
+/** Vertical gap helper using the spacing scale. */
+@Composable
+fun Gap(size: androidx.compose.ui.unit.Dp) = Spacer(Modifier.height(size))

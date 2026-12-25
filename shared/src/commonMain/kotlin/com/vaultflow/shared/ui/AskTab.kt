@@ -1,184 +1,285 @@
 package com.vaultflow.shared.ui
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.draw.clip
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import com.vaultflow.shared.ui.theme.LocalVfNowMs
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.vaultflow.shared.brain.llm.BrainStatus
 import com.vaultflow.shared.brain.llm.ServerStatus
+import com.vaultflow.shared.ui.kit.Banner
+import com.vaultflow.shared.ui.kit.ButtonKind
+import com.vaultflow.shared.ui.kit.ChatBubble
+import com.vaultflow.shared.ui.kit.DiffBlock
+import com.vaultflow.shared.ui.kit.EmptyArt
+import com.vaultflow.shared.ui.kit.EmptyState
+import com.vaultflow.shared.ui.kit.SectionHeader
+import com.vaultflow.shared.ui.kit.Skeleton
+import com.vaultflow.shared.ui.kit.Tone
+import com.vaultflow.shared.ui.kit.VfButton
+import com.vaultflow.shared.ui.kit.VfCard
+import com.vaultflow.shared.ui.kit.VfChip
+import com.vaultflow.shared.ui.kit.VfSurface
+import com.vaultflow.shared.ui.kit.VfTextField
+import com.vaultflow.shared.ui.kit.tone
+import com.vaultflow.shared.ui.theme.Vf
+import com.vaultflow.shared.ui.theme.VfIcons
+import com.vaultflow.shared.ui.theme.VfMotion
+import com.vaultflow.shared.ui.theme.VfRadius
+import com.vaultflow.shared.ui.theme.VfSize
+import com.vaultflow.shared.ui.theme.VfSpace
 
-/** Ask / Agent Console (Slice 8c): brain status, request box, last run, approvals, history. */
+/**
+ * Ask / Agent Console (Slice 8c) as a chat: companion reply bubbles with a compact plan trace,
+ * approval cards with a before/after diff, history, and a composer pinned at the bottom.
+ * The right rail shows brain status. Emits intents only.
+ */
 @Composable
 fun AskTab(state: AskUiState, onIntent: (VaultFlowIntent) -> Unit, updates: BrainUpdatesUiState? = null) {
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxSize()) {
-        state.brain?.let { b -> item(key = "brain") { BrainSection(b, onIntent) } }
-        updates?.let { u -> item(key = "updates") { BrainUpdatesSection(u, onIntent) } } // Slice 9c
-        item(key = "ask") { AskBox(state, onIntent) }
-        state.message?.let { m ->
-            item(key = "msg") {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(m, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                    state.lastApprovalSagaId?.let { saga ->
-                        TextButton(onClick = { onIntent(AskIntent.UndoSaga(saga)) }) { Text("Undo approval") }
+    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(VfSpace.xxl)) {
+        Column(Modifier.weight(1f).fillMaxHeight()) {
+            LazyColumn(
+                Modifier.weight(1f).fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(VfSpace.m),
+                contentPadding = PaddingValues(bottom = VfSpace.xxl),
+            ) {
+                state.message?.let { m ->
+                    item(key = "msg") {
+                        Banner(m, tone = Tone.INFO) {
+                            state.lastApprovalSagaId?.let { saga ->
+                                VfButton("Undo approval", { onIntent(AskIntent.UndoSaga(saga)) }, icon = VfIcons.Undo, compact = true)
+                            }
+                            VfButton("OK", { onIntent(AskIntent.DismissMessage) }, kind = ButtonKind.GHOST, compact = true)
+                        }
                     }
-                    TextButton(onClick = { onIntent(AskIntent.DismissMessage) }) { Text("OK") }
                 }
+                val last = state.last
+                if (last == null && state.approvals.isEmpty() && state.history.isEmpty() && !state.running) {
+                    item(key = "empty") {
+                        EmptyState(EmptyArt.CHAT, "Ask your companion", "Plans run on this device. Anything that changes your data waits for your approval.")
+                    }
+                }
+                if (last != null) item(key = "last") { CompanionTurn(last, onIntent) }
+                if (state.running) item(key = "thinking") { Thinking() }
+                state.question?.let { q -> item(key = "question") { AskQuestionCard(q, state.questionAnswer, state.running, onIntent) } } // Slice 8d
+                if (state.approvals.isNotEmpty()) {
+                    item(key = "appr-h") { SectionHeader("Needs your approval", count = state.approvals.size) }
+                    items(state.approvals, key = { "appr-" + it.actionId }) { card -> ApprovalCard(card, state, onIntent) }
+                }
+                if (state.history.isNotEmpty()) {
+                    item(key = "hist-h") { SectionHeader("Earlier runs", count = state.history.size) }
+                    items(state.history, key = { "run-" + it.runId }) { run -> RunRow(run, state.expandedRunId == run.runId, onIntent) }
+                }
+                // Slice 9c: Brain / Updates (active versions, candidates + eval report, approve / reject, gates, rollback).
+                updates?.let { u -> item(key = "updates") { BrainUpdatesSection(u, onIntent) } }
             }
+            Composer(state, onIntent)
         }
-        state.last?.let { last -> item(key = "last") { LastResult(last, onIntent) } }
-        state.question?.let { q -> item(key = "question") { AskQuestionCard(q, state.questionAnswer, state.running, onIntent) } } // Slice 8d
-        if (state.approvals.isNotEmpty()) {
-            item(key = "appr-h") { Text("Approvals (${state.approvals.size})", fontWeight = FontWeight.Bold) }
-            items(state.approvals, key = { "appr-" + it.actionId }) { card -> ApprovalCard(card, state, onIntent) }
-        }
-        if (state.history.isNotEmpty()) {
-            item(key = "hist-h") { Text("History", fontWeight = FontWeight.Bold) }
-            items(state.history, key = { "run-" + it.runId }) { run -> RunRow(run, state.expandedRunId == run.runId, onIntent) }
-        }
-    }
-}
-
-@Composable
-private fun BrainSection(b: BrainStatus, onIntent: (VaultFlowIntent) -> Unit) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Brain: ${b.modelId.ifBlank { "local model" }}", fontWeight = FontWeight.Medium)
-                val lat = b.lastLatencyMs?.let { " · last ${it} ms" }.orEmpty()
-                val tps = b.lastTokensPerSecond?.let { " · ${(it * 10).toInt() / 10.0} tok/s" }.orEmpty()
+        Column(Modifier.width(VfSize.inspector).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(VfSpace.l)) {
+            state.brain?.let { BrainCard(it, onIntent) }
+            VfCard {
+                Text("How Ask works", style = Vf.type.bodyStrong, color = Vf.colors.text)
                 Text(
-                    "model ${b.model.name.lowercase()} · server ${b.server.name.lowercase()}" +
-                        (if (b.attached) " (attached)" else "") + lat + tps,
-                    style = MaterialTheme.typography.labelSmall,
+                    "The planner sees only what you wrote. Notifications, OCR and notes go through a quarantined reader. Creates are auto-committed and undoable; edits and deletes always ask.",
+                    style = Vf.type.bodySmall,
+                    color = Vf.colors.textMuted,
+                    modifier = Modifier.padding(top = VfSpace.xs),
                 )
-                b.detail?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
             }
-            if (b.server == ServerStatus.READY || b.server == ServerStatus.STARTING) {
-                OutlinedButton(onClick = { onIntent(AskIntent.BrainStop) }) { Text("Stop") }
-            } else {
-                Button(onClick = { onIntent(AskIntent.BrainStart) }) { Text("Start") }
-            }
-            Spacer(Modifier.width(4.dp))
-            TextButton(onClick = { onIntent(AskIntent.BrainRefresh) }) { Text("Verify") }
         }
     }
 }
 
 @Composable
-private fun AskBox(state: AskUiState, onIntent: (VaultFlowIntent) -> Unit) {
-    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        OutlinedTextField(
-            value = state.input,
-            onValueChange = { onIntent(AskIntent.InputChanged(it)) },
-            placeholder = { Text("Ask (e.g. remind me tomorrow 5pm to call the bank)") },
-            singleLine = true,
-            modifier = Modifier.weight(1f),
-        )
-        Spacer(Modifier.width(8.dp))
-        Button(enabled = !state.running && state.input.isNotBlank(), onClick = { onIntent(AskIntent.Submit) }) {
-            Text(if (state.running) "Thinking…" else "Ask")
+private fun Composer(state: AskUiState, onIntent: (VaultFlowIntent) -> Unit) {
+    val canSend = !state.running && state.input.isNotBlank()
+    VfTextField(
+        value = state.input,
+        onValueChange = { onIntent(AskIntent.InputChanged(it)) },
+        placeholder = "Ask (e.g. remind me tomorrow 5pm to call the bank)",
+        leadingIcon = VfIcons.Sparkle,
+        large = true,
+        onSubmit = { if (canSend) onIntent(AskIntent.Submit) },
+        modifier = Modifier.fillMaxWidth().padding(top = VfSpace.m, bottom = VfSpace.l),
+    ) {
+        VfButton(if (state.running) "Thinking…" else "Ask", { onIntent(AskIntent.Submit) }, kind = ButtonKind.AI, enabled = canSend, compact = true)
+    }
+}
+
+@Composable
+private fun Thinking() {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(VfSize.avatar).clip(VfRadius.pill).background(Vf.colors.aiSoft), contentAlignment = Alignment.Center) {
+            Icon(VfIcons.Sparkle, "Thinking", tint = Vf.colors.ai, modifier = Modifier.size(VfSize.iconS))
+        }
+        Spacer(Modifier.width(VfSpace.s + VfSpace.xxs))
+        Column(Modifier.width(VfSize.inspector), verticalArrangement = Arrangement.spacedBy(VfSpace.s)) {
+            Skeleton(height = 10.dp)
+            Skeleton(width = VfSize.inspector / 2, height = 10.dp)
         }
     }
 }
 
 @Composable
-private fun LastResult(last: AskResultUi, onIntent: (VaultFlowIntent) -> Unit) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(10.dp)) {
-            last.reply?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
-            AskFacts(last.facts) // Slice 8d
-            if (last.draftIds.isNotEmpty()) Text("Draft plan ready: accept it in the Plan tab.", style = MaterialTheme.typography.bodySmall)
-            Text("${last.outcome} · ${last.latencyMs} ms", style = MaterialTheme.typography.labelSmall)
-            for (s in last.steps) StepLine(s)
-            if (last.canUndo) {
-                TextButton(onClick = { onIntent(AskIntent.UndoSaga(last.runId)) }) { Text("Undo this run") }
+private fun CompanionTurn(last: AskResultUi, onIntent: (VaultFlowIntent) -> Unit) {
+    val text = last.reply ?: AskMessages.forFailure(last.failure) ?: "Done. Here is what I did."
+    var details by remember(last.runId) { mutableStateOf(false) }
+    ChatBubble(
+        text = text,
+        fromCompanion = true,
+        meta = "Companion \u00B7 ${HumanFormat.outcome(last.outcome)} \u00B7 ${seconds(last.latencyMs)}",
+        footer = {
+            Column(Modifier.padding(top = VfSpace.m), verticalArrangement = Arrangement.spacedBy(VfSpace.xs)) {
+                AskFacts(last.facts) // Slice 8d
+                if (last.draftIds.isNotEmpty()) Text("Draft plan ready: accept it in the Plan tab.", style = Vf.type.bodySmall, color = Vf.colors.ai)
+                for (s in last.steps) StepLine(s)
+                Row(Modifier.padding(top = VfSpace.xs), verticalAlignment = Alignment.CenterVertically) {
+                    if (last.canUndo) VfButton("Undo this run", { onIntent(AskIntent.UndoSaga(last.runId)) }, icon = VfIcons.Undo, compact = true)
+                    Spacer(Modifier.weight(1f))
+                    DetailsToggle(details) { details = !details }
+                }
+                if (details) TechTrace(last.steps, listOfNotNull(last.failure?.let { "failure $it" }, "outcome ${last.outcome}", "run ${last.runId}"))
             }
-        }
-    }
+        },
+    )
 }
 
+private fun seconds(ms: Long): String = if (ms < 1000) "$ms ms" else "${ms / 1000}.${(ms % 1000) / 100} s"
+
+private fun stepTone(outcome: String): Tone = when {
+    outcome.startsWith("auto") -> Tone.SUCCESS
+    outcome.startsWith("queued") -> Tone.WARNING
+    outcome.startsWith("denied") || outcome.startsWith("rejected") || outcome.contains("failed") -> Tone.DANGER
+    else -> Tone.NEUTRAL
+}
+
+/** One plain-language line per step: "Set a reminder · done". Technical detail lives in [TechTrace]. */
 @Composable
 private fun StepLine(s: AskStepUi) {
-    val reason = if (s.note.isNotBlank()) " — ${s.note}" else ""
-    Text(
-        "${s.stepId} ${s.tool}: ${s.outcome} [${s.risk}]$reason",
-        style = MaterialTheme.typography.labelMedium,
-    )
-    if (s.argShape.isNotBlank() || s.sources.isNotEmpty()) {
-        Text(
-            "   args ${s.argShape.ifBlank { "-" }} · sources ${s.sources.joinToString(",").ifBlank { "-" }}",
-            style = MaterialTheme.typography.labelSmall,
+    val c = Vf.colors
+    val tone = stepTone(s.outcome)
+    val t = c.tone(tone)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+            when (tone) {
+                Tone.SUCCESS -> VfIcons.Check
+                Tone.WARNING -> VfIcons.Clock
+                Tone.DANGER -> VfIcons.Warning
+                else -> VfIcons.Search
+            },
+            contentDescription = null,
+            tint = if (tone == Tone.NEUTRAL) c.textFaint else t.fg,
+            modifier = Modifier.size(VfSize.iconS),
         )
+        Spacer(Modifier.width(VfSpace.s))
+        Text(HumanFormat.tool(s.tool), style = Vf.type.bodySmall, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(" \u00B7 ${HumanFormat.outcome(s.outcome)}", style = Vf.type.bodySmall, color = if (tone == Tone.NEUTRAL) c.textMuted else t.fg, modifier = Modifier.weight(1f), maxLines = 1)
+        HumanFormat.source(s.sources)?.let { VfChip(it, tone = Tone.WARNING, icon = VfIcons.Shield) }
     }
 }
 
-private fun riskColor(risk: String): Color = when (risk) {
-    "LOW" -> Color(0xFF2E7D32)
-    "MEDIUM" -> Color(0xFFF9A825)
-    "HIGH" -> Color(0xFFE65100)
-    else -> Color(0xFFB71C1C)
+@Composable
+private fun DetailsToggle(open: Boolean, onToggle: () -> Unit) {
+    VfButton(if (open) "Hide details" else "Details", onToggle, kind = ButtonKind.GHOST, icon = if (open) VfIcons.ChevronDown else VfIcons.ChevronRight, compact = true)
+}
+
+/** Developer trace (step ids, tool names, argument shapes, provenance, risk): only behind "Details". */
+@Composable
+private fun TechTrace(steps: List<AskStepUi>, extra: List<String> = emptyList()) {
+    val c = Vf.colors
+    Column(Modifier.fillMaxWidth().clip(VfRadius.m).background(c.sunken).padding(VfSpace.s)) {
+        for (s in steps) {
+            Text(
+                listOfNotNull(
+                    "${s.stepId} ${s.tool}",
+                    s.outcome,
+                    s.risk.lowercase(),
+                    s.argShape.takeIf { it.isNotBlank() },
+                    s.sources.takeIf { it.isNotEmpty() }?.joinToString(","),
+                    s.note.takeIf { it.isNotBlank() },
+                ).joinToString(" \u00B7 "),
+                style = Vf.type.mono,
+                color = c.textMuted,
+            )
+        }
+        for (e in extra) Text(e, style = Vf.type.mono, color = c.textFaint)
+    }
+}
+private fun riskTone(risk: String): Tone = when (risk) {
+    "LOW", "READ", "CREATE" -> Tone.SUCCESS
+    "MEDIUM", "MUTATE" -> Tone.WARNING
+    else -> Tone.DANGER
 }
 
 @Composable
 private fun ApprovalCard(card: ApprovalCardUi, state: AskUiState, onIntent: (VaultFlowIntent) -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = riskColor(card.risk).copy(alpha = 0.12f)),
-    ) {
-        Column(modifier = Modifier.padding(10.dp)) {
-            Text("${card.tool} · risk ${card.risk}", color = riskColor(card.risk), fontWeight = FontWeight.Bold)
+    val c = Vf.colors
+    val t = c.tone(riskTone(card.risk))
+    val nowMs = LocalVfNowMs.current
+    VfSurface(Modifier.fillMaxWidth().animateContentSize(VfMotion.expand), raised = true, borderColor = t.fg.copy(alpha = 0.35f)) {
+        Column(Modifier.fillMaxWidth().padding(VfSpace.l)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(VfIcons.Shield, null, tint = t.fg, modifier = Modifier.size(VfSize.iconM))
+                Spacer(Modifier.width(VfSpace.s))
+                Text(HumanFormat.tool(card.tool), style = Vf.type.bodyStrong, color = c.text, modifier = Modifier.weight(1f))
+                VfChip("Risk ${card.risk.lowercase()}", tone = riskTone(card.risk))
+                Spacer(Modifier.width(VfSpace.xs))
+                VfChip("Expires ${HumanFormat.due(card.expiresAt, LocalVfNowMs.current)}", icon = VfIcons.Clock)
+            }
             Text(
-                "Why: step ${card.planStep}${if (card.why.isNotBlank()) " — ${card.why}" else ""} · sources ${card.sources.joinToString(",")}",
-                style = MaterialTheme.typography.labelSmall,
+                listOfNotNull(card.why.takeIf { it.isNotBlank() }?.replaceFirstChar { it.uppercase() }, HumanFormat.source(card.sources)).joinToString(" · ")
+                    .ifEmpty { "You asked for this change" },
+                style = Vf.type.caption,
+                color = c.textMuted,
+                modifier = Modifier.padding(top = VfSpace.xs, bottom = VfSpace.m),
             )
-            Spacer(Modifier.height(4.dp))
-            Text("Before: " + card.before.joinToString("; ").ifBlank { "-" }, style = MaterialTheme.typography.bodySmall)
-            Text("After:  " + card.after.joinToString("; ").ifBlank { "-" }, style = MaterialTheme.typography.bodySmall)
-            card.previewError?.let { Text("Cannot apply as-is: $it", color = MaterialTheme.colorScheme.error) }
-            Text("Expires ${IstFormatter.formatShort(card.expiresAt)}", style = MaterialTheme.typography.labelSmall)
+            DiffBlock(card.before.map { HumanFormat.diffLine(it, nowMs) }, card.after.map { HumanFormat.diffLine(it, nowMs) })
+            card.previewError?.let {
+                Banner("Cannot apply as-is: $it", tone = Tone.DANGER, modifier = Modifier.padding(top = VfSpace.s))
+            }
             if (state.editingActionId == card.actionId) {
-                for ((k, v) in state.editDraft) {
-                    OutlinedTextField(
-                        value = v,
-                        onValueChange = { onIntent(AskIntent.EditArg(k, it)) },
-                        label = { Text(k) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                Row {
-                    Button(onClick = { onIntent(AskIntent.SaveEdit) }) { Text("Save & approve") }
-                    TextButton(onClick = { onIntent(AskIntent.CancelEdit) }) { Text("Cancel") }
+                Column(Modifier.padding(top = VfSpace.m), verticalArrangement = Arrangement.spacedBy(VfSpace.s)) {
+                    for ((k, v) in state.editDraft) {
+                        VfTextField(value = v, onValueChange = { onIntent(AskIntent.EditArg(k, it)) }, placeholder = "", label = k, modifier = Modifier.fillMaxWidth())
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
+                        VfButton("Save & approve", { onIntent(AskIntent.SaveEdit) }, kind = ButtonKind.PRIMARY, icon = VfIcons.Check)
+                        VfButton("Cancel", { onIntent(AskIntent.CancelEdit) }, kind = ButtonKind.GHOST)
+                    }
                 }
             } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Button(enabled = card.previewError == null, onClick = { onIntent(AskIntent.Approve(card.actionId)) }) { Text("Approve") }
-                    OutlinedButton(onClick = { onIntent(AskIntent.StartEdit(card.actionId)) }) { Text("Edit") }
-                    TextButton(onClick = { onIntent(AskIntent.Reject(card.actionId)) }) { Text("Reject") }
+                Row(Modifier.padding(top = VfSpace.m), horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
+                    VfButton("Approve", { onIntent(AskIntent.Approve(card.actionId)) }, kind = ButtonKind.PRIMARY, icon = VfIcons.Check, enabled = card.previewError == null)
+                    VfButton("Edit", { onIntent(AskIntent.StartEdit(card.actionId)) }, icon = VfIcons.Edit)
+                    VfButton("Reject", { onIntent(AskIntent.Reject(card.actionId)) }, kind = ButtonKind.GHOST, icon = VfIcons.Close)
                     if (state.approvals.count { it.runId == card.runId } > 1) {
-                        TextButton(onClick = { onIntent(AskIntent.ApproveRun(card.runId)) }) { Text("Approve all in run") }
+                        Spacer(Modifier.weight(1f))
+                        VfButton("Approve all in run", { onIntent(AskIntent.ApproveRun(card.runId)) }, kind = ButtonKind.GHOST)
                     }
                 }
             }
@@ -188,18 +289,63 @@ private fun ApprovalCard(card: ApprovalCardUi, state: AskUiState, onIntent: (Vau
 
 @Composable
 private fun RunRow(run: AskRunUi, expanded: Boolean, onIntent: (VaultFlowIntent) -> Unit) {
-    Card(modifier = Modifier.fillMaxWidth().clickable { onIntent(AskIntent.ToggleRun(run.runId)) }) {
-        Column(modifier = Modifier.padding(8.dp)) {
-            Text(
-                "${IstFormatter.formatShort(run.at)} · ${run.outcome} · ${run.steps.size} step(s) · ${run.latencyMs} ms · ${run.model}",
-                style = MaterialTheme.typography.labelMedium,
-            )
+    val c = Vf.colors
+    VfSurface(Modifier.fillMaxWidth().animateContentSize(VfMotion.expand)) {
+        Column(Modifier.fillMaxWidth().clickable { onIntent(AskIntent.ToggleRun(run.runId)) }.padding(horizontal = VfSpace.l, vertical = VfSpace.m)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(if (expanded) VfIcons.ChevronDown else VfIcons.ChevronRight, null, tint = c.textFaint, modifier = Modifier.size(VfSize.iconS))
+                Spacer(Modifier.width(VfSpace.s))
+                Text(HumanFormat.due(run.at, LocalVfNowMs.current), style = Vf.type.time, color = c.textMuted)
+                Spacer(Modifier.width(VfSpace.m))
+                Text(
+                    run.steps.joinToString(", ") { HumanFormat.tool(it.tool) }.ifEmpty { "No actions" },
+                    style = Vf.type.bodySmall,
+                    color = c.text,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.width(VfSpace.s))
+                VfChip(HumanFormat.outcome(run.outcome), tone = stepTone(run.outcome))
+            }
             if (expanded) {
-                for (s in run.steps) StepLine(s)
-                if (run.canUndo) {
-                    TextButton(onClick = { onIntent(AskIntent.UndoSaga(run.runId)) }) { Text("Undo run") }
+                Column(Modifier.padding(top = VfSpace.s), verticalArrangement = Arrangement.spacedBy(VfSpace.xs)) {
+                    for (s in run.steps) StepLine(s)
+                    if (run.canUndo) Row { VfButton("Undo run", { onIntent(AskIntent.UndoSaga(run.runId)) }, icon = VfIcons.Undo, compact = true) }
+                    TechTrace(run.steps, listOf("${seconds(run.latencyMs)} · ${run.model}"))
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun BrainCard(b: BrainStatus, onIntent: (VaultFlowIntent) -> Unit) {
+    val c = Vf.colors
+    val ready = b.server == ServerStatus.READY
+    VfCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(VfSize.dot + VfSpace.xxs).clip(VfRadius.pill).background(if (ready) c.success else if (b.server == ServerStatus.STARTING) c.warning else c.textFaint))
+            Spacer(Modifier.width(VfSpace.s))
+            Text("Brain", style = Vf.type.bodyStrong, color = c.text, modifier = Modifier.weight(1f))
+            VfChip(b.server.name.lowercase(), tone = if (ready) Tone.SUCCESS else Tone.NEUTRAL)
+        }
+        Text(b.modelId.ifBlank { "local model" }, style = Vf.type.mono, color = c.textMuted, modifier = Modifier.padding(top = VfSpace.s))
+        val stats = listOfNotNull(
+            "model ${b.model.name.lowercase()}",
+            "attached".takeIf { b.attached },
+            b.lastLatencyMs?.let { "last $it ms" },
+            b.lastTokensPerSecond?.let { "${(it * 10).toInt() / 10.0} tok/s" },
+        ).joinToString(" · ")
+        Text(stats, style = Vf.type.caption, color = c.textFaint, modifier = Modifier.padding(top = VfSpace.xxs))
+        b.detail?.let { Text(it, style = Vf.type.caption, color = c.textFaint, modifier = Modifier.padding(top = VfSpace.xxs)) }
+        Row(Modifier.padding(top = VfSpace.m), horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
+            if (b.server == ServerStatus.READY || b.server == ServerStatus.STARTING) {
+                VfButton("Stop", { onIntent(AskIntent.BrainStop) }, compact = true)
+            } else {
+                VfButton("Start", { onIntent(AskIntent.BrainStart) }, kind = ButtonKind.AI, icon = VfIcons.Play, compact = true)
+            }
+            VfButton("Verify", { onIntent(AskIntent.BrainRefresh) }, kind = ButtonKind.GHOST, icon = VfIcons.Refresh, compact = true)
         }
     }
 }

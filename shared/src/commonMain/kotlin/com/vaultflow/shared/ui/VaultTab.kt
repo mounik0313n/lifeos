@@ -2,94 +2,124 @@ package com.vaultflow.shared.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Card
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
+import com.vaultflow.shared.ui.kit.Banner
+import com.vaultflow.shared.ui.kit.ButtonKind
+import com.vaultflow.shared.ui.kit.EmptyArt
+import com.vaultflow.shared.ui.kit.EmptyState
+import com.vaultflow.shared.ui.kit.SectionHeader
+import com.vaultflow.shared.ui.kit.SkeletonRows
+import com.vaultflow.shared.ui.kit.Tone
+import com.vaultflow.shared.ui.kit.VfButton
+import com.vaultflow.shared.ui.kit.VfChip
+import com.vaultflow.shared.ui.kit.VfSurface
+import com.vaultflow.shared.ui.kit.VfTextField
+import com.vaultflow.shared.ui.kit.readableWidth
+import com.vaultflow.shared.ui.theme.Vf
+import com.vaultflow.shared.ui.theme.VfIcons
+import com.vaultflow.shared.ui.theme.VfSpace
 
 /**
- * Slice 9a Vault tab: hybrid search (keyword + semantic + linked), recent items when the box is empty,
- * Reflex ClarifyCards (one question, 2–3 options). Opening a result uses the shared [TaskItemCard] editor.
+ * Slice 9a Vault tab: hybrid search (keyword + semantic + linked) with result snippets and source
+ * chips, recent items when the box is empty, and Reflex ClarifyCards (one question, 2–3 options).
+ * Opening a result uses the shared [TaskItemCard] editor.
  */
 @Composable
 fun VaultTab(vault: VaultUiState, projects: List<ProjectUiModel>, onIntent: (VaultFlowIntent) -> Unit) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        OutlinedTextField(
+    Column(Modifier.readableWidth().fillMaxSize()) {
+        VfTextField(
             value = vault.query,
             onValueChange = { onIntent(VaultIntent.QueryChanged(it)) },
-            label = { Text("Search your vault") },
-            singleLine = true,
+            placeholder = "Search your vault — tasks, notes, people, projects",
+            leadingIcon = VfIcons.Search,
+            large = true,
             modifier = Modifier.fillMaxWidth(),
         )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(vault.semanticStatus, style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
-            TextButton(onClick = { onIntent(VaultIntent.RetrainReflex) }) { Text("Retrain Reflex") }
+        Row(
+            Modifier.fillMaxWidth().padding(top = VfSpace.s),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(VfSpace.xs + VfSpace.xxs),
+        ) {
+            VfChip(if (vault.semanticOn) "Searching by meaning too" else "Keyword search", tone = if (vault.semanticOn) Tone.AI else Tone.NEUTRAL, icon = VfIcons.Sparkle)
+            Spacer(Modifier.weight(1f))
         }
-        Text(vault.reflexStatus, style = MaterialTheme.typography.labelSmall)
         vault.message?.let { msg ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(msg, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                TextButton(onClick = { onIntent(VaultIntent.DismissVaultMessage) }) { Text("OK") }
+            Banner(msg, tone = Tone.INFO, modifier = Modifier.padding(top = VfSpace.s)) {
+                VfButton("OK", { onIntent(VaultIntent.DismissVaultMessage) }, kind = ButtonKind.GHOST, compact = true)
             }
         }
-        Spacer(Modifier.height(8.dp))
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxSize()) {
-            if (vault.query.isBlank()) {
-                items(vault.clarify, key = { "clarify-" + it.id }) { c -> ClarifyCardView(c, onIntent) }
+        LazyColumn(
+            Modifier.fillMaxSize().padding(top = VfSpace.s),
+            verticalArrangement = Arrangement.spacedBy(VfSpace.s),
+            contentPadding = PaddingValues(bottom = VfSpace.huge + VfSpace.huge),
+        ) {
+            if (vault.query.isBlank() && vault.clarify.isNotEmpty()) {
+                item(key = "clarify-h") { SectionHeader("Quick questions", count = vault.clarify.size) }
+                items(vault.clarify, key = { "clarify-" + it.id }) { cl -> ClarifyCardView(cl, onIntent) }
             }
             val rows = if (vault.query.isBlank()) vault.recent else vault.results
-            if (vault.query.isBlank() && rows.isNotEmpty()) {
-                item(key = "recent-header") { Text("Recent", style = MaterialTheme.typography.titleSmall) }
+            if (rows.isNotEmpty()) {
+                item(key = "rows-h") { SectionHeader(if (vault.query.isBlank()) "Recent" else "Results", count = rows.size) }
             }
             if (vault.searching && vault.results.isEmpty()) {
-                item(key = "searching") { Text("Searching…", style = MaterialTheme.typography.bodySmall) }
+                item(key = "searching") { SkeletonRows(3) }
+            } else if (vault.query.isNotBlank() && rows.isEmpty()) {
+                item(key = "none") { EmptyState(EmptyArt.SEARCH, VaultMessages.NO_RESULTS, "Try fewer words, or a person or project name.") }
+            } else if (vault.query.isBlank() && rows.isEmpty() && vault.clarify.isEmpty()) {
+                item(key = "blank") { EmptyState(EmptyArt.SEARCH, "Search everything you've captured", "Keyword, meaning and links between items, all on this device.") }
             }
             items(rows, key = { "r-" + it.item.id }) { r ->
-                Column {
-                    TaskItemCard(r.item, projects, onIntent)
-                    WhyLine(r)
-                }
+                TaskItemCard(
+                    r.item,
+                    projects,
+                    onIntent,
+                    subtitle = r.item.body.takeIf { it.isNotBlank() && it != r.item.title },
+                    extraMeta = { SourceChips(r) },
+                )
             }
         }
     }
 }
 
 @Composable
-private fun WhyLine(r: VaultResultUiModel) {
-    val parts = buildList {
-        r.projectTitle?.let { add("project: $it") }
-        if (r.reasons.isNotEmpty()) add("why: " + r.reasons.joinToString(" + "))
-        r.linkedVia?.let { add("via $it") }
-        if (!r.trusted) add("external source")
+private fun SourceChips(r: VaultResultUiModel) {
+    for (reason in r.reasons) {
+        val (tone, icon) = when (reason) {
+            "semantic" -> Tone.AI to VfIcons.Sparkle
+            "linked" -> Tone.INFO to VfIcons.Link
+            else -> Tone.ACCENT to VfIcons.Search
+        }
+        VfChip(reason, tone = tone, outlined = true, icon = icon)
     }
-    if (parts.isNotEmpty()) {
-        Text(parts.joinToString(" · "), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(start = 12.dp, top = 2.dp))
-    }
+    r.linkedVia?.let { VfChip("via $it", icon = VfIcons.Link) }
 }
 
 @Composable
-private fun ClarifyCardView(c: ClarifyUiModel, onIntent: (VaultFlowIntent) -> Unit) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Text(c.question, style = MaterialTheme.typography.bodyMedium)
-            Text(c.itemTitle, style = MaterialTheme.typography.labelSmall)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                for (o in c.options) OutlinedButton(onClick = { onIntent(VaultIntent.AnswerClarify(c.id, o)) }) { Text(o) }
-                TextButton(onClick = { onIntent(VaultIntent.DismissClarify(c.id)) }) { Text("Skip") }
+private fun ClarifyCardView(cl: ClarifyUiModel, onIntent: (VaultFlowIntent) -> Unit) {
+    val c = Vf.colors
+    VfSurface(Modifier.fillMaxWidth(), borderColor = c.ai.copy(alpha = 0.3f)) {
+        Column(Modifier.fillMaxWidth().padding(VfSpace.l)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                VfChip("Reflex", tone = Tone.AI, icon = VfIcons.Sparkle)
+                Spacer(Modifier.width(VfSpace.s))
+                Text(cl.question, style = Vf.type.bodyStrong, color = c.text)
+            }
+            Text(cl.itemTitle, style = Vf.type.bodySmall, color = c.textMuted, modifier = Modifier.padding(top = VfSpace.xs))
+            Row(Modifier.padding(top = VfSpace.m), horizontalArrangement = Arrangement.spacedBy(VfSpace.s), verticalAlignment = Alignment.CenterVertically) {
+                for (o in cl.options) VfButton(o, { onIntent(VaultIntent.AnswerClarify(cl.id, o)) }, compact = true)
+                VfButton("Skip", { onIntent(VaultIntent.DismissClarify(cl.id)) }, kind = ButtonKind.GHOST, compact = true)
             }
         }
     }
