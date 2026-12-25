@@ -35,7 +35,16 @@ class MainActivity : ComponentActivity() {
                 app.latencyBuffer.record(LatencySample(kind = "SUBMIT_TO_ROW", source = source, itemId = itemId, ms = ms))
                 Log.i(TAG_LAT, "SUBMIT_TO_ROW source=$source item_id=$itemId ms=${"%.1f".format(ms)}")
             },
+            onConnectorsIntent = { connectorPermissions.handle(it) }, // Connectors
         )
+    }
+
+    // Connectors: registers the calendar / Health Connect permission launchers (before STARTED).
+    private val connectorPermissions = ConnectorPermissions(this) { app.connectorHub }
+
+    override fun onResume() {
+        super.onResume()
+        connectorPermissions.onResume() // Connectors: re-check grants after Settings / Health Connect
     }
 
     private val notificationPermissionLauncher =

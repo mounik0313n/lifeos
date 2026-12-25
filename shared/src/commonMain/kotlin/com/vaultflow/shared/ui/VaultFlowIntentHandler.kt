@@ -18,6 +18,8 @@ class VaultFlowIntentHandler(
     private val scope: CoroutineScope,
     private val nanoTime: () -> Long,
     private val onCaptureLatency: (source: String, itemId: String, ms: Double) -> Unit = { _, _, _ -> },
+    /** Connectors: permissions / OS settings / pulls are platform-only (Android hub); a no-op elsewhere. */
+    private val onConnectorsIntent: (ConnectorsIntent) -> Unit = {},
 ) {
     private val askHandler = AskIntentHandler(runtime, scope)
 
@@ -89,6 +91,7 @@ class VaultFlowIntentHandler(
             is UpdatesIntent -> handleUpdatesIntent(runtime, scope, intent) // Slice 9c
             is BrainToolsIntent -> handleBrainToolsIntent(runtime, scope, intent) // Slice 8d
             is GuardianIntent -> handleGuardianIntent(intent) // H2
+            is ConnectorsIntent -> { onConnectorsIntent(intent); null } // Connectors
         }
     }
 

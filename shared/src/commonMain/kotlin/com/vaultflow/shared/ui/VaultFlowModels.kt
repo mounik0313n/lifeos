@@ -140,6 +140,7 @@ data class VaultFlowUiState(
     val deadLetters: List<DeadLetterUi> = emptyList(),
     val quarantine: List<QuarantineUi> = emptyList(),
     val guardian: GuardianUiState = GuardianUiState(),
+    val connectors: ConnectorsUiState = ConnectorsUiState(), // Connectors (calendar, health, usage; Android)
 )
 
 sealed interface VaultFlowIntent {

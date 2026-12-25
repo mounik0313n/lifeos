@@ -11,3 +11,9 @@ android.permission.FOREGROUND_SERVICE # merged from androidx.work via Glance 1.2
 ${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION # androidx.core signature-level permission for non-exported dynamic receivers
 android.permission.CAMERA # spec-approved for Slice 7 QR pairing via ZXing core (REVIEW_CHECKLIST Slice 7 traps); declared for phone pairing (PairActivity)
 com.vaultflow.link.permission.PIPE # phone sync: bind LINK's signature-only byte pipe (CORE itself stays without INTERNET)
+android.permission.READ_CALENDAR # Connectors s10: on-device CalendarContract (Google Calendar synced by Android); meetings -> planner fixed events, titles SENSOR-tagged
+android.permission.health.READ_STEPS # Connectors s10: Health Connect daily step total only (IPC to the system app, no network)
+android.permission.health.READ_SLEEP # Connectors s10: Health Connect nightly sleep minutes only (energy curve, Morning Pack)
+android.permission.health.READ_RESTING_HEART_RATE # Connectors s10: Health Connect daily resting heart rate average only
+android.permission.health.READ_EXERCISE # Connectors s10: Health Connect daily exercise minutes only (active minutes)
+android.permission.PACKAGE_USAGE_STATS # Connectors s10: special access (user grants in Settings); per-app foreground minutes for digital wellbeing, no content

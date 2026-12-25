@@ -39,3 +39,14 @@ exported-component:com.vaultflow.core.DayRingWidgetReceiver
 exported-component:com.vaultflow.core.AgendaWidgetReceiver
 # Glance widget tap callback opening the internal MainActivity (explicit component, no extras, no data):
 call:src/main/kotlin/com/vaultflow/core/HomeWidgets.kt:context.startActivity(intent)
+# Connectors: Health Connect privacy rationale (static text, no input, starts nothing). The Android 14+ alias
+# is additionally guarded by android.permission.START_VIEW_PERMISSION_USAGE (system-only):
+exported-component:com.vaultflow.core.HealthRationaleActivity
+exported-component:ViewPermissionUsageActivity
+exported-component:com.vaultflow.core.ViewPermissionUsageActivity
+
+# Connectors: opens the SYSTEM Usage-access settings screen (Settings.ACTION_USAGE_ACCESS_SETTINGS; no data attached):
+call:src/main/kotlin/com/vaultflow/core/ConnectorPermissions.kt:runCatching { activity.startActivity(intent) }
+
+# Debug-only connectors harness hook for automated phone tests (protected by android.permission.DUMP; never in release):
+exported-component:com.vaultflow.core.DebugConnectorsReceiver

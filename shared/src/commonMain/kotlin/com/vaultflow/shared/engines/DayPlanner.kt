@@ -32,6 +32,8 @@ class DayPlanner(
         existingLockedBlocks: List<PlannedBlock> = emptyList(),
         energyCheckins: List<EnergyCheckin> = emptyList(),
         habits: List<PlanningHabit> = emptyList(),
+        /** Connectors: whole-day energy shift (e.g. −1 after a short night from Health Connect), clamped to 1..5. */
+        energyOffset: Int = 0,
     ): DayPlan {
         val dayStr = day.toString()
         val dayStartMs = localMinToMs(day, profile.dayStartMin)
@@ -41,7 +43,7 @@ class DayPlanner(
         val latestEnergyOverride = energyCheckins.maxByOrNull { it.atMs }?.energy?.coerceIn(1, 5)
         fun slotEnergy(ms: Long): Int {
             val dt = IstTime.toLocalDateTime(ms)
-            val base = profile.energyAtHour(dt.hour)
+            val base = (profile.energyAtHour(dt.hour) + energyOffset.coerceIn(-2, 1)).coerceIn(1, 5)
             return if (latestEnergyOverride != null && ms >= nowMs && ms < nowMs + 2 * 3_600_000L) {
                 min(base, latestEnergyOverride)
             } else {

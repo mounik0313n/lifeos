@@ -1,5 +1,8 @@
 package com.vaultflow.shared.night
 
+import com.vaultflow.shared.connectors.ConnectorIds
+import com.vaultflow.shared.connectors.HealthDailyReader
+import com.vaultflow.shared.connectors.UsageDailyReader
 import com.vaultflow.shared.engines.CandidateTask
 import com.vaultflow.shared.engines.DayPlanner
 import com.vaultflow.shared.engines.HabitSchedule
@@ -31,6 +34,12 @@ object PackEntryKind {
     const val YESTERDAY_STATS = "yesterday_stats"
     const val YESTERDAY_EPISODES = "yesterday_episodes"
     const val WARNINGS = "warnings"
+    /** Connectors: today's calendar meetings (titles are SENSOR:android.calendar provenance, display only). */
+    const val MEETINGS_TODAY = "meetings_today"
+    /** Connectors: last night's sleep + yesterday's steps / resting HR / active minutes (SENSOR:android.health). */
+    const val HEALTH = "health"
+    /** Connectors: yesterday's phone screen time by category (SENSOR:android.usage). */
+    const val SCREEN_TIME = "screen_time"
 }
 
 /** One line of the Morning Pack. [caps] = provenance of the rows it was built from (badges in UI). */
@@ -132,6 +141,8 @@ class MorningPackBuilder(
             entries += PackEntry(PackEntryKind.REMINDERS_TODAY, item?.title ?: "Reminder", hhmm(r.fire_at), tags(item?.caps), r.id)
         }
 
+        entries += connectorEntries(packDay, nowMs, dayStart, dayEnd)
+
         if (stats != null) {
             entries += PackEntry(PackEntryKind.YESTERDAY_STATS, "Yesterday", stats.summary, listOf("USER"))
             val streaks = stats.data["streaks"]
@@ -209,6 +220,35 @@ class MorningPackBuilder(
         return true
     }
 
+    /** Connectors (calendar, Health Connect, usage): numbers + meeting times; every line keeps its SENSOR caps. */
+    private fun connectorEntries(packDay: LocalDate, nowMs: Long, dayStart: Long, dayEnd: Long): List<PackEntry> {
+        val out = mutableListOf<PackEntry>()
+        for (fe in q.selectActiveFixedEventsBetween(dayStart, dayEnd).executeAsList().take(MAX_MEETINGS)) {
+            out += PackEntry(PackEntryKind.MEETINGS_TODAY, fe.title, "${hhmm(fe.start_at)}–${hhmm(fe.end_at)}", tags(fe.caps), fe.id)
+        }
+        val healthCaps = HealthDailyReader.CAPS.map { it.tag }
+        val health = HealthDailyReader(database)
+        val yesterday = packDay.plus(DatePeriod(days = -1))
+        health.day(packDay, nowMs)?.sleepMin?.let {
+            out += PackEntry(PackEntryKind.HEALTH, "Sleep last night", HealthDailyReader.hm(it) + if (it < HealthDailyReader.SHORT_SLEEP_MIN) " · plan keeps deep work in your peak" else "", healthCaps)
+        }
+        health.day(yesterday, nowMs)?.let { h ->
+            val parts = listOfNotNull(
+                h.steps?.let { "$it steps" },
+                h.activeMin?.let { "$it active min" },
+                h.restingHr?.let { "resting HR $it" },
+            )
+            if (parts.isNotEmpty()) out += PackEntry(PackEntryKind.HEALTH, "Yesterday", parts.joinToString(" · "), healthCaps)
+        }
+        val usage = UsageDailyReader(database).day(yesterday, nowMs)
+        if (usage.totalMin > 0) {
+            val cats = usage.byCategory.filter { it.value > 0 }.entries.sortedByDescending { it.value }
+                .joinToString(" · ") { "${it.key} ${HealthDailyReader.hm(it.value)}" }
+            out += PackEntry(PackEntryKind.SCREEN_TIME, "Screen time yesterday " + HealthDailyReader.hm(usage.totalMin), cats, ConnectorIds.caps(ConnectorIds.USAGE).map { it.tag })
+        }
+        return out
+    }
+
     @Serializable
     private data class StreakLine(val title: String, val streak: Int)
 
@@ -225,5 +265,6 @@ class MorningPackBuilder(
         const val MAX_BLOCKS = 8
         const val MAX_EPISODES = 4
         const val MAX_WARNINGS = 5
+        const val MAX_MEETINGS = 6
     }
 }

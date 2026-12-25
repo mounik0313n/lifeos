@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — Phone connectors: Calendar, Health Connect, Usage stats (2026-12-25 overnight)
+- Calendar (CalendarContract, `READ_CALENDAR`): meetings for today + 14 days become planner fixed events (SENSOR caps, never planner context); the plan avoids them and re-plans when one is added (ContentObserver + hourly).
+- Health Connect (`connect-client:1.1.0`, daily aggregates only): steps, sleep, resting HR, exercise minutes; 30-day hot tier; a short night lowers the day's energy curve by 1.
+- Usage stats (`PACKAGE_USAGE_STATS`): hourly per-app minutes → daily social/video/work/other screen time.
+- Morning Pack: meetings today, last night's sleep, yesterday's steps, screen time. `get_stats`: health + screen-time averages (SENSOR caps). Settings → Connectors section. Phone harness CONNECTORS section. No migration. Android parts DEVICE-PENDING. Plan: `docs/plans/connectors-health-calendar.md`; Google options: `docs/plans/connectors-google.md`.
+
 ## 0.9.0 — Desk evening round: voice, tools, self-update, sync, H1/H2/H4, rules, QA fixes (2026-12-25)
 Desk-first; phone side paused (DEVICE-PENDING). Status words follow `docs/PROGRESS.md`; details in each `docs/plans/*.md`.
 - Slice 9a + 9b (earlier today, no entry until now): hybrid retrieval with EmbeddingGemma + Vault tab + Reflex heads; job queue, Night Mind DAG, memory tiers, Morning Pack, age v1 backup + restore drill (PARTIAL: F/H not implemented, no phone fallback).

@@ -38,6 +38,9 @@ open class VaultFlowApplication : Application() {
     private val compositionDeferred = CompletableDeferred<PhoneComposition>()
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    /** Connectors (calendar, Health Connect, usage stats): composition root registration. */
+    val connectorHub: ConnectorHub by lazy { ConnectorHub(this, appScope) }
+
     @Volatile
     private var unlockedInitDone = false
 
@@ -73,6 +76,7 @@ open class VaultFlowApplication : Application() {
         )
         runtime.start()
         WidgetRefresher.start(this, appScope) // home-screen widgets follow the projection
+        connectorHub.start() // Connectors: waits for the DB, then observer + WorkManager + first pull
 
         appScope.launch {
             val ready = runtime.awaitReady()

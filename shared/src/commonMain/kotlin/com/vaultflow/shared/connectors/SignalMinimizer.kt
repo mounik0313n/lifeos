@@ -94,12 +94,14 @@ object SignalMinimizer {
                 val steps = d.long("steps")?.takeIf { it in 0L..200_000L }
                 val sleep = d.long("sleep_min")?.takeIf { it in 0L..1440L }
                 val hr = d.long("resting_hr")?.takeIf { it in 20L..250L }
-                if (steps == null && sleep == null && hr == null) return null
+                val active = d.long("active_min")?.takeIf { it in 0L..1440L }
+                if (steps == null && sleep == null && hr == null && active == null) return null
                 buildJsonObject {
                     put("day", day)
                     steps?.let { put("steps", it) }
                     sleep?.let { put("sleep_min", it) }
                     hr?.let { put("resting_hr", it) }
+                    active?.let { put("active_min", it) }
                 }
             }
             SignalKinds.CALENDAR_EVENT -> {
@@ -161,13 +163,19 @@ object DeviceSignals {
                 put("apps", buildJsonObject { foregroundMs.forEach { (pkg, ms) -> put(pkg, ms / 60_000L) } })
             })
 
-    fun healthDaily(day: String, steps: Long?, sleepMin: Long?, restingHr: Long?, atMs: Long): Signal =
-        Signal(SignalIds.of(SignalKinds.HEALTH_DAILY, day), ConnectorIds.HEALTH, SignalKinds.HEALTH_DAILY, atMs,
+    /**
+     * One IST day of Health Connect aggregates. The id is keyed on the VALUES too: a re-pull with the same
+     * numbers is deduped, a revised day (more steps later, late sleep sync) records a new signal and
+     * [HealthDailyReader] takes the latest per day. [atMs] = pull time.
+     */
+    fun healthDaily(day: String, steps: Long?, sleepMin: Long?, restingHr: Long?, atMs: Long, activeMin: Long? = null): Signal =
+        Signal(SignalIds.of(SignalKinds.HEALTH_DAILY, "$day|$steps|$sleepMin|$restingHr|$activeMin"), ConnectorIds.HEALTH, SignalKinds.HEALTH_DAILY, atMs,
             buildJsonObject {
                 put("day", day)
                 steps?.let { put("steps", it) }
                 sleepMin?.let { put("sleep_min", it) }
                 restingHr?.let { put("resting_hr", it) }
+                activeMin?.let { put("active_min", it) }
             })
 
     /** Calendar instance → signal. [providerKey] (provider event id + begin) is hashed: no provider ids stored. */

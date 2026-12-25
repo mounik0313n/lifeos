@@ -105,6 +105,8 @@ private fun sectionIcon(kind: String): ImageVector = when (kind) {
     PackEntryKind.YESTERDAY_STATS -> VfIcons.Activity
     PackEntryKind.YESTERDAY_EPISODES -> VfIcons.Moon
     PackEntryKind.WARNINGS -> VfIcons.Warning
+    PackEntryKind.MEETINGS_TODAY -> VfIcons.Plan
+    PackEntryKind.HEALTH, PackEntryKind.SCREEN_TIME -> VfIcons.Activity
     else -> VfIcons.Dot
 }
 

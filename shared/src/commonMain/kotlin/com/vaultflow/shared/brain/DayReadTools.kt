@@ -57,6 +57,8 @@ class DayReadTools(
     private val goalsQueries = database.goalsQueries
     private val toolQueries = database.brainToolsQueries
     private val workQueries = database.workQueries
+    private val healthReader = com.vaultflow.shared.connectors.HealthDailyReader(database)
+    private val usageReader = com.vaultflow.shared.connectors.UsageDailyReader(database)
 
     fun listDay(stepId: String, dayArg: String?, nowMs: Long = clockNowMs()): ReadToolOutput {
         val today = IstTime.toLocalDateTime(nowMs).date
@@ -269,13 +271,32 @@ class DayReadTools(
             else -> "today"
         }
         val captured = toolQueries.countItemsCreatedBetween(fromMs, toMs).executeAsOne()
-        val parts = buildList {
+        val baseParts = buildList {
             if (m == "all" || m == "tasks") add("$tasksDone tasks done")
             if (m == "all" || m == "tasks") add("$captured items captured")
             if (m == "all" || m == "adherence") add("plan adherence $adherence% ($done done, $skipped skipped, $overrun overran)")
             if (m == "all" || m == "habits") add("best habit streak $bestStreak")
             if (m == "all" || m == "work") add("$workMinutes work minutes")
         }
+        // Connectors: Health Connect trend + phone screen time (numbers only). Present only when data exists;
+        // then the value also carries the SENSOR caps, so it can never satisfy a USER-only gate.
+        val connectorCaps = mutableSetOf<CapSource>()
+        val trend = if (m == "all") healthReader.trend(nowMs, maxOf(days, 7)) else null
+        val healthPart = trend?.let { t ->
+            listOfNotNull(
+                t.avgSleepMin?.let { "sleep ${com.vaultflow.shared.connectors.HealthDailyReader.hm(it)}" },
+                t.avgSteps?.let { "$it steps" },
+                t.avgRestingHr?.let { "resting HR $it" },
+            ).takeIf { it.isNotEmpty() }?.joinToString(" · ", prefix = "health avg ${t.days}d: ")
+        }
+        val usageAvg = if (m == "all") usageReader.averageByCategory(nowMs, maxOf(days, 7)) else emptyMap()
+        val screenMin = usageAvg.values.sum()
+        val usagePart = if (screenMin > 0) {
+            "screen time avg ${screenMin / 60}h ${screenMin % 60}m/day (social ${usageAvg["social"] ?: 0}m, video ${usageAvg["video"] ?: 0}m)"
+        } else null
+        val parts = baseParts + listOfNotNull(healthPart, usagePart)
+        if (healthPart != null) connectorCaps += com.vaultflow.shared.connectors.HealthDailyReader.CAPS
+        if (usagePart != null) connectorCaps += com.vaultflow.shared.connectors.ConnectorIds.caps(com.vaultflow.shared.connectors.ConnectorIds.USAGE)
         val summary = "$label: " + parts.joinToString(", ")
         val value = mapOf(
             "range" to r,
@@ -288,11 +309,15 @@ class DayReadTools(
             "work_minutes" to workMinutes.toString(),
             "items_captured" to captured.toString(),
             "summary" to summary,
+        ) + listOfNotNull(
+            trend?.avgSleepMin?.let { "avg_sleep_min" to it.toString() },
+            trend?.avgSteps?.let { "avg_steps" to it.toString() },
+            usagePart?.let { "avg_screen_min" to screenMin.toString() },
         )
         val answer = label.replaceFirstChar { it.uppercase() } + ": " + parts.joinToString(", ") + "."
         // Numbers only: no title or text from any row, so the value is USER provenance.
         return ReadToolOutput(
-            TaggedValue(value, setOf(CapSource.USER)),
+            TaggedValue(value, setOf(CapSource.USER) + connectorCaps),
             ToolResult(stepId, "get_stats", summary, parts.map { ToolResultLine(it, trusted = true) }, answer = answer),
         )
     }

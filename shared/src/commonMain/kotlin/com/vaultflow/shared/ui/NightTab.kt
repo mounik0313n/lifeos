@@ -287,5 +287,8 @@ internal fun sectionTitle(kind: String): String = when (kind) {
     PackEntryKind.YESTERDAY_STATS -> "Yesterday"
     PackEntryKind.YESTERDAY_EPISODES -> "Yesterday's episodes"
     PackEntryKind.WARNINGS -> "Warnings"
+    PackEntryKind.MEETINGS_TODAY -> "Meetings today"
+    PackEntryKind.HEALTH -> "Health"
+    PackEntryKind.SCREEN_TIME -> "Screen time"
     else -> kind
 }

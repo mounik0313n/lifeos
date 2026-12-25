@@ -233,9 +233,9 @@ class ConnectorService(
 /** Calendar window + deterministic fixed-event ids (shared by the platform connector and the hub). */
 object CalendarSync {
     const val PREFIX = "cal-"
-    const val DAYS_AHEAD = 7
+    const val DAYS_AHEAD = 14
 
-    /** [start of today IST, +7 days). */
+    /** [start of today IST, +[DAYS_AHEAD] days). */
     fun window(nowMs: Long): Pair<Long, Long> {
         val today = IstTime.toLocalDateTime(nowMs).date
         val from = IstTime.toEpochMs(LocalDateTime(today, LocalTime(0, 0)))

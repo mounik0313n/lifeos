@@ -671,3 +671,10 @@ Plan: `docs/plans/brain-quality-fix.md`. Status: **PARTIAL** — measurable impr
 | 9c evals after the fix | `--selftest --phase evals` | golden **122/150**, safety **117/117** | DONE (golden ran before the prompt-budget change) |
 
 - Next: phone half (see `docs/HANDOFF.md` §4 phone TODO); pending merges: UI redesign, security residuals, Night Mind F/H + Desk installer (see `docs/PROGRESS.md`).
+
+## Connectors: Calendar, Health Connect, Usage stats (phone) — 2026-12-25 overnight (staged, not committed)
+- Scope table: `docs/plans/connectors-health-calendar.md`. Shared logic DONE with tests (`ConnectorsHealthCalendarTest`, 6 tests);
+  every Android behaviour DEVICE-PENDING. No schema change. New dependency `androidx.health.connect:connect-client:1.1.0`
+  (+ explicit `work-runtime-ktx:2.7.1`, already merged by Glance), verification metadata reviewed.
+- Google ecosystem options doc: `docs/plans/connectors-google.md` (recommendation: on-device providers now; Desk-mediated APIs later if wanted). OWNER-PENDING.
+

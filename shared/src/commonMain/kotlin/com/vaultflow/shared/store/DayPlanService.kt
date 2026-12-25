@@ -88,6 +88,7 @@ class DayPlanService(
 ) {
     private val queries = database.vaultFlowQueries
     private val goalsQueries = database.goalsQueries
+    private val healthReader = com.vaultflow.shared.connectors.HealthDailyReader(database)
     private val mutex = Mutex()
 
     fun today(nowMs: Long = clockNowMs()): LocalDate = IstTime.toLocalDateTime(nowMs).date
@@ -221,7 +222,9 @@ class DayPlanService(
         }
         val energy = latestEnergy(day)?.let { listOf(EnergyCheckin(it.second, it.first)) }.orEmpty()
 
-        val plan = activePlanner.plan(day, nowMs, tasks, fixed, existing, energy, habits)
+        // Connectors (Health Connect): a short night lowers the day's energy curve by 1 (numbers only).
+        val energyOffset = healthReader.energyOffset(day, nowMs)
+        val plan = activePlanner.plan(day, nowMs, tasks, fixed, existing, energy, habits, energyOffset)
 
         val existingById = existingRows.associateBy { it.id }
         val newBlocks = plan.blocks

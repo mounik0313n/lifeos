@@ -653,6 +653,46 @@ if (-not $SkipPhoneCompletion) {
     Add-Result "Sync: phone item visible on Desk" "MANUAL" "capture 'SYNTHETIC sync check' on the phone, Sync now, confirm it appears in the Desk Inbox (and a Desk capture on the phone)"
 }
 
+# ===================== CONNECTORS (calendar, Health Connect, usage stats) =====================
+# Synthetic data only. Grants what adb can grant, inserts ONE synthetic calendar event into a
+# local (non-synced) test calendar, pulls via the DUMP-protected debug hook, checks the plan avoids it,
+# then deletes the test calendar. Health Connect permissions cannot be granted via adb on Android 14+
+# (Health Connect UI) -> MANUAL.
+function Get-DebugLog($Pattern) {
+    (adb logcat -d -s VF_DEBUG:I VF_CONNECTORS:I | Select-String $Pattern | Select-Object -Last 1) -as [string]
+}
+try {
+    adb shell pm grant $Pkg android.permission.READ_CALENDAR 2>$null | Out-Null
+    adb shell appops set $Pkg GET_USAGE_STATS allow 2>$null | Out-Null
+    # Local test calendar (ACCOUNT_TYPE_LOCAL is never synced to Google).
+    $calUri = "content://com.android.calendar/calendars?caller_is_syncadapter=true&account_name=vf-test&account_type=LOCAL"
+    adb shell content insert --uri "'$calUri'" --bind account_name:s:vf-test --bind account_type:s:LOCAL --bind name:s:vf-test --bind calendar_displayName:s:vf-test --bind calendar_access_level:i:700 --bind ownerAccount:s:vf-test --bind visible:i:1 --bind sync_events:i:1 | Out-Null
+    $calId = ((adb shell content query --uri content://com.android.calendar/calendars --projection _id:name --where "name=\'vf-test\'") | Select-String "_id=(\d+)" | ForEach-Object { $_.Matches[0].Groups[1].Value } | Select-Object -Last 1)
+    $now = [DateTimeOffset]::UtcNow
+    $startMs = $now.AddMinutes(90 - ($now.Minute % 30)).ToUnixTimeMilliseconds()
+    $endMs = $startMs + 3600000
+    adb shell content insert --uri content://com.android.calendar/events --bind calendar_id:i:$calId --bind title:s:"vf synthetic meeting" --bind dtstart:l:$startMs --bind dtend:l:$endMs --bind eventTimezone:s:Asia/Kolkata --bind availability:i:0 | Out-Null
+    adb logcat -c
+    Broadcast-Debug "com.vaultflow.core.debug.CONNECTORS_PULL"
+    Start-Sleep -Seconds 6
+    $perm = Get-DebugLog "CONNECTOR_PERM"
+    $cal = Get-DebugLog "CONNECTOR id=android.calendar"
+    $planLine = Get-DebugLog "PLAN_FIXED"
+    Add-Result "Connectors: calendar permission via adb" ($(if ($perm -match "calendar=true") { "PASS" } else { "FAIL" })) "$perm"
+    Add-Result "Connectors: calendar pull -> fixed event" ($(if ($cal -match "fixed_created=[1-9]" -or $planLine -match "fixed=[1-9]") { "PASS" } else { "FAIL" })) "$cal"
+    Add-Result "Connectors: plan avoids meeting" ($(if ($planLine -match "fixed=[1-9]" -and $planLine -match "overlaps=0") { "PASS" } else { "FAIL" })) "$planLine"
+    Add-Result "Connectors: usage access via appops" ($(if ($perm -match "usage=true") { "PASS" } else { "FAIL" })) "$perm"
+    $usage = Get-DebugLog "CONNECTOR id=android.usage"
+    Add-Result "Connectors: usage pull" ($(if ($usage -match "recorded=") { "PASS" } else { "FAIL" })) "$usage"
+    $health = Get-DebugLog "CONNECTOR_ROW id=android.health"
+    Add-Result "Connectors: Health Connect" "MANUAL" "Settings > Connectors > Health Connect > Allow (HC permissions need the HC UI); row: $health"
+    # Cleanup: delete the local test calendar (its events go with it).
+    if ($calId) { adb shell content delete --uri "'content://com.android.calendar/calendars/$calId?caller_is_syncadapter=true&account_name=vf-test&account_type=LOCAL'" | Out-Null }
+    Broadcast-Debug "com.vaultflow.core.debug.CONNECTORS_PULL"
+} catch {
+    Add-Result "Connectors" "FAIL" "$($_.Exception.Message)"
+}
+
 if ($JsonOut) {
     $Results | ConvertTo-Json -Depth 4 | Set-Content -Path $JsonOut -Encoding UTF8
 }

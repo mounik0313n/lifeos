@@ -62,6 +62,7 @@ internal fun SettingsScreen(state: VaultFlowUiState, theme: ThemeMode, onTheme: 
                 VfChip(state.appLabel)
             }
         }
+        ConnectorsSection(state.connectors, onIntent) // Connectors (hidden when the platform has none)
         // Developer details (moved out of Vault / Ask so day-to-day screens stay jargon-free).
         SectionHeader("Developer", caption = "Technical status for debugging")
         VfCard {
