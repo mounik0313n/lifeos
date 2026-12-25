@@ -81,6 +81,26 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+// Slice 9b
+import com.vaultflow.shared.events.MEMORY_TARGET_EPISODE
+import com.vaultflow.shared.events.MEMORY_TARGET_FACT
+import com.vaultflow.shared.memory.MemoryService
+import com.vaultflow.shared.model.IstTime
+import com.vaultflow.shared.night.BackupInfo
+import com.vaultflow.shared.night.DrillReport
+import com.vaultflow.shared.night.GoodnightResult
+import com.vaultflow.shared.night.MorningPackBuilder
+import com.vaultflow.shared.night.NightMindRunner
+import com.vaultflow.shared.night.NightWindow
+import com.vaultflow.shared.night.NightEmbedResult
+import com.vaultflow.shared.night.NightEmbedder
+import com.vaultflow.shared.night.NightReflexTrainer
+import com.vaultflow.shared.night.NightWiring
+import com.vaultflow.shared.night.NotInstalledEmbedder
+import com.vaultflow.shared.night.NotInstalledReflexTrainer
+import com.vaultflow.shared.ui.BackupUiModel
+import com.vaultflow.shared.ui.MorningPackUiModel
+import com.vaultflow.shared.ui.NightUiState
 
 sealed interface DbState {
     data object Opening : DbState
@@ -134,6 +154,8 @@ class VaultFlowRuntime(
     private val onReminderCancelled: ((reminderId: String) -> Unit)? = null,
     /** Slice 9a: embedder (+ control) for semantic retrieval. Null = keyword + graph retrieval only. */
     private val retrieval: RetrievalWiring? = null,
+    /** Slice 9b: Night Mind platform pieces (Desk backup, brain session, window watcher). Null = no Night Mind. */
+    private val night: NightWiring? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val readyDeferred = CompletableDeferred<DbState.Ready>()
@@ -227,6 +249,7 @@ class VaultFlowRuntime(
             runCatching { expireStaleApprovals() }
             refreshStateAwait()
             startRetrievalBackground() // Slice 9a
+            startNightServices() // Slice 9b
         }
     }
 
@@ -1054,6 +1077,213 @@ class VaultFlowRuntime(
 
     // ---- end Slice 9a retrieval/reflex ----
 
+    // ---- Slice 9b memory/night/backup ----
+    // Night Mind DAG (local_jobs via JobRunner), memory browser (undoable memory.archive.set events),
+    // Morning Pack (device-local) + dead-man lite pack, encrypted backup + restore drill (Desk NightBackup).
+
+    private var nightRunnerRef: NightMindRunner? = null
+    private var memoryServiceRef: MemoryService? = null
+    private var morningPackRef: MorningPackBuilder? = null
+    private var nightWatcherStarted = false
+
+    private suspend fun nightParts(): Triple<NightMindRunner, MemoryService, MorningPackBuilder> {
+        val r = awaitReady()
+        return stateMutex.withLock {
+            val runner = nightRunnerRef ?: NightMindRunner(
+                r.database, r.eventStore, brain?.reader ?: UnconfiguredReader(), effectiveNightWiring(), nodeId, clockNowMs,
+            ).also { nightRunnerRef = it }
+            val mem = memoryServiceRef ?: MemoryService(r.database, r.eventStore).also { memoryServiceRef = it }
+            val packs = morningPackRef ?: MorningPackBuilder(r.database).also { morningPackRef = it }
+            Triple(runner, mem, packs)
+        }
+    }
+
+    /** Platform pieces + the runtime's own Slice 9a embedder (step C) and Reflex trainer (step G). */
+    private fun effectiveNightWiring(): NightWiring {
+        val w = night ?: NightWiring()
+        return NightWiring(
+            backup = w.backup,
+            embedder = if (w.embedder === NotInstalledEmbedder) RuntimeNightEmbedder() else w.embedder,
+            reflexTrainer = if (w.reflexTrainer === NotInstalledReflexTrainer) RuntimeNightReflexTrainer() else w.reflexTrainer,
+            brainSession = w.brainSession,
+            autoWindow = w.autoWindow,
+        )
+    }
+
+    /**
+     * Step C over Slice 9a's [EmbeddingIndexer]. Unavailable without an embedder. If the embedder has a
+     * control that is not READY, the night starts it for the step and stops it again afterwards
+     * (only if the night started it), like the brain session for step D.
+     */
+    private inner class RuntimeNightEmbedder : NightEmbedder {
+        override suspend fun embedPending(maxItems: Int): NightEmbedResult? {
+            val w = retrieval ?: return null
+            if (w.embedder == null) return null
+            val control = w.control
+            var startedHere = false
+            if (control != null && control.status.value.state != EmbedderState.READY) {
+                val s = runCatching { control.start() }.getOrNull()
+                if (s?.state != EmbedderState.READY) {
+                    val pending = indexReport(0).pending
+                    return NightEmbedResult(0, pending, "${s?.state ?: "start_error"}:${s?.detail ?: ""}", notReady = true)
+                }
+                startedHere = true
+            }
+            try {
+                val rep = indexReport(maxItems)
+                return NightEmbedResult(rep.embedded, rep.pending, rep.failure, notReady = rep.failure == "no_embedder")
+            } finally {
+                if (startedHere) runCatching { control?.stop() }
+            }
+        }
+    }
+
+    /** Step G over Slice 9a's [ReflexTrainer] (always present: seed + USER labels from the event log). */
+    private inner class RuntimeNightReflexTrainer : NightReflexTrainer {
+        override suspend fun trainAll(): String {
+            val rep = trainReflex()
+            val heads = rep.heads.joinToString(", ") { h ->
+                "${h.head} v${h.version} acc ${(h.metrics.validationAccuracy * 100).toInt()}%"
+            }
+            return "trained ${rep.heads.size} head(s) [$heads]; seed ${rep.seedExamples}, user labels ${rep.userLabels}, negatives ${rep.negatives}"
+        }
+    }
+
+    private fun showNightMessage(text: String?) {
+        _uiState.update { it.copy(night = it.night.copy(message = text)) }
+    }
+
+    /** "Goodnight" button, `/goodnight`, or the night-window watcher. Same day twice = no-op unless [force]. */
+    suspend fun goodnight(force: Boolean = false, trigger: String = NightMindRunner.TRIGGER_GOODNIGHT): GoodnightResult? =
+        withContext(ioDispatcher) {
+            if (night == null) {
+                showNightMessage("Night Mind is not available on this device.")
+                return@withContext null
+            }
+            _uiState.update { it.copy(night = it.night.copy(running = true, message = null)) }
+            val out = try {
+                nightParts().first.goodnight(trigger, force)
+            } finally {
+                _uiState.update { it.copy(night = it.night.copy(running = false)) }
+            }
+            showNightMessage(
+                when (out) {
+                    is GoodnightResult.Ran -> "Night run ${out.run.id}: ${out.run.status}"
+                    is GoodnightResult.AlreadyRan -> "Tonight already ran (${out.run.status}). Use Run again to repeat."
+                },
+            )
+            refreshStateAwait()
+            out
+        }
+
+    /** Crash-resume of unfinished night runs + dead-man lite pack, then (Desk) the window watcher. */
+    private fun startNightServices() {
+        scope.launch {
+            runCatching { nightParts().third.ensureDeadMan(clockNowMs()) }
+            if (night != null) runCatching { nightParts().first.resumeUnfinished() }
+            refreshStateAwait()
+        }
+        if (night?.autoWindow != true || nightWatcherStarted) return
+        nightWatcherStarted = true
+        scope.launch {
+            while (true) {
+                delay(NIGHT_WATCH_MS)
+                val now = clockNowMs()
+                runCatching {
+                    val (runner, _, packs) = nightParts()
+                    if (packs.ensureDeadMan(now)) refreshStateAwait()
+                    val ran = runner.latest()?.day == NightWindow.nightDay(now).toString()
+                    if (NightWindow.isInWindow(now) && !ran) goodnight(force = false, trigger = NightMindRunner.TRIGGER_WINDOW)
+                }
+            }
+        }
+    }
+
+    suspend fun dismissMorningPack() = withContext(ioDispatcher) {
+        nightParts().third.dismiss(IstTime.toLocalDateTime(clockNowMs()).date, clockNowMs())
+        refreshStateAwait()
+    }
+
+    suspend fun setFactArchived(factId: String, archived: Boolean): PlanEditResult =
+        memoryEdit(if (archived) "Archived fact" else "Restored fact") { it.setArchived(MEMORY_TARGET_FACT, factId, archived) }
+
+    suspend fun setEpisodeArchived(episodeId: String, archived: Boolean): PlanEditResult =
+        memoryEdit(if (archived) "Archived episode" else "Restored episode") { it.setArchived(MEMORY_TARGET_EPISODE, episodeId, archived) }
+
+    private suspend fun memoryEdit(label: String, action: suspend (MemoryService) -> PlanEditResult): PlanEditResult =
+        withContext(ioDispatcher) {
+            val out = action(nightParts().second)
+            when (out) {
+                is PlanEditResult.Applied -> _uiState.update { it.copy(night = it.night.copy(undo = PlanUndoPrompt(out.eventId, label), message = null)) }
+                is PlanEditResult.Rejected -> showNightMessage(out.reason)
+            }
+            refreshStateAwait()
+            out
+        }
+
+    suspend fun undoNight(prompt: PlanUndoPrompt): PlanEditResult = withContext(ioDispatcher) {
+        val out = planService().undo(prompt.eventId)
+        _uiState.update { it.copy(night = it.night.copy(undo = null)) }
+        if (out is PlanEditResult.Rejected) showNightMessage(out.reason)
+        refreshStateAwait()
+        out
+    }
+
+    suspend fun runBackupNow(): BackupInfo? = withContext(ioDispatcher) {
+        val backup = night?.backup ?: return@withContext null.also { showNightMessage("Backup is not available on this device.") }
+        awaitReady()
+        val now = clockNowMs()
+        val info = runCatching { backup.backup(IstTime.toLocalDateTime(now).date.toString(), now) }
+            .onFailure { showNightMessage("Backup failed: ${it::class.simpleName}") }.getOrNull()
+        if (info != null) showNightMessage("Backup written: ${info.size} bytes")
+        refreshStateAwait()
+        info
+    }
+
+    suspend fun runRestoreDrill(backupId: String?): DrillReport? = withContext(ioDispatcher) {
+        val backup = night?.backup ?: return@withContext null.also { showNightMessage("Backup is not available on this device.") }
+        awaitReady()
+        val rep = runCatching { backup.restoreDrill(backupId, clockNowMs()) }
+            .onFailure { showNightMessage("Restore drill error: ${it::class.simpleName}") }.getOrNull()
+        if (rep != null) showNightMessage(if (rep.ok) "Restore drill OK: ${rep.detail}" else "Restore drill FAILED: ${rep.detail}")
+        refreshStateAwait()
+        rep
+    }
+
+    suspend fun revealRecoveryKey(show: Boolean) = withContext(ioDispatcher) {
+        val text = if (show) runCatching { night?.backup?.revealIdentity() }.getOrNull() else null
+        _uiState.update { it.copy(night = it.night.copy(revealedIdentity = text)) }
+    }
+
+    private suspend fun nightUiState(prev: NightUiState): Pair<NightUiState, MorningPackUiModel?> {
+        if (stateMutex.withLock { readyState } == null) return prev to null
+        val (runner, mem, packs) = nightParts()
+        val backup = night?.backup
+        val key = backup?.let { runCatching { it.recoveryKey() }.getOrNull() }
+        val ui = prev.copy(
+            available = night != null,
+            lastRun = runner.latest(),
+            backupAvailable = backup != null,
+            backups = backup?.let { b -> runCatching { b.list() }.getOrDefault(emptyList()) }.orEmpty().map {
+                BackupUiModel(it.id, it.file, it.day, it.createdAt, it.size, it.drillStatus, it.drillAt, it.drillDetail)
+            },
+            recoveryRecipient = key?.recipient,
+            identityPath = key?.identityPath,
+            episodes = mem.episodes(),
+            facts = mem.facts(),
+        )
+        val pack = packs.load(IstTime.toLocalDateTime(clockNowMs()).date)
+            ?.takeIf { !it.dismissed }
+            ?.let { MorningPackUiModel(it.day, it.kind, it.builtAt, it.entries) }
+        return ui to pack
+    }
+
+    private companion object {
+        const val NIGHT_WATCH_MS = 60_000L
+    }
+
+    // ---- end Slice 9b memory/night/backup ----
+
     suspend fun expireStaleApprovals(): Int {
         awaitReady()
         val interp = stateMutex.withLock { checkNotNull(planInterpreter) }
@@ -1139,6 +1369,7 @@ class VaultFlowRuntime(
         val askApprovals = askModel?.approvalCards(nowMs)
         val askHistory = askModel?.history()
         val goalsView = goalsServiceOrNull()?.view(nowMs) // Slice 5a
+        val (nightUi, pack) = nightUiState(_uiState.value.night) // Slice 9b
 
         _uiState.update { state ->
             state.copy(
@@ -1164,6 +1395,8 @@ class VaultFlowRuntime(
                     history = askHistory ?: state.ask.history,
                 ),
                 goals = goalsView?.toUi()?.copy(message = state.goals.message) ?: state.goals,
+                night = nightUi.copy(running = state.night.running, message = state.night.message, undo = state.night.undo, revealedIdentity = state.night.revealedIdentity), // Slice 9b
+                morningPack = pack,
             )
         }
         refreshVaultState() // Slice 9a

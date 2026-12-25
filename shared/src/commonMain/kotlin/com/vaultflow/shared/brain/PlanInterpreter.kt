@@ -160,7 +160,8 @@ class PlanInterpreter(
             val slot = "${hhmm(b.start_at)}-${hhmm(b.end_at)}" + if (b.locked == 1L) " (locked)" else ""
             ContextRow(id = b.id, text = title, caps = caps, kind = PlannerPromptBuilder.KIND_PLAN_BLOCK, detail = slot)
         }
-        return PlannerContextBuilder.build(items + goals + projects + habits + blocks)
+        val memory = com.vaultflow.shared.memory.MemoryContextRows.rows(database, nowMs) // Slice 9b (USER-only filter below)
+        return PlannerContextBuilder.build(items + goals + projects + habits + blocks + memory)
     }
 
     suspend fun run(

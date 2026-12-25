@@ -20,6 +20,7 @@ import com.vaultflow.shared.events.IrreversiblePayload
 import com.vaultflow.shared.events.ItemCreatedPayload
 import com.vaultflow.shared.events.ItemDeletedPayload
 import com.vaultflow.shared.events.ItemUpdatedPayload
+import com.vaultflow.shared.events.MemoryArchiveSetPayload
 import com.vaultflow.shared.events.PlanBlockUpdatedPayload
 import com.vaultflow.shared.events.PlanProposedPayload
 import com.vaultflow.shared.events.RawEventRecord
@@ -75,7 +76,7 @@ class EventStore(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
     private val queries = database.vaultFlowQueries
-    val projector = Projector(queries, database.goalsQueries, database.brainQueries, database.workQueries, database.retrievalQueries)
+    val projector = Projector(queries, database.goalsQueries, database.brainQueries, database.workQueries, database.retrievalQueries, database.memoryQueries)
     private val writerMutex = Mutex()
 
     suspend fun append(
@@ -467,6 +468,7 @@ class EventStore(
             // Slice 9a: per-command actor (Reflex-filed item inside a user capture batch) + ClarifyCards.
             is AttributedCommand -> appendSingleInTx(cmd.command, cmd.actor, sagaId)
             is ClarifyCommand -> writeEvent(nowMs, cmd.entity, cmd.entityId, actor, cmd.caps, null, sagaId, cmd.payload())
+            is MemoryCommand -> writeEvent(nowMs, cmd.entity, cmd.entityId, actor, cmd.caps, null, sagaId, cmd.payload()) // Slice 9b
             is Command.Undo -> appendUndoInTx(cmd.targetEventId, actor, sagaId, nowMs)
         }
     }
@@ -497,6 +499,7 @@ class EventStore(
             is PlanBlockUpdatedPayload -> payload.changes
             is FieldUpdatePayload -> payload.changes // Slice 5a
             is HabitCheckinSetPayload -> mapOf("done" to FieldChange(JsonPrimitive(payload.before), JsonPrimitive(payload.after)))
+            is MemoryArchiveSetPayload -> mapOf("archived" to FieldChange(JsonPrimitive(payload.before), JsonPrimitive(payload.after))) // Slice 9b
             else -> null
         }
         if (fieldChanges != null) {
@@ -505,6 +508,7 @@ class EventStore(
                     is PlanBlockUpdatedPayload -> projector.getPlanBlockFieldValue(targetEvent.entityId.value, field)
                     is FieldUpdatePayload -> projector.getGoalsFieldValue(payload, targetEvent.entityId.value, field)
                     is HabitCheckinSetPayload -> JsonPrimitive(projector.getHabitCheckinDone(targetEvent.entityId.value))
+                    is MemoryArchiveSetPayload -> JsonPrimitive(projector.getMemoryArchived(payload.target, targetEvent.entityId.value))
                     else -> projector.getItemFieldValue(targetEvent.entityId.value, field)
                 }
                 if (!jsonValuesEqual(currentValue, change.after)) {

@@ -40,6 +40,14 @@ import com.vaultflow.shared.events.ReminderScheduledPayload
 import com.vaultflow.shared.events.ReminderSnapshot
 import com.vaultflow.shared.events.SignalRecordedPayload
 import com.vaultflow.shared.events.SyncAckedPayload
+import com.vaultflow.shared.events.EpisodeRecordedPayload
+import com.vaultflow.shared.events.FACT_STATUS_ACTIVE
+import com.vaultflow.shared.events.FactAssertedPayload
+import com.vaultflow.shared.events.FactReinforcedPayload
+import com.vaultflow.shared.events.FactSupersededPayload
+import com.vaultflow.shared.events.MEMORY_TARGET_FACT
+import com.vaultflow.shared.events.MemoryArchiveSetPayload
+import com.vaultflow.shared.events.SUMMARIZER_READER
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -98,6 +106,12 @@ class EventCodecTest {
         HabitUpdatedPayload(mapOf("durationMin" to FieldChange(JsonPrimitive(20L), JsonPrimitive(30L)))),
         HabitCheckinSetPayload(habitId = "h-1", day = "2026-12-25", before = false, after = true),
         PlanBlockProgressPayload(mapOf("status" to FieldChange(JsonPrimitive("planned"), JsonPrimitive("started")))),
+        // Slice 9b memory
+        EpisodeRecordedPayload("2026-12-25", "Planned the release", listOf("p-1", "t-1"), listOf("e-1", "e-2"), 0.6, "normal", SUMMARIZER_READER),
+        FactAssertedPayload("user", "works_on", "VaultFlow", 0.7, listOf("ep:2026-12-25:a"), "normal", FACT_STATUS_ACTIVE, 1_798_000_000_000L),
+        FactReinforcedPayload(0.5, 0.75, listOf("ep:2026-12-26:b"), 1_798_086_400_000L),
+        FactSupersededPayload("fact:2"),
+        MemoryArchiveSetPayload(MEMORY_TARGET_FACT, before = false, after = true, reason = MemoryArchiveSetPayload.REASON_USER),
     )
 
     @Test

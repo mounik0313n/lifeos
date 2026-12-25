@@ -99,8 +99,13 @@ fun VaultFlowApp(
                     CardsStrip(state.cards) { onIntent(VaultFlowIntent.DismissCard(it)) }
                     Spacer(Modifier.height(8.dp))
                 }
+                if (state.selectedTab == VaultFlowTab.NOW) {
+                    state.morningPack?.let { MorningPackCard(it, onIntent) } // Slice 9b
+                }
                 val displayed = if (state.selectedTab == VaultFlowTab.NOW) state.nowItems else state.inboxItems
-                if (state.selectedTab == VaultFlowTab.PLAN) {
+                if (state.selectedTab == VaultFlowTab.NIGHT) {
+                    NightTab(state.night, onIntent) // Slice 9b
+                } else if (state.selectedTab == VaultFlowTab.PLAN) {
                     PlanTab(state.plan, onIntent)
                 } else if (state.selectedTab == VaultFlowTab.ASK) {
                     AskTab(state.ask, onIntent)
@@ -193,6 +198,9 @@ private fun HeaderRow(state: VaultFlowUiState, onIntent: (VaultFlowIntent) -> Un
                     text = "Vault",
                     fontWeight = if (state.selectedTab == VaultFlowTab.VAULT) FontWeight.Bold else FontWeight.Normal,
                 )
+            }
+            TextButton(onClick = { onIntent(VaultFlowIntent.SelectTab(VaultFlowTab.NIGHT)) }) { // Slice 9b
+                Text("Night", fontWeight = if (state.selectedTab == VaultFlowTab.NIGHT) FontWeight.Bold else FontWeight.Normal)
             }
         }
     }

@@ -8,6 +8,11 @@ import com.vaultflow.shared.events.CaptureReceivedPayload
 import com.vaultflow.shared.events.CheckinRecordedPayload
 import com.vaultflow.shared.events.ClarifyRequestedPayload
 import com.vaultflow.shared.events.ClarifyResolvedPayload
+import com.vaultflow.shared.events.EpisodeRecordedPayload
+import com.vaultflow.shared.events.FactAssertedPayload
+import com.vaultflow.shared.events.FactReinforcedPayload
+import com.vaultflow.shared.events.FactSupersededPayload
+import com.vaultflow.shared.events.MemoryArchiveSetPayload
 import com.vaultflow.shared.events.Event
 import com.vaultflow.shared.events.EventCodec
 import com.vaultflow.shared.events.FieldChange
@@ -62,12 +67,14 @@ class Projector(
     brainQueries: BrainQueries,
     workQueries: WorkQueries,
     retrievalQueries: RetrievalQueries, // Slice 9a
+    memoryQueries: MemoryQueries,
 ) {
     private val plan = PlanProjector(queries)
     private val goals = GoalsProjector(goalsQueries) // Slice 5a
     private val actions = ActionQueueProjector(queries, brainQueries) // Slice 8c
     private val signals = SignalProjector(workQueries) // Slice 6
     private val clarify = ClarifyProjector(retrievalQueries) // Slice 9a
+    private val memory = MemoryProjector(memoryQueries) // Slice 9b
 
     fun apply(event: Event) {
         when (val payload = event.payload) {
@@ -154,6 +161,9 @@ class Projector(
             // Slice 9a ClarifyCards (LWW by HLC, see ClarifyProjector).
             is ClarifyRequestedPayload -> clarify.applyRequested(event.entityId.value, event.hlc, payload)
             is ClarifyResolvedPayload -> clarify.applyResolved(event.entityId.value, event.hlc, payload)
+            // Slice 9b memory tiers (episodes / facts).
+            is EpisodeRecordedPayload, is FactAssertedPayload, is FactReinforcedPayload,
+            is FactSupersededPayload, is MemoryArchiveSetPayload -> memory.apply(event)
             // Irreversible events with no read model. Listed explicitly (no `else`) so a new
             // payload type without a projection is a compile error, not a silent no-op.
             is CaptureReceivedPayload, is ActionRejectedPayload, is SyncAckedPayload -> Unit
@@ -168,6 +178,7 @@ class Projector(
         plan.clear()
         signals.clear()
         goals.clear()
+        memory.clear() // Slice 9b
         queries.deleteAllCards()
         queries.deleteAllActionQueue()
         queries.deleteAllAgentRuns()
@@ -176,6 +187,8 @@ class Projector(
 
     fun getGoalsFieldValue(payload: FieldUpdatePayload, entityId: String, field: String): JsonElement? =
         goals.currentFieldValue(payload, entityId, field)
+
+    fun getMemoryArchived(target: String, entityId: String): Boolean = memory.currentArchived(target, entityId)
 
     fun getHabitCheckinDone(entityId: String): Boolean = goals.currentHabitCheckin(entityId)
 

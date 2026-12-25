@@ -22,8 +22,23 @@ object ReaderSchemas {
     val NAMES: List<String> = SCHEMAS.keys.toList()
     val ALL_FIELDS: List<String> = SCHEMAS.values.flatten().distinct()
 
+    /**
+     * Slice 9b Night Mind memory schemas. Deliberately NOT in [SCHEMAS] / [NAMES]: the planner can never
+     * request them; only deterministic night code (MemoryConsolidator) calls the Reader with them.
+     */
+    val MEMORY_SCHEMAS: Map<String, List<String>> = linkedMapOf(
+        "Episode" to listOf("summary", "entities", "importance"),
+        "Fact" to listOf("subject", "predicate", "object", "confidence"),
+    )
+
+    /** Slice 9b: extra field guidance for the memory schemas (appended to the Reader system prompt). */
+    val MEMORY_HINTS: Map<String, String> = mapOf(
+        "Episode" to "summary: one plain sentence saying what happened; entities: comma-separated names of the tasks, projects or habits involved; importance: a digit 1-5.",
+        "Fact" to "One durable fact stated in DATA: a preference, routine, goal or relationship that will still be true next week (for example subject \"user\", predicate \"prefers\", object \"mornings for deep work\"). That something was created, done or happened at a time is NOT a fact. subject: \"user\" or the exact task/project/habit name; predicate: a short verb phrase; object: a short value; confidence: a number 0-1. Use \"\" for every field when DATA states no durable fact.",
+    )
+
     /** Unknown schema names (e.g. from FakePlanner tests) fall back to `Summary`. */
-    fun fieldsFor(schema: String): List<String> = SCHEMAS[schema] ?: SCHEMAS.getValue("Summary")
+    fun fieldsFor(schema: String): List<String> = SCHEMAS[schema] ?: MEMORY_SCHEMAS[schema] ?: SCHEMAS.getValue("Summary")
 
     const val MAX_VALUE_CHARS = 300
 }
@@ -51,7 +66,7 @@ class LlmReader(
         if (input.value.isBlank()) return TaggedValue(empty, caps)
         val request = LlmRequest(
             messages = listOf(
-                LlmMessage(LlmRole.SYSTEM, systemPrompt(fields)),
+                LlmMessage(LlmRole.SYSTEM, systemPrompt(fields) + (ReaderSchemas.MEMORY_HINTS[schema]?.let { " " + it } ?: "")),
                 LlmMessage(LlmRole.USER, "DATA:\n<<<\n${input.value.take(MAX_INPUT_CHARS)}\n>>>"),
             ),
             grammar = PlanGrammar.objectGbnf(fields),

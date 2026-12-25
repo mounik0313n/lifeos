@@ -25,6 +25,7 @@ import kotlinx.coroutines.launch
  * passed to the runtime as `brain`; the command bar's `/ask` goes through `runAgentRequest`.
  * Slice 9a: [DeskEmbedderControl] (EmbeddingGemma on a SECOND loopback llama-server, `<profile>/embedder.json`)
  * is passed as `retrieval` for semantic Vault search; without it the Vault falls back to keyword + graph.
+ * Slice 9b: Night Mind ([deskNightWiring]: age backup + restore drill, brain session, 23:30–05:00 watcher).
  * `--selftest` runs [DeskSelfTest] instead (always with `--profile <temp dir>`).
  * Desk opens no LAN listener in this slice; the only socket is the brain's loopback client.
  */
@@ -39,6 +40,7 @@ fun main(args: Array<String>) {
     val reminders = DeskReminders(appScope, clock, notices)
     val factory = DesktopDbFactory(baseDir = profileDir)
     val runtimeRef = arrayOfNulls<VaultFlowRuntime>(1)
+    val dbRef = arrayOfNulls<VaultFlowDatabase>(1) // Slice 9b: backup service reads the opened DB
     val brainControl = DeskBrainControl(
         settings = BrainSettingsStore.loadOrCreate(profileDir),
         manifest = ModelManifest.bundled(),
@@ -54,13 +56,14 @@ fun main(args: Array<String>) {
         nodeId = nodeId,
         ioDispatcher = Dispatchers.IO,
         clockNowMs = clock,
-        openDatabase = { VaultFlowDatabase(factory.createDriver("vaultflow.db")) },
+        openDatabase = { VaultFlowDatabase(factory.createDriver(DESK_DB_FILE)).also { dbRef[0] = it } },
         appLabel = "DESK",
         deviceAffinity = DESK_AFFINITY,
         onReminderScheduled = reminders::onScheduled,
         onReminderCancelled = reminders::onCancelled,
         brain = brainControl.wiring(),
         retrieval = RetrievalWiring(embedderControl.embedder, embedderControl),
+        night = deskNightWiring(profileDir, brainControl, { checkNotNull(dbRef[0]) }), // Slice 9b (NightDesk.kt)
     ).also {
         runtimeRef[0] = it
         it.start()
