@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
@@ -30,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -115,6 +118,8 @@ fun VaultFlowApp(
     platformSettings: PlatformSettingsUi = PlatformSettingsUi(),
     /** Destination ids to open from outside the UI (phone setup → My health); null = none. */
     navigationRequests: kotlinx.coroutines.flow.Flow<String>? = null,
+    /** Phone: the 5-place bottom bar ([PhoneNav.layout]); null = the plain 4 + More sheet (Desk at compact width, tests). */
+    bottomNav: BottomNavLayout? = null,
 ) {
     val lang = uiLang ?: UiLang.fromCode(state.language)
     val snackbarHostState = remember { SnackbarHostState() }
@@ -171,6 +176,7 @@ fun VaultFlowApp(
         onIntent(VaultFlowIntent.SelectTab(VaultFlowTab.VAULT))
     }
 
+    val lastSegment = remember { androidx.compose.runtime.mutableStateMapOf<String, String>() }
     val navigate: (String) -> Unit = { id ->
         val tab = VaultFlowTab.entries.firstOrNull { it.name == id }
         if (tab != null) {
@@ -190,17 +196,36 @@ fun VaultFlowApp(
       if (onboardingState?.visible == true) com.vaultflow.shared.ui.onboarding.OnboardingScreen(onboardingState, onboarding) else
       BoxWithConstraints(Modifier.fillMaxSize()) {
       val compact = maxWidth < COMPACT_MAX_WIDTH
-      CompositionLocalProvider(LocalVfCompact provides compact, LocalVfNavigate provides navigate) {
-        val allItems = navItems(state, lang) + extras.filter { it.nav.id != SETTINGS_ID }.map { it.nav }
-        val items = sidebar?.let { layoutSidebar(it, allItems) } ?: allItems
+      val phoneNav = bottomNav?.takeIf { compact }
+      // Phone: Night only where its capability is wired (Desk); System only where Guardian runs (navItems).
+      val baseItems = navItems(state, lang).filter { phoneNav == null || it.id != VaultFlowTab.NIGHT.name || state.night.available } +
+          extras.filter { it.nav.id != SETTINGS_ID }.map { it.nav }
+      val presentIds = baseItems.map { it.id } + SETTINGS_ID
+      val present = presentIds.toSet()
+      val placeNavigate: (String) -> Unit = { id -> navigate(phoneNav?.resolve(id, present) ?: id) }
+      val moreHub = phoneNav?.moreId?.let { moreId ->
+          ExtraDestination(NavItem(moreId, S.NAV_MORE.of(lang), VfIcons.Command), S.NAV_MORE.of(lang), S.SUB_MORE.of(lang)) {
+              MorePage(phoneNav, phoneNav.moreIds(presentIds), baseItems + settings.nav, lang, placeNavigate)
+          }
+      }
+      val shown = extras + listOfNotNull(moreHub)
+      CompositionLocalProvider(LocalVfCompact provides compact, LocalVfNavigate provides placeNavigate, LocalVfInboxQueue provides (phoneNav != null)) {
+        val allItems = baseItems
+        val items = when {
+            phoneNav != null -> phoneBottomItems(phoneNav, baseItems, state, lang)
+            sidebar != null -> layoutSidebar(sidebar, allItems)
+            else -> allItems
+        }
         val selectedId = extraId ?: state.selectedTab.name
+        val place = phoneNav?.highlight(selectedId)
+        androidx.compose.runtime.SideEffect { if (place != null && phoneNav.segments.containsKey(place)) lastSegment[place] = selectedId }
         AppScaffold(
             brand = "VaultFlow",
             brandCaption = "${state.appLabel} · on-device",
             items = items,
-            footer = listOf(settings.nav),
-            selectedId = sidebar?.parentOf?.get(selectedId)?.takeIf { p -> items.any { it.id == p } } ?: selectedId,
-            onSelect = navigate,
+            footer = if (phoneNav != null) emptyList() else listOf(settings.nav),
+            selectedId = place ?: sidebar?.parentOf?.get(selectedId)?.takeIf { p -> items.any { it.id == p } } ?: selectedId,
+            onSelect = { id -> if (phoneNav != null) navigate(phoneNav.resolve(id, present, lastSegment[id])) else navigate(id) },
             statusLine = if (state.dbReady) "Encrypted · on-device" else "Opening vault… (capture queued)",
             statusOk = state.dbReady,
             modifier = Modifier.onPreviewKeyEvent { e ->
@@ -218,14 +243,19 @@ fun VaultFlowApp(
             },
             compact = compact,
         ) {
-            val extra = extras.firstOrNull { it.nav.id == extraId }
-            val title = extra?.title ?: tabTitle(state.selectedTab, lang)
-            val subtitle = extra?.subtitle ?: tabSubtitle(state, nowMs, lang)
+            val extra = shown.firstOrNull { it.nav.id == extraId }
+            val segments = phoneNav?.segmentsFor(selectedId, present).orEmpty()
+            val title = if (segments.isNotEmpty() && phoneNav != null && place != null) placeLabel(phoneNav, place, baseItems, lang) else extra?.title ?: tabTitle(state.selectedTab, lang)
+            val subtitle = if (segments.isNotEmpty() && place == PHONE_HUB_LIFE_ID) S.SUB_LIFE.of(lang) else extra?.subtitle ?: tabSubtitle(state, nowMs, lang)
             val capture = extra?.showCapture ?: showsCapture(state.selectedTab)
             Column(Modifier.fillMaxSize().padding(horizontal = if (compact) VfSpace.l else VfSpace.xxxl)) {
                 if (compact) {
-                    CompactTopBar(title, subtitle) {
+                    val back = if (phoneNav != null && place == phoneNav.moreId && selectedId != phoneNav.moreId) phoneNav.moreId else null
+                    CompactTopBar(title, subtitle, onBack = back?.let { b -> { navigate(b) } }) {
                         com.vaultflow.shared.ui.kit.VfIconButton(VfIcons.Search, S.SEARCH_VAULT.of(lang), openCommand, size = VfSize.touch)
+                    }
+                    if (segments.isNotEmpty()) {
+                        com.vaultflow.shared.ui.kit.SegmentTabs(segments.map { it.id to it.label.of(lang) }, selectedId, navigate, Modifier.padding(top = VfSpace.xs))
                     }
                 } else {
                     VfTopBar(title, subtitle) {
@@ -243,15 +273,15 @@ fun VaultFlowApp(
                     )
                 }
                 val h2 = state.selectedTab != VaultFlowTab.HEALTH && extra == null && (state.deadLetters.isNotEmpty() || state.quarantine.isNotEmpty())
-                if (state.warnings.isNotEmpty() || state.cards.isNotEmpty() || h2) {
+                val slots = bannerSlots(state, h2)
+                // Phone: one banner per screen (the most severe) + "+N more" → System; the System screen shows them all.
+                val onSystem = extra == null && state.selectedTab == VaultFlowTab.HEALTH
+                val (visible, hidden) = if (phoneNav != null && state.guardian.available && !onSystem) collapseBanners(slots) else slots to 0
+                if (visible.isNotEmpty()) {
                     Column(Modifier.fillMaxWidth().padding(top = VfSpace.m), verticalArrangement = Arrangement.spacedBy(VfSpace.s)) {
-                        for (w in state.warnings) WarningBanner(w, state.guardian.incidents, onIntent) { extraId = null }
-                        if (h2) H2Banners(state, onIntent) // H2: capture failed · Retry; clock-skew Accept / Discard
-                        for (card in state.cards) {
-                            Banner(
-                                humanize(card.kind) + (card.ref?.let { " · $it" } ?: ""),
-                                tone = severityTone(card.severity),
-                            ) { VfButton("Dismiss", { onIntent(VaultFlowIntent.DismissCard(card.id)) }, kind = ButtonKind.GHOST, compact = true) }
+                        for (slot in visible) ShellBanner(slot, state, onIntent) { extraId = null }
+                        if (hidden > 0) {
+                            VfButton(VfStrings.get(S.BANNER_MORE, lang, hidden), { navigate(VaultFlowTab.HEALTH.name) }, kind = ButtonKind.GHOST, compact = true, icon = VfIcons.ChevronRight, modifier = Modifier.align(Alignment.End))
                         }
                     }
                 }
@@ -260,7 +290,7 @@ fun VaultFlowApp(
                         targetState = extra?.nav?.id ?: state.selectedTab.name,
                         transitionSpec = { fadeIn(VfMotion.base()) togetherWith fadeOut(VfMotion.fast()) },
                     ) { key ->
-                        val e = extras.firstOrNull { it.nav.id == key }
+                        val e = shown.firstOrNull { it.nav.id == key }
                         if (e != null) {
                             e.content()
                         } else {
@@ -290,13 +320,16 @@ fun VaultFlowApp(
 
 internal val COMPACT_MAX_WIDTH = 600.dp
 
-/** Phone header: big title, one-line subtitle, icon actions on the right. */
+/** Phone header: big title, one-line subtitle, icon actions on the right; [onBack] adds a back arrow (More pages). */
 @Composable
-private fun CompactTopBar(title: String, subtitle: String?, actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+private fun CompactTopBar(title: String, subtitle: String?, onBack: (() -> Unit)? = null, actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
     val c = com.vaultflow.shared.ui.theme.Vf.colors
     androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth().padding(top = VfSpace.m, bottom = VfSpace.xs), verticalAlignment = Alignment.CenterVertically) {
+        if (onBack != null) {
+            com.vaultflow.shared.ui.kit.VfIconButton(VfIcons.ChevronRight, com.vaultflow.shared.ui.i18n.tr(S.NAV_BACK), onBack, size = VfSize.touch, modifier = Modifier.rotate(180f))
+        }
         Column(Modifier.weight(1f)) {
-            androidx.compose.material3.Text(title, style = com.vaultflow.shared.ui.theme.Vf.type.display.copy(fontSize = 28.sp, lineHeight = 34.sp), color = c.text, maxLines = 1)
+            androidx.compose.material3.Text(title, style = com.vaultflow.shared.ui.theme.Vf.type.display.copy(fontSize = 28.sp, lineHeight = 34.sp), color = c.text, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             if (subtitle != null) androidx.compose.material3.Text(subtitle, style = com.vaultflow.shared.ui.theme.Vf.type.bodySmall, color = c.textMuted, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
         actions()
@@ -420,3 +453,65 @@ private fun WarningBanner(w: WarningUiModel, incidents: List<IncidentUi>, onInte
 }
 /** Select a tab ([VaultFlowTab] name) or an extra destination by id from inside a screen (e.g. Dashboard cards). */
 val LocalVfNavigate = androidx.compose.runtime.staticCompositionLocalOf<(String) -> Unit> { {} }
+
+/** Phone 5-place layout: Inbox is the one queue (captures + clarify questions + approvals); Ask and Vault link to it. */
+val LocalVfInboxQueue = androidx.compose.runtime.compositionLocalOf { false }
+
+/** The 5 bottom-bar items; Inbox's badge counts everything waiting there (captures, approvals, questions). */
+internal fun phoneBottomItems(layout: BottomNavLayout, all: List<NavItem>, state: VaultFlowUiState, lang: UiLang): List<NavItem> = layout.bottom.mapNotNull { id ->
+    val item = all.firstOrNull { it.id == id }
+    when {
+        item != null && id == VaultFlowTab.INBOX.name -> item.copy(group = null, count = ((item.count ?: 0) + state.ask.approvals.size + state.vault.clarify.size).takeIf { it > 0 })
+        item != null -> item.copy(group = null)
+        else -> layout.labels[id]?.let { label -> NavItem(id, label.of(lang), if (id == layout.moreId) VfIcons.Command else VfIcons.Activity) }
+    }
+}
+
+/** Title of a place with segments: its bottom-bar label (Plan, Life). */
+private fun placeLabel(layout: BottomNavLayout, place: String, all: List<NavItem>, lang: UiLang): String =
+    layout.labels[place]?.of(lang) ?: all.firstOrNull { it.id == place }?.label ?: place
+
+/** Shell banners in Desk order (warnings · H2 capture failures · H2 clock-skew holds · cards) with their severity. */
+internal fun bannerSlots(state: VaultFlowUiState, h2: Boolean): List<BannerSlot> = buildList {
+    state.warnings.forEachIndexed { i, w -> add(BannerSlot("w$i", if (w.messageCode == com.vaultflow.shared.store.VAULT_OPEN_FAILED) 4 else bannerRank(Tone.WARNING))) }
+    if (h2 && state.deadLetters.isNotEmpty()) add(BannerSlot("dead", bannerRank(Tone.DANGER)))
+    if (h2) state.quarantine.forEachIndexed { i, _ -> add(BannerSlot("q$i", bannerRank(Tone.WARNING))) }
+    state.cards.forEachIndexed { i, card -> add(BannerSlot("c$i", bannerRank(severityTone(card.severity)))) }
+}
+
+@Composable
+private fun ShellBanner(slot: BannerSlot, state: VaultFlowUiState, onIntent: (VaultFlowIntent) -> Unit, onLeaveExtra: () -> Unit) {
+    val k = slot.key
+    when {
+        k == "dead" -> DeadLettersBanner(state.deadLetters, onIntent)
+        k.startsWith("w") -> state.warnings.getOrNull(k.drop(1).toInt())?.let { WarningBanner(it, state.guardian.incidents, onIntent, onLeaveExtra) }
+        k.startsWith("q") -> state.quarantine.getOrNull(k.drop(1).toInt())?.let { QuarantineBanner(it, onIntent) }
+        k.startsWith("c") -> state.cards.getOrNull(k.drop(1).toInt())?.let { card ->
+            Banner(humanize(card.kind) + (card.ref?.let { " · $it" } ?: ""), tone = severityTone(card.severity)) {
+                VfButton("Dismiss", { onIntent(VaultFlowIntent.DismissCard(card.id)) }, kind = ButtonKind.GHOST, compact = true)
+            }
+        }
+    }
+}
+
+/** Phone More page: one short list; every row opens its destination (Today, Search vault, Ask, Settings, System, …). */
+@Composable
+private fun MorePage(layout: BottomNavLayout, ids: List<String>, items: List<NavItem>, lang: UiLang, navigate: (String) -> Unit) {
+    val c = com.vaultflow.shared.ui.theme.Vf.colors
+    Column(
+        Modifier.fillMaxWidth().verticalScroll(androidx.compose.foundation.rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(VfSpace.s),
+    ) {
+        for (id in ids) {
+            val row = layout.moreRows.firstOrNull { it.id == id }
+            val item = items.firstOrNull { it.id == id }
+            com.vaultflow.shared.ui.kit.ListRow(
+                title = row?.label?.of(lang) ?: item?.label ?: id,
+                subtitle = row?.caption?.of(lang),
+                leading = { androidx.compose.material3.Icon(item?.icon ?: VfIcons.Command, contentDescription = null, tint = c.textMuted, modifier = Modifier.size(VfSize.iconL)) },
+                trailing = { androidx.compose.material3.Icon(VfIcons.ChevronRight, contentDescription = null, tint = c.textFaint, modifier = Modifier.size(VfSize.iconL)) },
+                onClick = { navigate(id) },
+            )
+        }
+    }
+}

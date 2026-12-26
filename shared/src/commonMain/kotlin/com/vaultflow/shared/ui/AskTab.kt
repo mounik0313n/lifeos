@@ -64,6 +64,8 @@ import com.vaultflow.shared.ui.theme.VfSpace
  */
 @Composable
 fun AskTab(state: AskUiState, onIntent: (VaultFlowIntent) -> Unit, updates: BrainUpdatesUiState? = null) {
+    val inboxQueue = LocalVfInboxQueue.current
+    val approvalsHeader = tr(S.INBOX_APPROVALS)
     Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(VfSpace.xxl)) {
         Column(Modifier.weight(1f).fillMaxHeight()) {
             LazyColumn(
@@ -71,20 +73,7 @@ fun AskTab(state: AskUiState, onIntent: (VaultFlowIntent) -> Unit, updates: Brai
                 verticalArrangement = Arrangement.spacedBy(VfSpace.m),
                 contentPadding = PaddingValues(bottom = VfSpace.xxl),
             ) {
-                state.message?.let { m ->
-                    item(key = "msg") {
-                        Banner(m, tone = Tone.INFO) {
-                            // Phone §3.1: the Brain rail is hidden below 600 dp, so the install action lives in the banner.
-                            if (PhoneModelText.offersInstall(m)) {
-                                VfButton(PhoneModelText.INSTALL_ACTION, { onIntent(AskIntent.BrainStart) }, kind = ButtonKind.AI, compact = true)
-                            }
-                            state.lastApprovalSagaId?.let { saga ->
-                                VfButton(tr(S.ASK_UNDO_APPROVAL), { onIntent(AskIntent.UndoSaga(saga)) }, icon = VfIcons.Undo, compact = true)
-                            }
-                            VfButton(tr(S.C_OK), { onIntent(AskIntent.DismissMessage) }, kind = ButtonKind.GHOST, compact = true)
-                        }
-                    }
-                }
+                state.message?.let { m -> item(key = "msg") { AskMessageBanner(m, state, onIntent) } }
                 val last = state.last
                 if (last == null && state.approvals.isEmpty() && state.history.isEmpty() && !state.running) {
                     item(key = "empty") {
@@ -94,8 +83,11 @@ fun AskTab(state: AskUiState, onIntent: (VaultFlowIntent) -> Unit, updates: Brai
                 if (last != null) item(key = "last") { CompanionTurn(last, onIntent) }
                 if (state.running) item(key = "thinking") { Thinking() }
                 state.question?.let { q -> item(key = "question") { AskQuestionCard(q, state.questionAnswer, state.running, onIntent) } } // Slice 8d
-                if (state.approvals.isNotEmpty()) {
-                    item(key = "appr-h") { SectionHeader("Needs your approval", count = state.approvals.size) }
+                if (state.approvals.isNotEmpty() && inboxQueue) {
+                    // Phone: approvals live in the Inbox queue; Ask links there (same cards, same intents).
+                    item(key = "appr-link") { ApprovalsInInboxRow(state.approvals.size) }
+                } else if (state.approvals.isNotEmpty()) {
+                    item(key = "appr-h") { SectionHeader(approvalsHeader, count = state.approvals.size) }
                     items(state.approvals, key = { "appr-" + it.actionId }) { card -> ApprovalCard(card, state, onIntent) }
                 }
                 if (state.history.isNotEmpty()) {
@@ -248,8 +240,31 @@ private fun riskTone(risk: String): Tone = when (risk) {
     else -> Tone.DANGER
 }
 
+/** Ask's feedback line (approved · Undo, model install, errors); also shown on the phone Inbox queue. */
 @Composable
-private fun ApprovalCard(card: ApprovalCardUi, state: AskUiState, onIntent: (VaultFlowIntent) -> Unit) {
+internal fun AskMessageBanner(m: String, state: AskUiState, onIntent: (VaultFlowIntent) -> Unit) {
+    Banner(m, tone = Tone.INFO) {
+        // Phone §3.1: the Brain rail is hidden below 600 dp, so the install action lives in the banner.
+        if (PhoneModelText.offersInstall(m)) {
+            VfButton(PhoneModelText.INSTALL_ACTION, { onIntent(AskIntent.BrainStart) }, kind = ButtonKind.AI, compact = true)
+        }
+        state.lastApprovalSagaId?.let { saga ->
+            VfButton(tr(S.ASK_UNDO_APPROVAL), { onIntent(AskIntent.UndoSaga(saga)) }, icon = VfIcons.Undo, compact = true)
+        }
+        VfButton(tr(S.C_OK), { onIntent(AskIntent.DismissMessage) }, kind = ButtonKind.GHOST, compact = true)
+    }
+}
+
+@Composable
+private fun ApprovalsInInboxRow(n: Int) {
+    val navigate = LocalVfNavigate.current
+    Banner(tr(S.ASK_IN_INBOX, n), tone = Tone.INFO, icon = VfIcons.Inbox) {
+        VfButton(tr(S.INBOX_OPEN), { navigate(VaultFlowTab.INBOX.name) }, kind = ButtonKind.PRIMARY, compact = true)
+    }
+}
+
+@Composable
+internal fun ApprovalCard(card: ApprovalCardUi, state: AskUiState, onIntent: (VaultFlowIntent) -> Unit) {
     val c = Vf.colors
     val t = c.tone(riskTone(card.risk))
     val nowMs = LocalVfNowMs.current

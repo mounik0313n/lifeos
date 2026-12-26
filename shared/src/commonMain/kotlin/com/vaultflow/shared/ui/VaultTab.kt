@@ -38,6 +38,8 @@ import com.vaultflow.shared.ui.theme.VfSpace
  */
 @Composable
 fun VaultTab(vault: VaultUiState, projects: List<ProjectUiModel>, onIntent: (VaultFlowIntent) -> Unit) {
+    val inboxQueue = LocalVfInboxQueue.current
+    val questions = com.vaultflow.shared.ui.i18n.tr(com.vaultflow.shared.ui.i18n.S.INBOX_QUESTIONS)
     Column(Modifier.readableWidth().fillMaxSize()) {
         VfTextField(
             value = vault.query,
@@ -65,8 +67,10 @@ fun VaultTab(vault: VaultUiState, projects: List<ProjectUiModel>, onIntent: (Vau
             verticalArrangement = Arrangement.spacedBy(VfSpace.s),
             contentPadding = PaddingValues(bottom = VfSpace.huge + VfSpace.huge),
         ) {
-            if (vault.query.isBlank() && vault.clarify.isNotEmpty()) {
-                item(key = "clarify-h") { SectionHeader("Quick questions", count = vault.clarify.size) }
+            // Phone: clarify questions live in the Inbox queue (same cards, same intents).
+            val clarifyHere = vault.query.isBlank() && vault.clarify.isNotEmpty() && !inboxQueue
+            if (clarifyHere) {
+                item(key = "clarify-h") { SectionHeader(questions, count = vault.clarify.size) }
                 items(vault.clarify, key = { "clarify-" + it.id }) { cl -> ClarifyCardView(cl, onIntent) }
             }
             val rows = if (vault.query.isBlank()) vault.recent else vault.results
@@ -77,7 +81,7 @@ fun VaultTab(vault: VaultUiState, projects: List<ProjectUiModel>, onIntent: (Vau
                 item(key = "searching") { SkeletonRows(3) }
             } else if (vault.query.isNotBlank() && rows.isEmpty()) {
                 item(key = "none") { EmptyState(EmptyArt.SEARCH, VaultMessages.NO_RESULTS, "Try fewer words, or a person or project name.") }
-            } else if (vault.query.isBlank() && rows.isEmpty() && vault.clarify.isEmpty()) {
+            } else if (vault.query.isBlank() && rows.isEmpty() && !clarifyHere) {
                 item(key = "blank") { EmptyState(EmptyArt.SEARCH, "Search everything you've captured", "Keyword, meaning and links between items, all on this device.") }
             }
             items(rows, key = { "r-" + it.item.id }) { r ->
@@ -107,7 +111,7 @@ private fun SourceChips(r: VaultResultUiModel) {
 }
 
 @Composable
-private fun ClarifyCardView(cl: ClarifyUiModel, onIntent: (VaultFlowIntent) -> Unit) {
+internal fun ClarifyCardView(cl: ClarifyUiModel, onIntent: (VaultFlowIntent) -> Unit) {
     val c = Vf.colors
     VfSurface(Modifier.fillMaxWidth(), borderColor = c.accent.copy(alpha = 0.3f)) {
         Column(Modifier.fillMaxWidth().padding(VfSpace.l)) {

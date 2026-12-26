@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -322,7 +323,9 @@ private fun Timeline(
                             IstFormatter.formatTime(plan.dayStartMs + nowMin * 60_000L),
                             style = Vf.type.time,
                             color = c.onAccent,
-                            modifier = Modifier.clip(VfRadius.pill).background(c.accent).padding(horizontal = VfSpace.xs + VfSpace.xxs),
+                            maxLines = 1,
+                            softWrap = false, // large text: one line that may overhang the gutter, never "14:1 / 0"
+                            modifier = Modifier.wrapContentWidth(Alignment.Start, unbounded = true).clip(VfRadius.pill).background(c.accent).padding(horizontal = VfSpace.xs + VfSpace.xxs),
                         )
                     }
                     NowPulseDot()

@@ -12,7 +12,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -113,14 +119,44 @@ internal fun GuideTodaySection(g: GuideUiState, onIntent: (VaultFlowIntent) -> U
 
 @Composable
 private fun ButtonsRow(a: GuideAction, primary: Boolean, onIntent: (VaultFlowIntent) -> Unit) {
+    // Phone: primary + at most 2 secondary buttons (1 at large text), the rest behind "⋯"; Desk: all inline.
+    val (inline, overflow) = splitGuideButtons(a.buttons, Vf.compact, guideSecondarySlots(LocalDensity.current.fontScale))
     Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = VfSpace.m),
+        Modifier.fillMaxWidth().padding(top = VfSpace.m),
         horizontalArrangement = Arrangement.spacedBy(VfSpace.s),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        a.buttons.forEachIndexed { i, b ->
+        inline.forEachIndexed { i, b ->
             VfButton(guideLabel(b), { onIntent(GuideIntent.Act(a, b)) }, kind = if (primary && i == 0) ButtonKind.PRIMARY else ButtonKind.SECONDARY, compact = i > 0, icon = if (i == 0) VfIcons.Check else null)
         }
+        if (overflow.isNotEmpty()) {
+            var open by remember { mutableStateOf(false) }
+            val moreLabel = tr(S.C_MORE_ACTIONS)
+            Box {
+                VfButton("⋯", { open = true }, kind = ButtonKind.GHOST, compact = true, modifier = Modifier.semantics { contentDescription = moreLabel })
+                DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                    for (b in overflow) {
+                        DropdownMenuItem(text = { Text(guideLabel(b), style = Vf.type.body) }, onClick = {
+                            open = false
+                            onIntent(GuideIntent.Act(a, b))
+                        })
+                    }
+                }
+            }
+        }
     }
+}
+
+/** Secondary buttons shown inline on a phone Guide card: 2, or 1 when the system font is 1.2× or larger. */
+internal fun guideSecondarySlots(fontScale: Float): Int = if (fontScale >= 1.2f) 1 else 2
+
+/**
+ * Splits a Guide card's buttons into the inline row and the "⋯" menu. Desk ([compact] = false): all inline.
+ * Phone: the primary + [maxSecondary] secondary buttons inline, the rest in the menu (order kept).
+ */
+internal fun <T> splitGuideButtons(buttons: List<T>, compact: Boolean, maxSecondary: Int = 2): Pair<List<T>, List<T>> {
+    val keep = 1 + maxSecondary.coerceAtLeast(0)
+    return if (!compact || buttons.size <= keep) buttons to emptyList() else buttons.take(keep) to buttons.drop(keep)
 }
 
 @Composable

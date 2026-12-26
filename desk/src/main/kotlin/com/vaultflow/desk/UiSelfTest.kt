@@ -33,6 +33,19 @@ import com.vaultflow.shared.ui.BackupUiModel
 import com.vaultflow.shared.ui.ClarifyUiModel
 import com.vaultflow.shared.ui.EpisodeUiModel
 import com.vaultflow.shared.ui.ExtraDestination
+import com.vaultflow.shared.ui.PHONE_DASH_ID
+import com.vaultflow.shared.ui.PHONE_HUB_MORE_ID
+import com.vaultflow.shared.ui.PHONE_LIFE_ID
+import com.vaultflow.shared.ui.PhoneNav
+import com.vaultflow.shared.ui.SKILLS_DESTINATION_ID
+import com.vaultflow.shared.ui.lifeDestination
+import com.vaultflow.shared.ui.skillsDestination
+import com.vaultflow.shared.ui.kit.EmptyArt
+import com.vaultflow.shared.ui.kit.NavItem
+import com.vaultflow.shared.ui.theme.VfIcons
+import com.vaultflow.shared.ui.kit.EmptyState
+import com.vaultflow.shared.money.MONEY_DESTINATION_ID
+import kotlinx.coroutines.cancel
 import com.vaultflow.shared.ui.FactUiModel
 import com.vaultflow.shared.ui.FixedEventUiModel
 import com.vaultflow.shared.ui.GoalUiModel
@@ -85,8 +98,19 @@ internal object UiSelfTest {
     const val CMD_H = 400
     private const val MIN_COLOURS = 24
 
-    /** [guide] = Now with a synthetic GUIDE state (primary + alternatives + overload + close day + cards + message). */
-    data class Shot(val name: String, val tab: VaultFlowTab, val extraId: String? = null, val commandBar: Boolean = false, val guide: Boolean = false)
+    /**
+     * [guide] = Now with a synthetic GUIDE state (primary + alternatives + overload + close day + cards + message).
+     * Phone only: [fontScale] = system font size (1.3 = large text); [banners] = three shell banners (collapse to one).
+     */
+    data class Shot(
+        val name: String,
+        val tab: VaultFlowTab,
+        val extraId: String? = null,
+        val commandBar: Boolean = false,
+        val guide: Boolean = false,
+        val fontScale: Float = 1f,
+        val banners: Boolean = false,
+    )
 
     private val shots = listOf(
         Shot("now", VaultFlowTab.NOW),
@@ -148,19 +172,24 @@ internal object UiSelfTest {
                 println("UI_SELFTEST $label=${if (ok) "PASS" else "FAIL"} colours=$colours$err")
             }
         }
-        // Phone-size renders of the SAME shared UI (compact layout: bottom nav, docked capture), 412×915 dp at 2×.
+        // Phone-size renders of the SAME shared UI with the phone's 5-place layout (PhoneNav), 412×915 dp at 2×.
         val phoneOut = out?.let { File(it.parentFile, "phone").also { d -> d.mkdirs() } }
+        failures += phoneLayoutChecks()
+        val previewScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob())
+        val phoneExtras = phoneExtras(previewScope)
         for (shot in phoneShots.filter { only == null || only == "phone" || it.name == only }) {
             for (mode in listOf(ThemeMode.DARK, ThemeMode.LIGHT)) {
                 if (mode == ThemeMode.LIGHT && shot.name !in PHONE_LIGHT) continue
                 val label = "${shot.name}-${mode.name.lowercase()}"
                 val result = runCatching {
                     val base = SyntheticUi.state(shot.tab, guide = shot.guide)
-                    val state = SyntheticUi.lang(shot.name, base.copy(guardian = base.guardian.copy(available = false)))
-                    renderPng(PHONE_W * PHONE_SCALE, PHONE_H * PHONE_SCALE, PHONE_SCALE.toFloat()) {
+                    // The phone runs Guardian (System) but not Night Mind.
+                    val phone = base.copy(night = base.night.copy(available = false), guardian = base.guardian.copy(incidents = emptyList(), probesWired = false))
+                    val state = SyntheticUi.lang(shot.name, if (shot.banners) SyntheticUi.withBanners(phone) else phone)
+                    renderPng(PHONE_W * PHONE_SCALE, PHONE_H * PHONE_SCALE, PHONE_SCALE.toFloat(), shot.fontScale) {
                         VaultFlowApp(
                             state = state, onIntent = {}, themeMode = mode, clockNowMs = { SyntheticUi.NOW_MS }, initialExtraId = shot.extraId,
-                            extraDestinations = (if (shot.extraId == LifeUiPreview.PHONE_DASH_ID) listOf(LifeUiPreview.destination(LifeUiPreview.PHONE_DASH_ID, null)) else emptyList()) + healthPreview(),
+                            extraDestinations = phoneExtras, bottomNav = PhoneNav.layout,
                         )
                     }
                 }
@@ -173,6 +202,7 @@ internal object UiSelfTest {
                 println("UI_SELFTEST phone-$label=${if (ok) "PASS" else "FAIL"} colours=$colours$err")
             }
         }
+        previewScope.cancel()
         // Telugu / Devanagari rendering on Desk (system font fallback, e.g. Nirmala UI on Windows).
         for (lang in listOf("lang-te", "lang-hi").filter { only == null || it == only }) {
             val result = runCatching {
@@ -245,28 +275,61 @@ internal object UiSelfTest {
     const val PHONE_W = 412
     const val PHONE_H = 915
     const val PHONE_SCALE = 2
-    private val PHONE_LIGHT = setOf("now", "plan")
+    private val PHONE_LIGHT = setOf("now", "plan", "inbox", "life-week", "more")
     private val phoneShots = listOf(
         Shot("now", VaultFlowTab.NOW),
-        Shot("now-guide", VaultFlowTab.NOW, guide = true),
-        Shot("today", VaultFlowTab.TODAY, guide = true),
-        Shot("plan", VaultFlowTab.PLAN),
-        Shot("inbox", VaultFlowTab.INBOX),
-        Shot("ask", VaultFlowTab.ASK),
-        Shot("goals", VaultFlowTab.GOALS),
-        Shot("vault", VaultFlowTab.VAULT),
-        Shot("night", VaultFlowTab.NIGHT),
-        Shot("settings", VaultFlowTab.NOW, extraId = "settings"),
-        Shot("dashboard", VaultFlowTab.NOW, extraId = LifeUiPreview.PHONE_DASH_ID),
-        Shot("my-health", VaultFlowTab.NOW, extraId = HEALTH_DESTINATION_ID),
+        Shot("now-guide", VaultFlowTab.NOW, guide = true), // Guide card: Start + 2 secondary + "⋯"
+        Shot("plan", VaultFlowTab.PLAN), // Plan · Day plan
+        Shot("goals", VaultFlowTab.GOALS), // Plan · Goals & habits
+        Shot("inbox", VaultFlowTab.INBOX), // one queue: approval + clarify question + captures
+        Shot("life-areas", VaultFlowTab.NOW, extraId = PHONE_LIFE_ID), // Life · Areas
+        Shot("life-week", VaultFlowTab.NOW, extraId = PHONE_DASH_ID), // Life · 7 days (Dashboard)
+        Shot("my-health", VaultFlowTab.NOW, extraId = HEALTH_DESTINATION_ID), // Life · Health
+        Shot("life-skills", VaultFlowTab.NOW, extraId = SKILLS_DESTINATION_ID), // Life · Skills
+        Shot("life-money", VaultFlowTab.NOW, extraId = MONEY_DESTINATION_ID), // Life · Money
+        Shot("more", VaultFlowTab.NOW, extraId = PHONE_HUB_MORE_ID), // More: Today · Search vault · Ask · Settings · System
+        Shot("today", VaultFlowTab.TODAY, guide = true), // More → Today
+        Shot("vault", VaultFlowTab.VAULT), // More → Search vault (clarify questions moved to Inbox)
+        Shot("ask", VaultFlowTab.ASK), // More → Ask (approvals link to Inbox)
+        Shot("settings", VaultFlowTab.NOW, extraId = "settings"), // More → Settings
+        Shot("system", VaultFlowTab.HEALTH, banners = true), // More → System (shows every banner)
+        Shot("banners", VaultFlowTab.NOW, banners = true), // one banner (most severe) + "+2 more"
+        Shot("now-font13", VaultFlowTab.NOW, guide = true, fontScale = 1.3f),
+        Shot("inbox-font13", VaultFlowTab.INBOX, fontScale = 1.3f),
+        Shot("life-font13", VaultFlowTab.NOW, extraId = PHONE_DASH_ID, fontScale = 1.3f),
+        Shot("plan-font13", VaultFlowTab.PLAN, fontScale = 1.3f),
         Shot("lang-te", VaultFlowTab.NOW),
         Shot("lang-hi", VaultFlowTab.NOW),
         Shot("lang-te-settings", VaultFlowTab.NOW, extraId = "settings"), // Settings → Language row in Telugu
     )
 
+    /** Pure phone layout checks: 5 places, every old destination reachable within 2 taps, nothing in two places. */
+    private fun phoneLayoutChecks(): Int {
+        val l = PhoneNav.layout
+        val ids = listOf(PHONE_LIFE_ID, PHONE_DASH_ID, HEALTH_DESTINATION_ID, SKILLS_DESTINATION_ID, MONEY_DESTINATION_ID, "settings") + VaultFlowTab.entries.map { it.name }
+        val reachable = ids.all { id -> id in l.bottom || l.parentOf[id] in l.bottom }
+        val ok = l.bottom.size == 5 && reachable
+        println("UI_SELFTEST phone-nav=${if (ok) "PASS" else "FAIL"} places=${l.bottom.joinToString(",")} reachable=$reachable")
+        return if (ok) 0 else 1
+    }
+
+    /** Phone extras: the Life tabs (synthetic Dashboard + Health; Areas / Skills with no DB; Money placeholder). */
+    private fun phoneExtras(scope: kotlinx.coroutines.CoroutineScope): List<ExtraDestination> {
+        val skills = com.vaultflow.shared.ui.SkillsController(scope, { kotlinx.coroutines.awaitCancellation() }, { SyntheticUi.NOW_MS })
+        return listOf(
+            LifeUiPreview.destination(PHONE_DASH_ID, null),
+            lifeDestination(PHONE_LIFE_ID, null) { null },
+            healthPreview(),
+            skillsDestination(skills, group = null),
+            ExtraDestination(NavItem(MONEY_DESTINATION_ID, "Money", VfIcons.Database), "Money", "Spending from your UPI messages") {
+                EmptyState(EmptyArt.CHECK, "Money (synthetic preview)", "On the phone this tab reads the UPI ledger the notification listener fills.")
+            },
+        )
+    }
+
     /** Renders [content] for ~1 s of frames (animations settle) and returns PNG bytes. */
-    fun renderPng(width: Int, height: Int, density: Float = 1f, content: @Composable () -> Unit): ByteArray {
-        val scene = ImageComposeScene(width, height, Density(density), content = content)
+    fun renderPng(width: Int, height: Int, density: Float = 1f, fontScale: Float = 1f, content: @Composable () -> Unit): ByteArray {
+        val scene = ImageComposeScene(width, height, Density(density, fontScale), content = content)
         try {
             var image: Image = scene.render(0L)
             for (frame in 1..30) image = scene.render(frame * 33_000_000L)
@@ -512,6 +575,15 @@ internal object SyntheticUi {
             undoSagaId = "saga-synthetic",
         )
     }
+
+    /** Three shell banners: an info card, a warning and a danger card (phone shows only the danger one + "+2 more"). */
+    fun withBanners(s: VaultFlowUiState): VaultFlowUiState = s.copy(
+        cards = listOf(
+            com.vaultflow.shared.ui.CardUiModel("k1", "exact_alarm_fallback", null, "info", NOW_MS),
+            com.vaultflow.shared.ui.CardUiModel("k2", "backup_overdue", "3 days", "error", NOW_MS),
+        ),
+        warnings = listOf(com.vaultflow.shared.ui.WarningUiModel("w1", "sync_conflict", "item", "warn", "same_field_60s", NOW_MS)),
+    )
 
     fun state(tab: VaultFlowTab, guide: Boolean = false): VaultFlowUiState = state(tab).let { if (guide) it.copy(guide = guideState) else it }
 

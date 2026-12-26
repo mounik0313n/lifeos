@@ -11,6 +11,9 @@ internal const val NOW_NEXT_MAX = 5
 /** Max pills in the Now day strip. */
 internal const val NOW_STRIP_MAX = 4
 
+/** Phone: strip pills drawn side by side (the header still counts every block ahead). */
+internal const val NOW_STRIP_PHONE = 2
+
 /** The single banner Now may show: danger first, else the guide message (with Undo). */
 enum class NowBanner { GOALS_DANGER, GUIDE_MESSAGE }
 

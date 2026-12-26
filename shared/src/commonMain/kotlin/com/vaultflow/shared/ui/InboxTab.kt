@@ -27,6 +27,7 @@ import com.vaultflow.shared.ui.theme.VfSpace
 internal fun InboxTab(state: VaultFlowUiState, onIntent: (VaultFlowIntent) -> Unit) {
     val nowMs = LocalVfNowMs.current
     val groups = inboxGroups(state.inboxItems, nowMs)
+    val queue = LocalVfInboxQueue.current
     LazyColumn(
         Modifier.readableWidth().fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(VfSpace.s),
@@ -37,7 +38,20 @@ internal fun InboxTab(state: VaultFlowUiState, onIntent: (VaultFlowIntent) -> Un
                 Banner(msg, tone = Tone.DANGER) { VfButton(tr(S.C_OK), { onIntent(GoalsIntent.DismissGoalsMessage) }, kind = ButtonKind.GHOST, compact = true) }
             }
         }
-        if (state.inboxItems.isEmpty()) {
+        // Phone: one queue for everything that needs you: approvals (from Ask) and clarify questions (from Vault) first.
+        if (queue) {
+            state.ask.message?.let { m -> item(key = "ask-msg") { AskMessageBanner(m, state.ask, onIntent) } }
+            if (state.ask.approvals.isNotEmpty()) {
+                item(key = "appr-h") { SectionHeader(tr(S.INBOX_APPROVALS), count = state.ask.approvals.size) }
+                items(state.ask.approvals, key = { "appr-" + it.actionId }) { card -> ApprovalCard(card, state.ask, onIntent) }
+            }
+            if (state.vault.clarify.isNotEmpty()) {
+                item(key = "clarify-h") { SectionHeader(tr(S.INBOX_QUESTIONS), count = state.vault.clarify.size) }
+                items(state.vault.clarify, key = { "clarify-" + it.id }) { cl -> ClarifyCardView(cl, onIntent) }
+            }
+        }
+        val nothingWaits = !queue || (state.ask.approvals.isEmpty() && state.vault.clarify.isEmpty())
+        if (state.inboxItems.isEmpty() && nothingWaits) {
             item(key = "empty") { EmptyState(EmptyArt.INBOX, tr(S.INBOX_EMPTY_TITLE), tr(S.INBOX_EMPTY_BODY)) }
         }
         for ((label, rows) in groups) {

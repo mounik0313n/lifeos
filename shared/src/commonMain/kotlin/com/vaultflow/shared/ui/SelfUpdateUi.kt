@@ -1,6 +1,7 @@
 package com.vaultflow.shared.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -188,8 +189,13 @@ object BrainUpdatesReadModel {
 fun BrainUpdatesSection(s: BrainUpdatesUiState, onIntent: (VaultFlowIntent) -> Unit) {
     val c = Vf.colors
     VfCard {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
+        // Phone: the three actions go on their own row under the title (no squeezed title column).
+        if (Vf.compact) {
+            Text("Brain updates", style = Vf.type.title, color = c.text)
+            Text("Prompts, few-shots, Reflex heads and model files pass eval gates before they go live.", style = Vf.type.caption, color = c.textFaint)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = if (Vf.compact) Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()) else Modifier) {
+            if (!Vf.compact) Column(Modifier.weight(1f)) {
                 Text("Brain updates", style = Vf.type.title, color = c.text)
                 Text("Prompts, few-shots, Reflex heads and model files pass eval gates before they go live.", style = Vf.type.caption, color = c.textFaint)
             }

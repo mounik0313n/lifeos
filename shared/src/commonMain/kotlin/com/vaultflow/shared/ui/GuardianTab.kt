@@ -150,26 +150,34 @@ fun GuardianTab(state: VaultFlowUiState, onIntent: (VaultFlowIntent) -> Unit) {
 @Composable
 fun H2Banners(state: VaultFlowUiState, onIntent: (VaultFlowIntent) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(VfSpace.s)) {
-        if (state.deadLetters.isNotEmpty()) {
-            val n = state.deadLetters.size
-            Banner(
-                state.deadLetters.joinToString(" · ") { "\"${it.preview}\"" },
-                tone = Tone.DANGER,
-                title = "$n capture${if (n == 1) "" else "s"} failed to save",
-            ) {
-                VfButton("Retry", { onIntent(GuardianIntent.RetryDeadLetters) }, kind = ButtonKind.PRIMARY, icon = VfIcons.Refresh, compact = true)
-            }
-        }
-        for (qn in state.quarantine) {
-            Banner(
-                "Accept applies them now (they win edits until real time catches up). Discard drops them; the device must resend.",
-                tone = Tone.WARNING,
-                title = "Device ${qn.node}: clock is ${qn.aheadMin / 60} h ahead. ${qn.held} change(s) held, not applied.",
-            ) {
-                VfButton("Accept", { onIntent(GuardianIntent.AcceptQuarantine(qn.node)) }, compact = true)
-                VfButton("Discard", { onIntent(GuardianIntent.DiscardQuarantine(qn.node)) }, kind = ButtonKind.GHOST, compact = true)
-            }
-        }
+        if (state.deadLetters.isNotEmpty()) DeadLettersBanner(state.deadLetters, onIntent)
+        for (qn in state.quarantine) QuarantineBanner(qn, onIntent)
+    }
+}
+
+/** H2: captures that failed to save, with Retry. */
+@Composable
+internal fun DeadLettersBanner(deadLetters: List<DeadLetterUi>, onIntent: (VaultFlowIntent) -> Unit) {
+    val n = deadLetters.size
+    Banner(
+        deadLetters.joinToString(" · ") { "\"${it.preview}\"" },
+        tone = Tone.DANGER,
+        title = "$n capture${if (n == 1) "" else "s"} failed to save",
+    ) {
+        VfButton("Retry", { onIntent(GuardianIntent.RetryDeadLetters) }, kind = ButtonKind.PRIMARY, icon = VfIcons.Refresh, compact = true)
+    }
+}
+
+/** H2: a device whose clock ran ahead; its changes are held until Accept / Discard. */
+@Composable
+internal fun QuarantineBanner(qn: QuarantineUi, onIntent: (VaultFlowIntent) -> Unit) {
+    Banner(
+        "Accept applies them now (they win edits until real time catches up). Discard drops them; the device must resend.",
+        tone = Tone.WARNING,
+        title = "Device ${qn.node}: clock is ${qn.aheadMin / 60} h ahead. ${qn.held} change(s) held, not applied.",
+    ) {
+        VfButton("Accept", { onIntent(GuardianIntent.AcceptQuarantine(qn.node)) }, compact = true)
+        VfButton("Discard", { onIntent(GuardianIntent.DiscardQuarantine(qn.node)) }, kind = ButtonKind.GHOST, compact = true)
     }
 }
 

@@ -363,8 +363,9 @@ private fun CompactScaffold(
     content: @Composable () -> Unit,
 ) {
     val c = Vf.colors
-    val primary = all.take(BOTTOM_SLOTS)
-    val rest = all.drop(BOTTOM_SLOTS)
+    // Five or fewer destinations (the phone's 5 places) are all drawn; more → four + a "More" sheet.
+    val primary = if (all.size <= BOTTOM_SLOTS + 1) all else all.take(BOTTOM_SLOTS)
+    val rest = all.drop(primary.size)
     var moreOpen by remember { mutableStateOf(false) }
     Box(modifier.fillMaxSize().background(c.bg).aurora().windowInsetsPadding(WindowInsets.safeDrawing)) {
         Column(Modifier.fillMaxSize()) {
@@ -449,7 +450,36 @@ private fun RowScope.BottomItem(label: String, icon: ImageVector, count: Int?, s
             }
         }
         // Text starts with the label so phone harnesses find "Now", "Inbox", ... by prefix.
-        Text(label, style = Vf.type.caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), color = if (selected) c.text else c.textMuted, maxLines = 1, modifier = Modifier.padding(top = VfSpace.xxs))
+        Text(label, style = Vf.type.caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), color = if (selected) c.text else c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = VfSpace.xxs))
+    }
+}
+
+/**
+ * Phone: a place's segmented tabs (Plan: Day plan · Goals & habits; Life: Areas · 7 days · Health · Skills · Money).
+ * Each tab is a 48 dp touch target around a solid pill.
+ */
+@Composable
+fun SegmentTabs(options: List<Pair<String, String>>, selectedId: String, onSelect: (String) -> Unit, modifier: Modifier = Modifier) {
+    val c = Vf.colors
+    // Equal cells across the full width: nothing scrolls off-screen at large text (labels ellipsize instead).
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(VfSpace.xs), verticalAlignment = Alignment.CenterVertically) {
+        for ((id, label) in options) {
+            val on = id == selectedId
+            Box(
+                Modifier.weight(1f).heightIn(min = VfSize.touch).clip(VfRadius.pill)
+                    .clickable(role = Role.Tab) { onSelect(id) }
+                    .semantics { this.selected = on; contentDescription = label },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    Modifier.fillMaxWidth().clip(VfRadius.pill)
+                        .background(if (on) c.accentSoft else c.surface)
+                        .border(VfSize.hairline, if (on) c.accentFaint else c.border, VfRadius.pill)
+                        .padding(horizontal = VfSpace.xs, vertical = VfSpace.s),
+                    contentAlignment = Alignment.Center,
+                ) { Text(label, style = Vf.type.label, color = if (on) c.text else c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            }
+        }
     }
 }
 

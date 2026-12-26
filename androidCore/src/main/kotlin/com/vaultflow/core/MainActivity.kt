@@ -15,6 +15,9 @@ import com.vaultflow.shared.health.HEALTH_DESTINATION_ID
 import com.vaultflow.shared.health.HealthController
 import com.vaultflow.shared.health.HealthPanel
 import com.vaultflow.shared.health.healthDestination
+import com.vaultflow.shared.ui.PHONE_DASH_ID
+import com.vaultflow.shared.ui.PHONE_LIFE_ID
+import com.vaultflow.shared.ui.PhoneNav
 import com.vaultflow.shared.ui.VaultFlowApp
 import com.vaultflow.shared.ui.VaultFlowIntentHandler
 import com.vaultflow.shared.ui.dashboardDestination
@@ -88,7 +91,8 @@ class MainActivity : ComponentActivity() {
             }
             VaultFlowApp(
                 state = state,
-                extraDestinations = listOf(dashboardDestination("phone-dash", null, "phone-life", feeds = { life?.let { com.vaultflow.shared.life.CompanionDashboardFeeds.all(it) { workLife } }.orEmpty() }) { life }, lifeDestination("phone-life", null) { life }, com.vaultflow.shared.ui.skillsDestination(skills), healthDestination { HealthPanel(health) }, com.vaultflow.shared.money.moneyDestination(money)), // More: Dashboard, Life, Skills, My health, Money
+                extraDestinations = listOf(dashboardDestination(PHONE_DASH_ID, null, PHONE_LIFE_ID, feeds = { life?.let { com.vaultflow.shared.life.CompanionDashboardFeeds.all(it) { workLife } }.orEmpty() }) { life }, lifeDestination(PHONE_LIFE_ID, null) { life }, com.vaultflow.shared.ui.skillsDestination(skills), healthDestination { HealthPanel(health) }, com.vaultflow.shared.money.moneyDestination(money)), // Life tabs: Areas, 7 days, Health, Skills, Money
+                bottomNav = PhoneNav.layout, // 5 places: Now · Plan · Inbox · Life · More
                 onIntent = { uiIntent -> intentHandler.handle(uiIntent) },
                 onboarding = onboarding,
                 initialTheme = PhoneUiPrefs.theme(this), onThemeChange = { PhoneUiPrefs.setTheme(this, it) }, // device-local pref, not an event

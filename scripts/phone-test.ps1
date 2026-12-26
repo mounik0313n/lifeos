@@ -789,20 +789,24 @@ try {
 } catch {
     Add-Result "Connectors" "FAIL" "$($_.Exception.Message)"
 }
-# ---- Life areas: medication reminders (DEVICE-PENDING: Life screen is in More; no Skip button yet) ----
+# ---- Life areas: medication reminders (DEVICE-PENDING: bottom bar Life -> Areas tab; no Skip button yet) ----
 # Shared path is covered by LifeFlowE2ETest + Desk `--phase life`. On the phone, the same ReminderEngine
 # handles `med:<id>:<HHmm>` reminders (channel "medication"): Done = dose.taken, series kept.
-# Manual steps (More -> Life, synthetic medication only):
+# Manual steps (Life -> Areas, synthetic medication only):
 #   1. Add "Test med" at a time 2 min ahead; 2. wait for the notification; 3. tap Done;
 #   4. `adb shell dumpsys alarm | findstr com.vaultflow.core` still shows the next-day alarm (series kept);
 #   5. reboot -> alarm re-armed (BOOT_COMPLETED rearm).
-Add-Result "Meds reminder: Done logs dose, series kept" "MANUAL" "DEVICE-PENDING: More -> Life -> add a synthetic med 2 min ahead, Done, check the next-day alarm (shared path PASS in LifeFlowE2ETest)"
+Add-Result "Meds reminder: Done logs dose, series kept" "MANUAL" "DEVICE-PENDING: Life -> Areas -> add a synthetic med 2 min ahead, Done, check the next-day alarm (shared path PASS in LifeFlowE2ETest)"
 # ---- Wave 2: Dashboard, food log, ideal-week slots (shared path: LifeWave2Test + Desk `--phase life`) ----
-Add-Result "Dashboard renders and cards open Life" "MANUAL" "DEVICE-PENDING: More -> Dashboard; tap Food card -> Life screen (phone-size render PASS in Desk --phase ui)"
+Add-Result "Dashboard renders and cards open Life" "MANUAL" "DEVICE-PENDING: Life -> 7 days; tap Food card -> Life -> Areas (phone-size render PASS in Desk --phase ui)"
 Add-Result "Food quick log + undo" "MANUAL" "DEVICE-PENDING: capture box: lunch 2 roti dal -> snackbar shows ~380 kcal estimate; Undo -> Life Food shows 0"
-Add-Result "Ideal-week slot in plan" "MANUAL" "DEVICE-PENDING: More -> Life -> Add slot: gym mon wed fri 07:00-08:00; replan on a Monday -> gym habit at 07:00"
+Add-Result "Ideal-week slot in plan" "MANUAL" "DEVICE-PENDING: Life -> Areas -> Add slot: gym mon wed fri 07:00-08:00; replan on a Monday -> gym habit at 07:00"
 # ---- Calm Now (shared path: NowLayoutTest + Desk `--phase ui` now / now-guide / today at 412x915) ----
-Add-Result "Calm Now: one card, 4-pill strip, More for today" "MANUAL" "DEVICE-PENDING: Now shows one next action + strip + capture; tap More for today (or More -> Today) -> alternatives, up next, Morning briefing"
+Add-Result "Calm Now: one card, 2-pill strip, More for today" "MANUAL" "DEVICE-PENDING: Now shows one next action + strip + capture; tap More for today (or More -> Today) -> alternatives, up next, Morning briefing"
+# ---- 5 places (shared path: PhoneNavTest + Desk `--phase ui` phone shots at 412x915, fontScale 1.3) ----
+Add-Result "Bottom bar: Now Plan Inbox Life More" "MANUAL" "DEVICE-PENDING: 5 tabs; Plan has Day plan / Goals & habits; Life has Areas / 7 days / Health / Skills / Money; More lists Today, Search vault, Ask, Settings, System"
+Add-Result "Inbox queue: approvals + quick questions" "MANUAL" "DEVICE-PENDING: Ask (More -> Ask) a change that needs approval -> Inbox shows Needs your approval with Approve / Edit / Reject; Ask shows Open Inbox"
+Add-Result "Large text: no clipping" "MANUAL" "DEVICE-PENDING: Settings > Display > Font size largest; Now, Inbox, Life tabs and the bottom bar show every label"
 
 if ($JsonOut) {
     $Results | ConvertTo-Json -Depth 4 | Set-Content -Path $JsonOut -Encoding UTF8

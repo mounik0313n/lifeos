@@ -16,7 +16,7 @@ import com.vaultflow.shared.ui.theme.VfIcons
 /** Synthetic (obviously fake) Wave 2 dashboard for the UI self-test at Desk and phone size. */
 internal object LifeUiPreview {
     const val DESK_DASH_ID = "desk-dashboard"
-    const val PHONE_DASH_ID = "phone-dash"
+    const val PHONE_DASH_ID = com.vaultflow.shared.ui.PHONE_DASH_ID
 
     fun dashboard(): DashboardModel = DashboardModel(
         dayLabels = listOf("Tu", "We", "Th", "Fr", "Sa", "Su", "Mo"),

@@ -23,6 +23,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -152,6 +153,7 @@ fun VfButton(
     val primary = kind == ButtonKind.PRIMARY && enabled
     Row(
         modifier
+            .phoneTouchTarget()
             .heightIn(min = height)
             .vfFocusRing(shape)
             .clip(shape)
@@ -187,6 +189,7 @@ fun VfIconButton(
     val shape = VfRadius.m
     Box(
         modifier
+            .phoneTouchTarget()
             .size(size)
             .vfFocusRing(shape)
             .clip(shape)
@@ -314,6 +317,10 @@ fun VfTextField(
     }
 }
 
+/** Phone ([Vf.compact]): reserve a 48 dp touch target around a smaller control (Material minimum); Desk unchanged. */
+@Composable
+fun Modifier.phoneTouchTarget(): Modifier = if (Vf.compact) this.minimumInteractiveComponentSize() else this
+
 /** Segmented choice (energy 1–5, priority 1–3, theme). */
 @Composable
 fun <T> Segmented(
@@ -338,7 +345,8 @@ fun <T> Segmented(
             val shape = RoundedCornerShape(6.dp)
             Box(
                 Modifier
-                    .defaultMinSize(minWidth = VfSize.controlS, minHeight = VfSize.controlS - VfSpace.xs)
+                    // Phone: 48 dp tall row (with its 2 dp padding) without widening the options.
+                    .defaultMinSize(minWidth = VfSize.controlS, minHeight = if (Vf.compact) VfSize.touch - VfSpace.xs else VfSize.controlS - VfSpace.xs)
                     .vfFocusRing(shape)
                     .clip(shape)
                     .background(if (on) c.raised else Color.Transparent)
@@ -359,6 +367,7 @@ fun VfCheck(checked: Boolean, onToggle: () -> Unit, description: String, modifie
     val fill by animateColorAsState(if (checked) t.fg else Color.Transparent, VfMotion.fast())
     Box(
         modifier
+            .phoneTouchTarget()
             .size(VfSize.control)
             .vfFocusRing(VfRadius.pill)
             .clip(VfRadius.pill)

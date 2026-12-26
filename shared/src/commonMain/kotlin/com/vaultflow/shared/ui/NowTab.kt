@@ -151,11 +151,14 @@ private fun TodayStrip(plan: PlanUiState, max: Int, onIntent: (VaultFlowIntent) 
             VfButton(tr(S.NAV_PLAN), { onIntent(VaultFlowIntent.SelectTab(VaultFlowTab.PLAN)) }, kind = ButtonKind.GHOST, compact = true, icon = VfIcons.ChevronRight)
         }
         if (rows.isNotEmpty()) {
+            // Phone: the next two pills share the width (titles ellipsize; the rest is one tap away in Plan),
+            // so large text never pushes one off-screen.
+            val compact = Vf.compact
             Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = VfSpace.xs),
+                Modifier.fillMaxWidth().then(if (compact) Modifier else Modifier.horizontalScroll(rememberScrollState())).padding(top = VfSpace.xs),
                 horizontalArrangement = Arrangement.spacedBy(VfSpace.s),
             ) {
-                for ((start, end, any) in rows) {
+                for ((start, end, any) in if (compact) rows.take(NOW_STRIP_PHONE) else rows) {
                     val isNow = nowMs != null && nowMs in start until end
                     val (title, tn) = when (any) {
                         is PlanBlockUiModel -> any.title.ifEmpty { "(untitled)" } to blockTone(any)
@@ -164,7 +167,7 @@ private fun TodayStrip(plan: PlanUiState, max: Int, onIntent: (VaultFlowIntent) 
                     }
                     val shape = VfRadius.l
                     Row(
-                        Modifier.widthIn(max = 220.dp).clip(shape)
+                        (if (compact) Modifier.weight(1f) else Modifier.widthIn(max = 220.dp)).clip(shape)
                             .background(if (isNow) c.accentSoft else c.surface)
                             .then(if (isNow) Modifier.gradientBorder(shape) else Modifier.glassBorder(shape))
                             .padding(horizontal = VfSpace.m, vertical = VfSpace.s),
