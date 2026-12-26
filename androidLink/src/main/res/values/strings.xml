@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="link_ready">Saathi Link is ready. It only carries encrypted sync bytes between Saathi and your laptop. Open Saathi to use the app.</string>
+    <string name="link_local_network_rationale">Saathi Link needs to find your laptop on your Wi-Fi to keep Saathi in sync. It only carries encrypted bytes and never reads your data. Tap Allow on the next screen.</string>
+    <string name="link_local_network_blocked">Saathi Link can\'t find your laptop: local network access is off. Open settings, tap Permissions, and allow local network (nearby devices).</string>
+    <string name="link_open_settings">Open settings</string>
+</resources>

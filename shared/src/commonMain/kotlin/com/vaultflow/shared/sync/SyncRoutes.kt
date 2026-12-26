@@ -55,6 +55,17 @@ object SyncAddresses {
     /** A literal LINK / Desk may dial for sync: LAN IPv4 or a Tailscale address. */
     fun isDialable(host: String): Boolean = isLanV4(host) || isTailnet(host)
 
+    /**
+     * A route a PEER may advertise for itself (pairing hints): dialable, but never loopback (127/8, its own
+     * machine, which on the receiving device means "me") nor link-local 169.254/16 (not routable across
+     * links). Only the address this device actually dialed may be loopback (selftests, emulator host).
+     */
+    fun isRemoteRouteHint(host: String): Boolean {
+        if (!isDialable(host)) return false
+        val o = parseIpv4(host) ?: return true // IPv6: only Tailscale literals are dialable
+        return o[0] != 127 && !(o[0] == 169 && o[1] == 254)
+    }
+
     /** "a.b.c.d:port" or "[v6]:port" -> (host, port); null when malformed. */
     fun parseHostPort(hint: String): Pair<String, Int>? {
         val s = hint.trim()

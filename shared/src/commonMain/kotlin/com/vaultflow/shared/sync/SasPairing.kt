@@ -220,13 +220,20 @@ object SasInitiator {
         return commit.node
     }
 
-    /** LAN hint = the Desk's own (if dialable) else what we dialed; tailnet = its tsHint, or the dialed 100.x. */
+    /**
+     * Routes pinned for the peer (bug B2, 2026-12-26). The address we ACTUALLY dialed ranks first (it just
+     * worked): a LAN dial is the LAN route; a tailnet dial is the tailnet route, with the peer's LAN hint as
+     * the LAN route. Peer hints count only when [SyncAddresses.isRemoteRouteHint]: a peer's loopback or
+     * link-local hint would make this device dial ITSELF, so it is never stored.
+     */
     internal fun routesFor(commit: SasCommitWire, dialed: String): Pair<String, String?> {
-        fun ok(h: String?) = h != null && SyncAddresses.parseHostPort(h)?.first?.let(SyncAddresses::isDialable) == true
-        val dialedTs = SyncAddresses.parseHostPort(dialed)?.first?.let(SyncAddresses::isTailnet) == true
-        val lan = commit.lanHint.takeIf { ok(it) } ?: dialed
-        val ts = commit.tsHint?.takeIf { ok(it) && SyncAddresses.parseHostPort(it)?.first?.let(SyncAddresses::isTailnet) == true }
-            ?: dialed.takeIf { dialedTs && it != lan }
+        fun host(h: String?) = h?.let(SyncAddresses::parseHostPort)?.first
+        fun remote(h: String?) = host(h)?.let(SyncAddresses::isRemoteRouteHint) == true
+        fun tailnet(h: String?) = host(h)?.let(SyncAddresses::isTailnet) == true
+        val dialedTs = tailnet(dialed)
+        val lan = if (!dialedTs && host(dialed) != null) dialed else commit.lanHint.takeIf { remote(it) && !tailnet(it) } ?: dialed
+        val ts = dialed.takeIf { dialedTs && it != lan }
+            ?: commit.tsHint?.takeIf { remote(it) && tailnet(it) && it != lan }
         return lan to ts
     }
 

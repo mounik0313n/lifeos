@@ -14,7 +14,7 @@ import com.vaultflow.shared.sync.PipeBinderStub
  */
 class PipeService : Service() {
     private val nsd by lazy { NsdLanResolver(this) }
-    private val engine by lazy { SocketPipeEngine(resolver = nsd, browser = nsd) }
+    private val engine by lazy { SocketPipeEngine(resolver = nsd, browser = nsd, localNetworkAllowed = { LocalNetworkAccess.granted(this) }) }
     private val verifier by lazy { CallerVerifier(AndroidPackageFacts(packageManager, packageName)) }
     private val binder by lazy { PipeBinderStub(engine) { uid -> verifier.isAllowed(uid) } }
 

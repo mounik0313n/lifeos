@@ -39,6 +39,8 @@ class SocketPipeEngine(
     private val idleTimeoutMs: Long = 120_000L,
     private val nsdTimeoutMs: Int = 3_000,
     private val nowMs: () -> Long = System::currentTimeMillis,
+    /** Android 17+ `ACCESS_LOCAL_NETWORK` granted? False = typed [PipeCodes.LOCAL_NETWORK_DENIED] (bug B1). */
+    private val localNetworkAllowed: () -> Boolean = { true },
 ) : BytePipeServer {
     private class Stream(val socket: Socket, @Volatile var lastUsedMs: Long)
 
@@ -54,7 +56,12 @@ class SocketPipeEngine(
         reapIdle()
         if (!PipeDialOrder.hasAnyTarget(host, port, fallbacks)) return PipeCodes.BAD_ARGS
         if (streams.size >= maxStreams) return PipeCodes.TOO_MANY
-        val nsd = resolver
+        val lanAllowed = localNetworkAllowed()
+        // No permission and only LAN targets: fail fast with the typed code (a tailnet route may still work).
+        if (!lanAllowed && PipeDialOrder.candidates(host, port, fallbacks, connectTimeoutMs).none { SyncAddresses.isTailnet(it.host) }) {
+            return PipeCodes.LOCAL_NETWORK_DENIED
+        }
+        val nsd = resolver.takeIf { lanAllowed }
         val socket = PipeDialOrder.dial(
             host = host,
             port = port,
@@ -66,12 +73,12 @@ class SocketPipeEngine(
             },
             connect = ::connect,
         )
-        return socket?.let(::register) ?: PipeCodes.CONNECT_FAILED
+        return socket?.let(::register) ?: if (lanAllowed) PipeCodes.CONNECT_FAILED else PipeCodes.LOCAL_NETWORK_DENIED
     }
 
     /** "instance<TAB>ip:port" for LAN IPv4 endpoints only (6-digit pairing). Names are NSD data, never trusted. */
     override fun discover(timeoutMs: Int): List<String> {
-        val b = browser ?: return emptyList()
+        val b = browser?.takeIf { localNetworkAllowed() } ?: return emptyList()
         return runCatching { b.browse(timeoutMs) }.getOrDefault(emptyList()).mapNotNull { (name, a) ->
             val ip = (a.address as? Inet4Address)?.hostAddress ?: return@mapNotNull null
             if (!SyncAddresses.isLanV4(ip) || a.port !in 1..65535) return@mapNotNull null

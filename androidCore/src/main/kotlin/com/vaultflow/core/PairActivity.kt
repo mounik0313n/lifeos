@@ -2,9 +2,11 @@ package com.vaultflow.core
 
 import android.Manifest
 import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.view.WindowManager
+import com.vaultflow.shared.sync.PhoneSyncUiState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -22,6 +24,10 @@ class PairActivity : Activity(), PairViews.Actions {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var scanner: Camera2QrScanner? = null
     private lateinit var views: PairViews
+    private var comp: PhoneComposition? = null
+    private var last: PhoneSyncUiState? = null
+    private var lastAttempt: (() -> Unit)? = null // B1: re-run once after Saathi Link got the permission
+    private var retried = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -30,18 +36,50 @@ class PairActivity : Activity(), PairViews.Actions {
         setContentView(views.root)
         scope.launch {
             val c = (application as VaultFlowApplication).awaitComposition()
+            comp = c
             c.sync.start()
             c.sync.state.collectLatest { s ->
-                val extra = if (!c.pipes.linkInstalled()) "\nInstall Saathi Link (same signing key) to sync." else ""
-                views.render(s, extra) // collected on Dispatchers.Main
+                last = s
+                renderNow() // collected on Dispatchers.Main
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        renderNow() // the owner may have changed Saathi Link's permission meanwhile
+    }
+
+    private fun renderNow() {
+        val c = comp ?: return
+        val s = last ?: return
+        val installed = c.pipes.linkInstalled()
+        val extra = if (!installed) "\nInstall Saathi Link (same signing key) to sync." else ""
+        views.render(s, extra, needsLinkPermission = installed && (s.linkNeedsLocalNetwork || !c.pipes.linkLocalNetworkGranted()))
+    }
+
+    /** Opens our own Saathi Link screen (explicit component, no data); it asks for local network and returns. */
+    override fun allowLink() {
+        runCatching { startActivityForResult(LinkPipeConnection.allowLocalNetworkIntent(), REQ_LINK) }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_LINK) return
+        val granted = comp?.pipes?.linkLocalNetworkGranted() ?: (resultCode == RESULT_OK)
+        val retry = lastAttempt
+        if (granted && !retried && retry != null) {
+            retried = true // retry automatically ONCE
+            retry()
+        }
+        renderNow()
     }
 
     override fun findLaptops() = act { it.sync.discoverDesks() }
 
     override fun pairAddress(address: String) {
         if (address.isBlank()) return
+        lastAttempt = { pairAddress(address) }
         act { it.sync.pairWithAddress(address) }
     }
 
@@ -49,6 +87,7 @@ class PairActivity : Activity(), PairViews.Actions {
 
     override fun pairCode(code: String) {
         if (code.isBlank()) return
+        lastAttempt = { pairCode(code) }
         act { c ->
             val r = c.sync.pairWithCode(code)
             if (r.isSuccess) c.sync.syncNow("paired")
@@ -100,5 +139,6 @@ class PairActivity : Activity(), PairViews.Actions {
 
     private companion object {
         const val REQ_CAMERA = 41
+        const val REQ_LINK = 42
     }
 }

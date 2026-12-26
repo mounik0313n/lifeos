@@ -27,10 +27,15 @@ internal class PairViews(private val a: Activity, private val on: Actions) {
         fun saveLaptopAddress(text: String)
         fun syncNow()
         fun unpairAll()
+
+        /** B1: open Saathi Link so it can ask for local network access. */
+        fun allowLink()
     }
 
     private val dp = a.resources.displayMetrics.density
     val status = TextView(a).apply { setText(R.string.sync_starting) }
+    private val linkNote = TextView(a).apply { setText(R.string.pair_link_local_network); visibility = View.GONE }
+    private val linkButton = button(R.string.pair_link_allow) { on.allowLink() }.apply { visibility = View.GONE }
     private val digits = TextView(a).apply { textSize = 56f; gravity = Gravity.CENTER; visibility = View.GONE }
     private val question = TextView(a).apply { setText(R.string.pair_sas_question); textSize = 18f; visibility = View.GONE }
     private val matchRow = row(button(R.string.pair_match) { on.confirm(true) }, button(R.string.pair_no_match) { on.confirm(false) }).apply { visibility = View.GONE }
@@ -69,6 +74,8 @@ internal class PairViews(private val a: Activity, private val on: Actions) {
         setPadding(pad, pad, pad, pad)
         addView(TextView(a).apply { setText(R.string.pair_label); textSize = 22f })
         addView(status)
+        addView(linkNote)
+        addView(linkButton)
         addView(digits)
         addView(question)
         addView(matchRow)
@@ -82,13 +89,14 @@ internal class PairViews(private val a: Activity, private val on: Actions) {
         addView(unpairButton)
     }
 
-    /** Main thread only. [extra] = LINK hints that need the composition. */
-    fun render(s: PhoneSyncUiState, extra: String) {
+    /** Main thread only. [extra] = LINK hints that need the composition; [needsLinkPermission] = bug B1 banner. */
+    fun render(s: PhoneSyncUiState, extra: String, needsLinkPermission: Boolean = false) {
+        for (v in listOf(linkNote, linkButton)) v.visibility = if (needsLinkPermission) View.VISIBLE else View.GONE
         // Screens audit 2026-12-26: readable status, no node ids or counters ("Linked to your laptop · last sync 14:10").
         status.text = buildString {
             append(if (s.peers.isEmpty()) "Not paired yet" else if (s.peers.size == 1) "Linked to your laptop" else "Linked to ${s.peers.size} devices")
             s.lastSession?.let { append(if (it.ok) " · last sync ${com.vaultflow.shared.ui.IstFormatter.formatTime(it.startedAtMs)}" else " · last sync failed") }
-            s.message?.let { append(if (s.warning) "\nWarning: $it" else "\n$it") }
+            s.message?.takeUnless { needsLinkPermission && s.linkNeedsLocalNetwork }?.let { append(if (s.warning) "\nWarning: $it" else "\n$it") }
             append(extra)
             if (s.peers.any { (it.tailnetHint ?: it.manualAddress) != null }) append("\nAlso syncs when you are away (Tailscale).")
         }

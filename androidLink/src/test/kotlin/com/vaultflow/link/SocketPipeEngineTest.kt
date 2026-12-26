@@ -169,6 +169,25 @@ class SocketPipeEngineTest {
     }
 
     @Test
+    fun missingLocalNetworkPermissionIsTypedErrorWithoutDialing() {
+        var browsed = false
+        val engine = SocketPipeEngine(
+            resolver = { _, _ -> error("NSD must not run without the permission") },
+            browser = { _ -> browsed = true; emptyList() },
+            localNetworkAllowed = { false },
+        )
+        // A live LAN listener is NOT dialed: the typed code tells CORE to ask the owner (bug B1).
+        assertEquals(PipeCodes.LOCAL_NETWORK_DENIED, engine.open("127.0.0.1", port, "desknode1", 1_000))
+        assertEquals(0, engine.openStreams)
+        assertTrue(engine.discover(500).isEmpty())
+        assertFalse(browsed)
+        assertEquals("local_network_denied", PipeCodes.name(PipeCodes.LOCAL_NETWORK_DENIED))
+        // Granted again: the same call connects.
+        val ok = SocketPipeEngine(localNetworkAllowed = { true }).open("127.0.0.1", port, "", 1_000)
+        assertTrue(ok > 0)
+    }
+
+    @Test
     fun onlyPublicFallbacksAreBadArgs() {
         val engine = SocketPipeEngine()
         assertEquals(PipeCodes.BAD_ARGS, engine.open("", 0, "", 500, listOf("8.8.8.8:443", "example.ts.net:47811")))

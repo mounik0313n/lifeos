@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.IBinder
 import com.vaultflow.shared.sync.BytePipe
 import com.vaultflow.shared.sync.BytePipeProvider
@@ -28,6 +29,22 @@ class LinkPipeConnection(private val context: Context, private val bindTimeoutMs
         context.packageManager.checkSignatures(context.packageName, PipeBinderContract.LINK_PACKAGE)
 
     fun linkInstalled(): Boolean = linkSignature() != PackageManager.SIGNATURE_UNKNOWN_PACKAGE
+
+    /**
+     * Android 17+ (bug B1): LINK holds the runtime `ACCESS_LOCAL_NETWORK` permission? Read-only package
+     * check (LINK is in CORE's `<queries>`); true below API 37 where the permission does not exist.
+     */
+    fun linkLocalNetworkGranted(): Boolean = Build.VERSION.SDK_INT < LOCAL_NETWORK_API ||
+        context.packageManager.checkPermission(LOCAL_NETWORK_PERMISSION, PipeBinderContract.LINK_PACKAGE) == PackageManager.PERMISSION_GRANTED
+
+    companion object {
+        private const val LOCAL_NETWORK_API = 37
+        private const val LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
+        private const val LINK_MAIN_ACTIVITY = "com.vaultflow.link.MainActivity"
+
+        /** Explicit intent to our own LINK app's screen, which asks for the permission and returns. No data. */
+        fun allowLocalNetworkIntent(): Intent = Intent().setComponent(ComponentName(PipeBinderContract.LINK_PACKAGE, LINK_MAIN_ACTIVITY))
+    }
 
     override suspend fun <T> withPipe(block: suspend (BytePipe) -> T): T {
         when (linkSignature()) {

@@ -12,6 +12,10 @@ data class PipeTarget(val host: String, val port: Int, val serviceName: String, 
 /** A pipe-level failure. [code] is one of [PipeCodes]; the message never contains payload bytes. */
 class PipeException(val code: Int, message: String) : Exception(message)
 
+/** True when [this] (or a cause) is LINK's typed "no local-network permission" error. */
+fun Throwable.isLocalNetworkDenied(): Boolean =
+    generateSequence(this) { it.cause }.take(8).any { it is PipeException && it.code == PipeCodes.LOCAL_NETWORK_DENIED }
+
 /** Wire status codes shared by CORE's pipe client and LINK's PipeService (negative = error). */
 object PipeCodes {
     const val OK = 0
@@ -26,6 +30,12 @@ object PipeCodes {
     const val UNAVAILABLE = -9
     const val UNTRUSTED_LINK = -10
 
+    /**
+     * Android 17+: LINK lacks the runtime `ACCESS_LOCAL_NETWORK` permission (granted only from LINK's own
+     * screen), so it cannot reach the laptop. CORE shows "Allow Saathi Link to find your laptop".
+     */
+    const val LOCAL_NETWORK_DENIED = -11
+
     fun name(code: Int): String = when (code) {
         OK -> "ok"
         DENIED -> "denied"
@@ -38,6 +48,7 @@ object PipeCodes {
         TIMEOUT -> "timeout"
         UNAVAILABLE -> "link_unavailable"
         UNTRUSTED_LINK -> "link_untrusted"
+        LOCAL_NETWORK_DENIED -> "local_network_denied"
         else -> "code_$code"
     }
 }

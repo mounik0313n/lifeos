@@ -188,6 +188,11 @@ data class PhoneSyncUiState(
     val searched: Boolean = false,
     /** True after a mismatch / failed security check: the UI shows [message] as a warning. */
     val warning: Boolean = false,
+    /**
+     * Bug B1 (Android 17): the last pairing failed because LINK may not use the local network yet. CORE's
+     * pair screen shows "Allow Saathi Link to find your laptop" (opens LINK, which asks), then retries once.
+     */
+    val linkNeedsLocalNetwork: Boolean = false,
 )
 
 /**
@@ -251,7 +256,12 @@ class PhoneSyncService(
                 SyncInitiator.pair(ch, nodeId, ring, payload, myLanHint = "") // phone never listens
             }
         }
-        _state.update { it.copy(message = result.fold({ "Paired with your laptop." }, { "Pairing failed: ${SyncCoordinator.safeError(it)}" })) }
+        _state.update {
+            it.copy(
+                message = result.fold({ "Paired with your laptop." }, { e -> if (e.isLocalNetworkDenied()) pairFailureText(e) else "Pairing failed: ${SyncCoordinator.safeError(e)}" }),
+                linkNeedsLocalNetwork = result.exceptionOrNull()?.isLocalNetworkDenied() == true,
+            )
+        }
         refresh()
         return result
     }
@@ -278,7 +288,7 @@ class PhoneSyncService(
             _state.update { s -> s.copy(message = "Type the laptop address shown in Desk, Sync (for example 192.168.1.5)", warning = false) }
             return Result.failure(IllegalArgumentException("not a LAN or Tailscale address"))
         }
-        _state.update { it.copy(pairing = true, sas = null, message = "Connecting to the laptop…", warning = false) }
+        _state.update { it.copy(pairing = true, sas = null, message = "Connecting to the laptop…", warning = false, linkNeedsLocalNetwork = false) }
         val result = runCatching {
             pipes.withPipe { pipe ->
                 val (host, port) = checkNotNull(SyncAddresses.parseHostPort(target))
@@ -307,6 +317,7 @@ class PhoneSyncService(
                 sas = null,
                 message = result.fold({ "Paired. Syncing now." }, ::pairFailureText),
                 warning = result.exceptionOrNull().let { e -> e is SasPairingException && e.code != SasPairingException.WINDOW_CLOSED },
+                linkNeedsLocalNetwork = result.exceptionOrNull()?.isLocalNetworkDenied() == true,
             )
         }
         refresh()
@@ -317,7 +328,9 @@ class PhoneSyncService(
     /** The owner's Match (true) / Don't match (false) for the digits on screen. False when nothing is shown. */
     fun confirmSas(match: Boolean): Boolean = sasDecision?.complete(match) ?: false
 
-    private fun pairFailureText(e: Throwable): String = if (e !is SasPairingException) {
+    private fun pairFailureText(e: Throwable): String = if (e.isLocalNetworkDenied()) {
+        "Saathi Link is not allowed to find your laptop on this network yet."
+    } else if (e !is SasPairingException) {
         "Could not reach the laptop: ${SyncCoordinator.safeError(e).substringBefore(':')}"
     } else when (e.code) {
         SasPairingException.REJECTED_HERE -> "Pairing stopped: you said the numbers don't match. Nothing was paired."

@@ -32,5 +32,7 @@
     <string name="pair_sync_now">Sync now</string>
     <string name="pair_unpair_all">Unpair all</string>
     <string name="pair_none_found">No laptop found. Type the address shown on the laptop under Sync → Pair a phone.</string>
+    <string name="pair_link_local_network">Saathi Link needs permission to find your laptop on this Wi-Fi.</string>
+    <string name="pair_link_allow">Allow Saathi Link to find your laptop</string>
     <string name="pair_found_desk">%1$s  (%2$s)</string>
 </resources>

@@ -1,35 +1,84 @@
 package com.vaultflow.link
 
-import android.content.pm.PackageManager
-import android.os.Build
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
-import android.widget.TextView
-import androidx.core.content.ContextCompat
 
+/**
+ * LINK's only screen (bug B1, 2026-12-26). LINK carries encrypted sync bytes for Saathi; on Android 17+ it
+ * asks for "local network" on first open, with a plain-language reason. When Saathi opens this screen
+ * (startActivityForResult from its pair screen) it returns RESULT_OK / RESULT_CANCELED and closes, so
+ * Saathi can retry pairing once. No data is read from or returned in the intent.
+ */
 class MainActivity : ComponentActivity() {
-    private val localNetworkLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* PipeService just fails to connect if denied */ }
+    private lateinit var status: TextView
+    private lateinit var settingsButton: Button
+
+    private val localNetworkLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        // Denied with no "ask again" = the system will not show the dialog: point to Settings instead.
+        val blocked = !granted && !shouldShowRequestPermissionRationale(LocalNetworkAccess.PERMISSION)
+        if (callingActivity != null && (granted || !blocked)) finishWith(granted) else render(blockedForever = blocked)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        requestLocalNetworkIfNeeded()
-        // LINK has no screens of its own: it is the encrypted byte pipe for CORE (status line only).
         val pad = (24 * resources.displayMetrics.density).toInt()
-        setContentView(TextView(this).apply { text = STATUS_TEXT; setPadding(pad, pad, pad, pad) })
+        status = TextView(this).apply { textSize = 16f }
+        settingsButton = Button(this).apply {
+            setText(R.string.link_open_settings)
+            setOnClickListener { openAppSettings() }
+        }
+        setContentView(
+            LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(pad, pad, pad, pad)
+                addView(status)
+                addView(settingsButton)
+            },
+        )
+        if (LocalNetworkAccess.granted(this)) {
+            if (callingActivity != null) finishWith(true) else render(blockedForever = false)
+            return
+        }
+        render(blockedForever = false)
+        if (savedInstanceState == null) localNetworkLauncher.launch(LocalNetworkAccess.PERMISSION)
     }
 
-    /** Android 17+ (API 37) gates LAN sockets behind a runtime permission; ask once from the LINK launcher. */
-    private fun requestLocalNetworkIfNeeded() {
-        if (Build.VERSION.SDK_INT < LOCAL_NETWORK_API) return
-        if (ContextCompat.checkSelfPermission(this, PERMISSION_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED) return
-        localNetworkLauncher.launch(PERMISSION_LOCAL_NETWORK)
+    override fun onResume() {
+        super.onResume()
+        // Back from Settings with the permission on: report success to Saathi.
+        if (::status.isInitialized && LocalNetworkAccess.granted(this)) {
+            if (callingActivity != null) finishWith(true) else render(blockedForever = false)
+        }
     }
 
-    companion object {
-        private const val LOCAL_NETWORK_API = 37
-        private const val PERMISSION_LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
-        private const val STATUS_TEXT = "Saathi Link is ready. It only carries encrypted sync bytes for Saathi; open Saathi to use the app."
+    private fun render(blockedForever: Boolean) {
+        val granted = LocalNetworkAccess.granted(this)
+        status.setText(
+            when {
+                granted -> R.string.link_ready
+                blockedForever -> R.string.link_local_network_blocked
+                else -> R.string.link_local_network_rationale
+            },
+        )
+        settingsButton.visibility = if (!granted && blockedForever) View.VISIBLE else View.GONE
+    }
+
+    private fun openAppSettings() {
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
+        runCatching { startActivity(intent) }
+    }
+
+    private fun finishWith(granted: Boolean) {
+        setResult(if (granted) Activity.RESULT_OK else Activity.RESULT_CANCELED)
+        finish()
     }
 }

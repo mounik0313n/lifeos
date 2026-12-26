@@ -67,3 +67,7 @@ call:src/main/kotlin/com/vaultflow/core/PhoneBrain.kt:app.startActivity(Intent(a
 # Onboarding (3-minute setup) permissions checklist: opens a SYSTEM Settings screen (exact alarms, notification access;
 # no data attached) or our own non-exported PairActivity ("Pair with laptop"). One helper, one call site:
 call:src/main/kotlin/com/vaultflow/core/OnboardingPermissions.kt:runCatching { activity.startActivity(intent) }
+
+# Pair screen (bug B1, Android 17): "Allow Saathi Link to find your laptop" opens OUR OWN Link app's launcher screen with
+# startActivityForResult (explicit component com.vaultflow.link/.MainActivity, no data, no action); not a flagged call:
+call:src/main/kotlin/com/vaultflow/core/PairActivity.kt:startActivityForResult(LinkPipeConnection.allowLocalNetworkIntent(), REQ_LINK)
