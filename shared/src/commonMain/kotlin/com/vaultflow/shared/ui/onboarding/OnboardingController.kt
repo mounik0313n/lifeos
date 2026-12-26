@@ -22,8 +22,8 @@ data class DeviceFactUi(val label: String, val value: String, val ok: Boolean)
 
 /**
  * What a composition root plugs into setup. Desk: device facts. Phone: the permissions checklist (existing
- * permission helpers), "Pair with laptop". [openHealthProfile] stays null until a Health profile screen exists,
- * and then the optional health step appears.
+ * permission helpers), "Pair with laptop". [openHealthProfile] opens the platform's My health screen; when it
+ * is non-null the optional health step appears (phone: the My health destination).
  */
 interface OnboardingPlatform {
     val isPhone: Boolean
@@ -82,7 +82,16 @@ class OnboardingController(
     val state: StateFlow<OnboardingUiState> = _state.asStateFlow()
     private var service: OnboardingService? = null
 
-    val openHealthProfile: (() -> Unit)? get() = platform.openHealthProfile
+    /**
+     * Setup's health step: hides setup (nothing is written, so an unfinished setup shows again on the next start)
+     * and lets the platform open the My health destination. Null when the platform has no health screen.
+     */
+    val openHealthProfile: (() -> Unit)? get() = platform.openHealthProfile?.let { open ->
+        {
+            _state.update { it.copy(visible = false) }
+            open()
+        }
+    }
 
     /** Loads the stored profile once the vault is open; shows setup when it was never completed or skipped. */
     fun start(): Job = scope.launch {

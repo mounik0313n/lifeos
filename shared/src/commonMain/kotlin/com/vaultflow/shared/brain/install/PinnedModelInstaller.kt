@@ -90,16 +90,28 @@ object PhoneModelText {
     const val ASK_NOT_INSTALLED = "AI model not installed on this phone · Install model · or use Desk"
     const val INSTALL_ACTION = "Install model"
     const val ASK_NO_RUNTIME = "The model file is installed, but the on-phone runtime is not built yet. Use Desk for now. Nothing was changed."
+    /** Phone, while `phone-models.json` still carries the owner placeholders: no Install / Start / Verify dead end. */
+    const val ASK_NOT_SET_UP = "On-device AI isn't set up yet — Ask uses the laptop when synced"
 
     fun refused(code: String): String = "$REFUSED ($code) · nothing was installed · $NOT_INSTALLED"
 
     /** True when the Ask banner should carry the [INSTALL_ACTION] button (→ `AskIntent.BrainStart` → SAF picker). */
     fun offersInstall(message: String?): Boolean = message == ASK_NOT_INSTALLED
 
+    /**
+     * Capability gate for the Brain card's Start / Verify: hidden while the phone manifest is unpinned (nothing
+     * could be installed or verified). Any other status (Desk llama.cpp, a pinned phone manifest) keeps them.
+     */
+    fun showsBrainControls(detail: String?): Boolean = detail != UNPINNED
+
+    /** Initial phone status before the first refresh: unpinned when no manifest entry carries a real hash. */
+    fun initialDetail(anyPinned: Boolean): String = if (anyPinned) NOT_INSTALLED else UNPINNED
+
     /** Ask banner for a phone Brain status detail; null for any other platform's status. */
     fun askMessage(detail: String?): String? = when {
         detail == null -> null
-        detail == NOT_INSTALLED || detail == UNPINNED || detail.startsWith(REFUSED) -> ASK_NOT_INSTALLED
+        detail == UNPINNED -> ASK_NOT_SET_UP
+        detail == NOT_INSTALLED || detail.startsWith(REFUSED) -> ASK_NOT_INSTALLED
         detail == INSTALLED_NO_RUNTIME -> ASK_NO_RUNTIME
         else -> null
     }

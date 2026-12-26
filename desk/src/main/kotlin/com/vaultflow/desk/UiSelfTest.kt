@@ -533,6 +533,7 @@ internal object SyntheticUi {
 
     private val guardian = com.vaultflow.shared.ui.GuardianUiState(
         available = true,
+        probesWired = true, // Desk wires the sandbox ProbeRunner
         lastRunAtMs = NOW_MS - 2 * 60_000L,
         lastDurationMs = 41,
         lastDeepAtMs = NOW_MS - 3 * 3_600_000L,

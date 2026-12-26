@@ -47,6 +47,8 @@ internal fun SettingsScreen(
     onIntent: (VaultFlowIntent) -> Unit = {},
     /** Onboarding: re-opens the 3-minute setup (null = hidden). */
     onRunSetup: (() -> Unit)? = null,
+    /** Platform-only rows (phone: notification access, sync); empty = none. */
+    platform: PlatformSettingsUi = PlatformSettingsUi(),
 ) {
     Column(Modifier.readableWidth().fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(VfSpace.l)) {
         if (onRunSetup != null) VfCard {
@@ -88,10 +90,14 @@ internal fun SettingsScreen(
                 VfChip(state.appLabel)
             }
         }
-        ConnectorsSection(state.connectors, onIntent) // Connectors (hidden when the platform has none)
-        // Developer details (moved out of Vault / Ask so day-to-day screens stay jargon-free).
-        SectionHeader("Developer", caption = "Technical status for debugging")
-        VfCard {
+        ConnectorsSection(state.connectors, onIntent, platform.connectorRows) // Connectors (hidden when the platform has none)
+        if (platform.syncRows.isNotEmpty()) {
+            SectionHeader("Sync", caption = "Phone and laptop, end-to-end encrypted, on your own network.")
+            PlatformRowsCard(platform.syncRows)
+        }
+        // Developer details (moved out of Vault / Ask so day-to-day screens stay jargon-free); only where wired.
+        if (SettingsGates.showsDeveloper(state)) SectionHeader("Developer", caption = "Technical status for debugging")
+        if (SettingsGates.showsDeveloper(state)) VfCard {
             SettingRow(VfIcons.Sparkle, "Reflex classifier", state.vault.reflexStatus) {
                 VfButton("Retrain", { onIntent(VaultIntent.RetrainReflex) }, kind = ButtonKind.GHOST, icon = VfIcons.Refresh, compact = true)
             }
@@ -100,6 +106,36 @@ internal fun SettingsScreen(
                 VfChip(if (state.vault.semanticOn) "On" else "Off", tone = if (state.vault.semanticOn) Tone.AI else Tone.NEUTRAL)
             }
         }    }
+}
+
+/** A card of [PlatformSettingRow]s: title, body, status chip and the row's buttons. */
+@Composable
+internal fun PlatformRowsCard(rows: List<PlatformSettingRow>) {
+    VfCard {
+        Column(verticalArrangement = Arrangement.spacedBy(VfSpace.s)) {
+            rows.forEachIndexed { i, r ->
+                if (i > 0) VfDivider(Modifier.padding(vertical = VfSpace.xs))
+                PlatformRow(r)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PlatformRow(r: PlatformSettingRow) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(VfSpace.xs)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(r.title, style = Vf.type.bodyStrong, color = Vf.colors.text)
+                Text(r.body, style = Vf.type.bodySmall, color = Vf.colors.textMuted)
+            }
+            Spacer(Modifier.width(VfSpace.s))
+            VfChip(r.status, tone = if (r.ok) Tone.SUCCESS else Tone.WARNING)
+        }
+        if (r.actions.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
+            for (a in r.actions) VfButton(a.label, a.onClick, kind = if (a.primary) ButtonKind.PRIMARY else ButtonKind.GHOST, compact = true)
+        }
+    }
 }
 
 @Composable

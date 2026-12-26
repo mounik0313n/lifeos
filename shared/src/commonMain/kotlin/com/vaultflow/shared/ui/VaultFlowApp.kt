@@ -111,6 +111,10 @@ fun VaultFlowApp(
     sidebar: SidebarLayout? = null,
     /** Fixed UI language (screenshots); null = the owner's profile language ([VaultFlowUiState.language]). */
     uiLang: UiLang? = null,
+    /** Platform-only Settings rows (phone: notification access, sync); empty = none (Desk, tests). */
+    platformSettings: PlatformSettingsUi = PlatformSettingsUi(),
+    /** Destination ids to open from outside the UI (phone setup → My health); null = none. */
+    navigationRequests: kotlinx.coroutines.flow.Flow<String>? = null,
 ) {
     val lang = uiLang ?: UiLang.fromCode(state.language)
     val snackbarHostState = remember { SnackbarHostState() }
@@ -160,7 +164,7 @@ fun VaultFlowApp(
         nav = NavItem(SETTINGS_ID, S.NAV_SETTINGS.of(lang), VfIcons.Settings),
         title = S.NAV_SETTINGS.of(lang),
         subtitle = S.SUB_SETTINGS.of(lang),
-    ) { SettingsScreen(state, settingsTheme, { settingsTheme = it; onThemeChange(it) }, onIntent, onRunSetup = onboarding?.let { ob -> fun() { ob.reopen() } }) }
+    ) { SettingsScreen(state, settingsTheme, { settingsTheme = it; onThemeChange(it) }, onIntent, onRunSetup = onboarding?.let { ob -> fun() { ob.reopen() } }, platform = platformSettings) }
     val extras = extraDestinations.map { localizedExtra(it, lang) } + settings
     val openCommand = onCommandEntry ?: {
         extraId = null
@@ -176,6 +180,7 @@ fun VaultFlowApp(
             extraId = id
         }
     }
+    LaunchedEffect(navigationRequests) { navigationRequests?.collect { navigate(it) } }
 
     VfTheme(mode = themeMode ?: settingsTheme, nowMs = nowMs) {
      // Telugu / Devanagari: no letter-spacing on overlines (it breaks conjuncts) and a slightly larger size.
@@ -396,6 +401,11 @@ private fun WarningBanner(w: WarningUiModel, incidents: List<IncidentUi>, onInte
     Banner(guardianText ?: humanize(w.messageCode), tone = Tone.WARNING, title = humanize(w.kind)) {
         when (w.kind) {
             "local_clock_jump" -> VfButton("Trust clock", { onIntent(GuardianIntent.TrustClock) }, compact = true)
+            // Phone audit 2026-12-26: the DB never opened → the Guardian / Repair screen (safe-mode path).
+            com.vaultflow.shared.store.VAULT_OPEN_FAILED -> VfButton("Repair", {
+                onLeaveExtra()
+                onIntent(VaultFlowIntent.SelectTab(VaultFlowTab.HEALTH))
+            }, kind = ButtonKind.PRIMARY, compact = true)
             "guardian" -> VfButton("Fix", {
                 onLeaveExtra()
                 onIntent(VaultFlowIntent.SelectTab(VaultFlowTab.HEALTH))

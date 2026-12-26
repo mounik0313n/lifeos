@@ -50,7 +50,7 @@ class GuardianEngine(
     private val onState: (GuardianUiState) -> Unit = {},
 ) {
     private val mutex = Mutex()
-    private val _state = MutableStateFlow(GuardianUiState(available = true, safeMode = safeMode))
+    private val _state = MutableStateFlow(GuardianUiState(available = true, safeMode = safeMode, probesWired = probes != null))
     val state: StateFlow<GuardianUiState> = _state.asStateFlow()
 
     private var cycle = 0L

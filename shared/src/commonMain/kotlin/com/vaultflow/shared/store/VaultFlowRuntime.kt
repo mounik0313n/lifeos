@@ -149,6 +149,20 @@ sealed interface DbState {
     data class Failed(val message: String) : DbState
 }
 
+/** Warning kind shown as "Couldn't open your vault: <reason class>. [Repair]" (phone audit 2026-12-26). */
+const val VAULT_OPEN_FAILED = "vault_open_failed"
+
+/** The DB-open failure card: the reason is the exception class (the cause's when wrapped), never its message. */
+fun vaultOpenFailedWarning(t: Throwable, nowMs: Long): com.vaultflow.shared.ui.WarningUiModel {
+    var root = t
+    while (root is DbOpenFailedException) root = root.cause ?: break
+    val reason = root::class.simpleName ?: "Error"
+    return com.vaultflow.shared.ui.WarningUiModel(
+        id = "vault-open-failed", kind = VAULT_OPEN_FAILED, scope = reason, severity = "error",
+        messageCode = "Couldn't open your vault: $reason.", createdAt = nowMs,
+    )
+}
+
 /** Thrown by [VaultFlowRuntime.awaitReady] when the database could not be opened (QA-05). */
 class DbOpenFailedException(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
 
@@ -319,7 +333,8 @@ class VaultFlowRuntime(
                 readyDeferred.complete(r)
             } catch (t: Throwable) {
                 _dbState.value = DbState.Failed(t.message ?: t::class.simpleName ?: "DB open failed")
-                _uiState.update { it.copy(dbError = t.message ?: "DB open failed") }
+                // One clear card (class name only, never a path or SQL text): "Couldn't open your vault: X. [Repair]".
+                _uiState.update { it.copy(dbError = t.message ?: "DB open failed", warnings = it.warnings + vaultOpenFailedWarning(t, clockNowMs())) }
                 // QA-05: never leave awaitReady() callers (plan, goals, Ask, brain) suspended forever.
                 readyDeferred.completeExceptionally(DbOpenFailedException(t.message ?: "DB open failed", t))
                 return@launch

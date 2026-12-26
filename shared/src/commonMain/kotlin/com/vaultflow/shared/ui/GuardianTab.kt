@@ -64,7 +64,7 @@ fun GuardianTab(state: VaultFlowUiState, onIntent: (VaultFlowIntent) -> Unit) {
         item(key = "run") {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
                 VfButton(if (g.running) "Checking…" else "Run checks now", { onIntent(GuardianIntent.RunChecks) }, kind = ButtonKind.PRIMARY, icon = VfIcons.Refresh, enabled = !g.running)
-                VfButton("Deep check (sandbox rebuild)", { onIntent(GuardianIntent.RunDeepChecks) }, icon = VfIcons.Database, enabled = !g.running)
+                if (GuardianGates.showsProbes(g)) VfButton("Deep check (sandbox rebuild)", { onIntent(GuardianIntent.RunDeepChecks) }, icon = VfIcons.Database, enabled = !g.running)
                 Spacer(Modifier.weight(1f))
                 val bad = g.incidents.size
                 VfChip(
@@ -126,7 +126,7 @@ fun GuardianTab(state: VaultFlowUiState, onIntent: (VaultFlowIntent) -> Unit) {
                 }
             }
         }
-        item(key = "probes") {
+        if (GuardianGates.showsProbes(g)) item(key = "probes") {
             SectionHeader("Sandbox probes", count = g.probes.size)
             Row(horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
                 for (p in g.probes) {

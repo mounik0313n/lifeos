@@ -205,7 +205,7 @@ private fun BackupCard(night: NightUiState, onIntent: (VaultFlowIntent) -> Unit)
         Text("Recovery key (age)", style = Vf.type.overline, color = c.textMuted, modifier = Modifier.padding(top = VfSpace.m))
         Text(night.recoveryRecipient ?: "\u2014", style = Vf.type.mono, color = c.text, maxLines = 2)
         Text(
-            "Export your recovery key: without the identity file a backup cannot be restored. It is stored unwrapped in your profile until hardening H1.",
+            "Export your recovery key and keep a copy off this device: without it a backup cannot be restored.",
             style = Vf.type.caption,
             color = c.danger,
             modifier = Modifier.padding(top = VfSpace.xs),

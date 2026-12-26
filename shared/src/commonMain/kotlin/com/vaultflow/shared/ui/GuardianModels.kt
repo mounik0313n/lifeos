@@ -13,6 +13,8 @@ data class GuardianUiState(
     val components: List<ComponentHealthUi> = emptyList(),
     val incidents: List<IncidentUi> = emptyList(),
     val probes: List<ProbeUi> = emptyList(),
+    /** Capability flag: a sandbox [com.vaultflow.shared.guardian.ProbeRunner] is wired (Desk). False = no probes / Deep check rows. */
+    val probesWired: Boolean = false,
     val peerWatchdog: String = "not wired (needs sync)",
     val message: String? = null,
 )
@@ -59,4 +61,10 @@ sealed interface GuardianIntent : VaultFlowIntent {
     data class DiscardQuarantine(val node: String) : GuardianIntent
     data object TrustClock : GuardianIntent
     data object LeaveSafeModeNextStart : GuardianIntent
+}
+
+/** Guardian screen capability gates (pure; host-tested). */
+object GuardianGates {
+    /** "Deep check (sandbox rebuild)" and the "Sandbox probes" section need a wired probe runner. */
+    fun showsProbes(g: GuardianUiState): Boolean = g.probesWired
 }

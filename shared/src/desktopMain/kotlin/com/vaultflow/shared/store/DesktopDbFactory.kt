@@ -54,6 +54,11 @@ class DesktopDbFactory(
         return driver
     }
 
+    /** What the last migration through this factory repaired (null = no migration ran). */
+    @Volatile
+    var lastSchemaReport: SchemaRepair.Report? = null
+        private set
+
     /** Creates an in-memory DB initialized with [VaultFlowDatabase.Schema] (for tests). */
     fun createInMemoryDatabase(): VaultFlowDatabase =
         VaultFlowDatabase(createDriver(JdbcSqliteDriver.IN_MEMORY))
@@ -79,7 +84,10 @@ class DesktopDbFactory(
                 // so the next open re-runs a clean migration instead of hitting "duplicate column".
                 // (A raw "BEGIN" is not honoured by the JDBC driver's auto-commit mode; use SQLDelight's Transacter.)
                 VaultFlowDatabase(driver).transaction {
-                    VaultFlowDatabase.Schema.migrate(driver, currentVersion, targetVersion)
+                    // Tolerant migrations + presence check: a renumbered dev build's skipped tables are applied.
+                    val schema = RepairingSchema(VaultFlowDatabase.Schema)
+                    schema.migrate(driver, currentVersion, targetVersion)
+                    lastSchemaReport = schema.lastReport
                     driver.execute(null, "PRAGMA user_version = $targetVersion", 0)
                 }
             }

@@ -1,22 +1,17 @@
 package com.vaultflow.core
 
-import android.Manifest
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.vaultflow.shared.capture.LaunchIntentSanitizer
-import com.vaultflow.shared.life.LifeHub
+import com.vaultflow.shared.health.HEALTH_DESTINATION_ID
 import com.vaultflow.shared.health.HealthController
 import com.vaultflow.shared.health.HealthPanel
 import com.vaultflow.shared.health.healthDestination
@@ -24,6 +19,7 @@ import com.vaultflow.shared.ui.VaultFlowApp
 import com.vaultflow.shared.ui.VaultFlowIntentHandler
 import com.vaultflow.shared.ui.dashboardDestination
 import com.vaultflow.shared.ui.lifeDestination
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import com.vaultflow.shared.ui.onboarding.OnboardingController
 
@@ -34,7 +30,9 @@ class MainActivity : ComponentActivity() {
     private var pendingTapSource: String = "launcher"
     private var pendingTapMode: String = "cold"
 
-    @Volatile private var life: LifeHub? = null
+    @Volatile private var composition: PhoneComposition? = null // life read live: set inside start(); Life/Dashboard poll
+    private val life get() = composition?.life
+    private val navRequests = MutableSharedFlow<String>(extraBufferCapacity = 1) // setup → My health
     @Volatile private var workLife: com.vaultflow.shared.guide.WorkLifeScoreSource? = null // Dashboard work-life tile
     private val health by lazy { HealthController(runtime, lifecycleScope, { System.currentTimeMillis() }, "phone") } // Health profile
 
@@ -60,28 +58,29 @@ class MainActivity : ComponentActivity() {
     private val connectorPermissions = ConnectorPermissions(this) { app.connectorHub }
 
     // Onboarding: 3-minute setup (first run; Settings → Run setup again) with the phone permissions checklist.
-    private val onboardingPlatform = OnboardingPermissions(this, connectorPermissions, { app.connectorHub }) { onboarding.refreshDevice() }
+    private val onboardingPlatform = OnboardingPermissions(this, connectorPermissions, { app.connectorHub }, { onboarding.refreshDevice() }) { navRequests.tryEmit(HEALTH_DESTINATION_ID) }
+    private val settingsHost = PhoneSettingsHost(lifecycleScope, onboardingPlatform) { composition } // Settings: UPI access, Sync
     private val onboarding: OnboardingController by lazy { OnboardingController(runtime, lifecycleScope, onboardingPlatform) { System.currentTimeMillis() } }
 
     override fun onResume() {
         super.onResume()
         connectorPermissions.onResume() // Connectors: re-check grants after Settings / Health Connect
         if (onboarding.state.value.visible) onboarding.refreshDevice() // Onboarding: ticks after a Settings screen
+        settingsHost.refresh() // notification access may have changed in system Settings
     }
 
-    private val notificationPermissionLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* handled gracefully */ }
+    private val notificationsAsk = NotificationPermissionAsk(this) // POST_NOTIFICATIONS launcher (before STARTED)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val activityStartNs = SystemClock.elapsedRealtimeNanos()
         super.onCreate(savedInstanceState)
         // H1 (§19): FLAG_SECURE on all CORE UI (no screenshots/recording/recents thumbnail); DEVICE-PENDING.
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
-        requestNotificationsIfNeeded()
+        notificationsAsk.requestIfNeeded()
         handleLaunchIntent(intent, mode = "cold", fallbackStartNs = activityStartNs)
         onboarding.start()
 
-        lifecycleScope.launch { life = runCatching { app.awaitComposition().life }.getOrNull(); workLife = runCatching { runtime.workLifeSource() }.getOrNull() }
+        lifecycleScope.launch { composition = runCatching { app.awaitComposition() }.getOrNull()?.also(settingsHost::attach); settingsHost.refresh(); workLife = runCatching { runtime.workLifeSource() }.getOrNull() }
         setContent {
             val state by runtime.uiState.collectAsState()
             val skills = androidx.compose.runtime.remember(runtime) {
@@ -92,6 +91,9 @@ class MainActivity : ComponentActivity() {
                 extraDestinations = listOf(dashboardDestination("phone-dash", null, "phone-life", feeds = { life?.let { com.vaultflow.shared.life.CompanionDashboardFeeds.all(it) { workLife } }.orEmpty() }) { life }, lifeDestination("phone-life", null) { life }, com.vaultflow.shared.ui.skillsDestination(skills), healthDestination { HealthPanel(health) }, com.vaultflow.shared.money.moneyDestination(money)), // More: Dashboard, Life, Skills, My health, Money
                 onIntent = { uiIntent -> intentHandler.handle(uiIntent) },
                 onboarding = onboarding,
+                initialTheme = PhoneUiPrefs.theme(this), onThemeChange = { PhoneUiPrefs.setTheme(this, it) }, // device-local pref, not an event
+                platformSettings = settingsHost.state.collectAsState().value,
+                navigationRequests = navRequests,
                 onInputFocused = {
                     val startNs = pendingTapStartNs
                     if (startNs != null) {
@@ -127,15 +129,6 @@ class MainActivity : ComponentActivity() {
             pendingTapSource = intent.getStringExtra(LaunchIntentSanitizer.EXTRA_SOURCE) ?: "shortcut"
             pendingTapMode = mode
             runtime.updateUi { it.copy(focusCaptureNonce = it.focusCaptureNonce + 1) }
-        }
-    }
-
-    private fun requestNotificationsIfNeeded() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-            if (!granted) {
-                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
         }
     }
 

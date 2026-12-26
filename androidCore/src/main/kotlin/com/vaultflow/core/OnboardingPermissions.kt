@@ -28,7 +28,10 @@ class OnboardingPermissions(
     private val connectors: ConnectorPermissions,
     private val hub: () -> ConnectorHub,
     private val onChanged: () -> Unit,
+    /** Setup's health step → the in-app My health destination (no activity start). */
+    openHealth: (() -> Unit)? = null,
 ) : OnboardingPlatform {
+    override val openHealthProfile: (() -> Unit)? = openHealth
     private val notifLauncher = activity.registerForActivityResult(ActivityResultContracts.RequestPermission()) { onChanged() }
     override val isPhone: Boolean = true
     override val canPair: Boolean = true
@@ -61,7 +64,8 @@ class OnboardingPermissions(
     private fun exactAlarmsOn(): Boolean =
         activity.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
 
-    private fun listenerOn(): Boolean = activity.packageName in NotificationManagerCompat.getEnabledListenerPackages(activity)
+    /** Notification access (UPI listener) granted; also read by Settings → Connectors. */
+    fun listenerOn(): Boolean = activity.packageName in NotificationManagerCompat.getEnabledListenerPackages(activity)
 
     private fun granted(permission: String): Boolean =
         ContextCompat.checkSelfPermission(activity, permission) == PackageManager.PERMISSION_GRANTED

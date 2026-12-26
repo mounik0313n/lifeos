@@ -356,7 +356,8 @@ private fun BrainCard(b: BrainStatus, onIntent: (VaultFlowIntent) -> Unit) {
         ).joinToString(" · ")
         Text(stats, style = Vf.type.caption, color = c.textFaint, modifier = Modifier.padding(top = VfSpace.xxs))
         b.detail?.let { Text(it, style = Vf.type.caption, color = c.textFaint, modifier = Modifier.padding(top = VfSpace.xxs)) }
-        Row(Modifier.padding(top = VfSpace.m), horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
+        // Phone with an unpinned manifest: no Start / Verify (nothing can be installed yet); the detail line says why.
+        if (PhoneModelText.showsBrainControls(b.detail)) Row(Modifier.padding(top = VfSpace.m), horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
             if (b.server == ServerStatus.READY || b.server == ServerStatus.STARTING) {
                 VfButton("Stop", { onIntent(AskIntent.BrainStop) }, compact = true)
             } else {

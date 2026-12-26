@@ -251,9 +251,28 @@ function Invoke-PhoneDebug($Action, $Extra, $Tag, $Pattern, $TimeoutSec = 25) {
     while ((Get-Date) -lt $deadline) {
         $hit = (adb logcat -d -s "${Tag}:I" "${Tag}:W") | Select-String -Pattern $Pattern | Select-Object -Last 1
         if ($hit) { return $hit.ToString() }
+        # The receiver logs every failure on VF_SYNC as <ACTION>=FAIL reason=<class> or <ACTION>=SKIPPED_LOCKED.
+        $fail = (adb logcat -d -s "VF_SYNC:W" "VF_SYNC:I") | Select-String -Pattern "$Action=(FAIL|SKIPPED_LOCKED)" | Select-Object -Last 1
+        if ($fail) { return ($fail.ToString() -replace ".*?($Action=)", '$1') }
         Start-Sleep -Milliseconds 700
     }
     return $null
+}
+
+# Startup lines (VF_SECURITY DB_KEY, VF_APP timings / start failures) and any crash of the core app.
+# Read ONCE right after the cold start, before Invoke-PhoneDebug clears the log.
+function Get-StartupLog($TimeoutSec = 12) {
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    $lines = @()
+    while ((Get-Date) -lt $deadline) {
+        $lines = @(adb logcat -d -s "VF_SECURITY:*" "VF_APP:*" "AndroidRuntime:E")
+        if (($lines -match "VF_APP.*START_(DONE|FAILED)") -or ($lines -match "FATAL EXCEPTION")) { break }
+        Start-Sleep -Milliseconds 700
+    }
+    $vf = @($lines | Where-Object { $_ -match "VF_SECURITY|VF_APP" } | ForEach-Object { ($_ -replace '^.*?(VF_SECURITY|VF_APP)\s*(\(\s*\d+\))?:\s*', '$1 ').Trim() })
+    $all = ($lines -join "`n")
+    $fatal = ($all -match "FATAL EXCEPTION") -and ($all -match "Process: com\.vaultflow\.core")
+    return [pscustomobject]@{ Lines = $vf; Fatal = $fatal; Text = $all }
 }
 
 function Write-PhoneReport {
@@ -342,6 +361,11 @@ if ($Smoke) {
     $xml = Get-UiDump
     Add-Result "Smoke: UI on screen" ($(if ($xml -match "package=`"$Pkg`"") { "PASS" } else { "FAIL" })) "uiautomator sees $Pkg"
     Save-Screenshot "smoke_home.png" | Out-Null
+    $st = Get-StartupLog
+    $stDetail = if ($st.Lines.Count -gt 0) { ($st.Lines | Select-Object -First 8) -join ' / ' } else { "no VF_SECURITY/VF_APP startup lines" }
+    if ($st.Fatal) { $stDetail = "AndroidRuntime FATAL in com.vaultflow.core / " + $stDetail }
+    $stOk = (-not $st.Fatal) -and ($st.Text -match "DB_KEY") -and ($st.Text -notmatch "START_FAILED")
+    Add-Result "Smoke: startup log" ($(if ($stOk) { "PASS" } else { "FAIL" })) ($stDetail -replace '\|', '/')
 
     $k = Invoke-PhoneDebug "KEY_STATUS" "" "VF_SECURITY" "KEY_STATUS"
     Add-Result "Smoke: Keystore DB key" ($(if ($k -match "status=(MIGRATED|ALREADY_MIGRATED|FRESH_RAW_KEY|RECOVERED_FROM_BACKUP)") { "PASS" } else { "FAIL" })) ($(if ($k) { ($k -replace '.*KEY_STATUS ', '') } else { "no KEY_STATUS line" }))
@@ -353,7 +377,7 @@ if ($Smoke) {
     Add-Result "Smoke: LINK + sync service" ($(if ($sy -match "link=true") { "PASS" } else { "FAIL" })) ($(if ($sy) { ($sy -replace '.*SYNC_STATUS ', '') } else { "no SYNC_STATUS line (install androidLink debug too)" }))
     $mo = Invoke-PhoneDebug "MODEL_STATUS" "" "VF_BRAIN" "MODEL_STATUS"
     $moState = if ($mo -match "state=(\w+)") { $Matches[1] } else { "" }
-    Add-Result "Smoke: AI model state shown" ($(if ($moState) { "PASS" } else { "FAIL" })) ($(if ($mo) { ($mo -replace '.*MODEL_STATUS ', '') + $(if ($moState -ne "VERIFIED") { " (Ask shows: not installed - Install / Use Desk)" } else { "" }) } else { "no MODEL_STATUS line" }))
+    Add-Result "Smoke: AI model state shown" ($(if ($moState) { "PASS" } else { "FAIL" })) ($(if ($mo) { ($mo -replace '.*MODEL_STATUS ', '') + $(if ($moState -ne "VERIFIED") { $(if ($moState -eq "UNPINNED") { " (Ask shows: On-device AI isn't set up yet - Ask uses the laptop when synced)" } else { " (Ask shows: not installed - Install / Use Desk)" }) } else { "" }) } else { "no MODEL_STATUS line" }))
     $nu = Invoke-PhoneDebug "NUDGE_STOP" "--es rule storage_low" "VF_RULES" "NUDGE_STOP_CHECK"
     Add-Result "Smoke: nudge 'Stop suggesting this' mutes rule" ($(if ($nu -match "muted=true restored=true") { "PASS" } else { "FAIL" })) ($(if ($nu) { ($nu -replace '.*NUDGE_STOP_CHECK ', '') } else { "no NUDGE_STOP_CHECK line" }))
     $smokeWatch.Stop()

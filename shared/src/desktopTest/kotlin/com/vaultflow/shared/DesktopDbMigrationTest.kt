@@ -169,7 +169,7 @@ class DesktopDbMigrationTest {
             val name = "broken.db"
             val d1 = factory.createDriver(name)
             for (t in listOf("fixed_events", "checkins", "plan_days", "plan_blocks")) d1.execute(null, "DROP TABLE $t", 0)
-            // v2 shape, but with `field_hlc` already present: 2.sqm's first ALTER succeeds, a later one fails.
+            // v2 shape, but with `field_hlc` already present: 2.sqm's first ALTER succeeds, a later migration fails.
             d1.execute(
                 null,
                 "CREATE TABLE plan_blocks (id TEXT PRIMARY KEY NOT NULL, day TEXT NOT NULL, start_at INTEGER NOT NULL, " +
@@ -177,6 +177,10 @@ class DesktopDbMigrationTest {
                     "field_hlc TEXT NOT NULL DEFAULT '{}')",
                 0,
             )
+            // A re-applied ADD COLUMN is now skipped (SchemaRepair), so the hard failure comes later: 4.sqm's ALTER
+            // on `action_queue`, made a VIEW here ("cannot add a column to a view"), after 2.sqm's ALTERs succeeded.
+            d1.execute(null, "DROP TABLE action_queue", 0)
+            d1.execute(null, "CREATE VIEW action_queue AS SELECT 1 AS id", 0)
             d1.execute(null, "PRAGMA user_version = 2", 0)
             d1.close()
 

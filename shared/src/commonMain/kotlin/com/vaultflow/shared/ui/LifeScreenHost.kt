@@ -39,7 +39,8 @@ fun LifeScreenHost(hub: () -> LifeHub?) {
         while (true) {
             val h = hub()
             if (h != null) model = withContext(Dispatchers.Default) { runCatching { h.dashboard.build() }.getOrNull() } ?: model
-            delay(60_000L)
+            // Cold start: the hub appears once the DB + composition are ready, so poll fast until the first model.
+            delay(lifePollDelayMs(model != null))
         }
     }
     fun act(block: suspend (LifeHub) -> String?) {
@@ -75,3 +76,6 @@ fun LifeScreenHost(hub: () -> LifeHub?) {
         ),
     )
 }
+
+/** Life / Dashboard refresh cadence: every 2 s until the first model is built (cold start), then every 60 s. */
+internal fun lifePollDelayMs(hasModel: Boolean): Long = if (hasModel) 60_000L else 2_000L

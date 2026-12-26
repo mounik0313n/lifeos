@@ -81,7 +81,7 @@ class PhoneBrainControl(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Mutex()
     private var installer: PinnedModelInstaller? = null
-    private val _status = MutableStateFlow(BrainStatus(modelId = modelId, detail = PhoneModelText.NOT_INSTALLED))
+    private val _status = MutableStateFlow(BrainStatus(modelId = modelId, detail = PhoneModelText.initialDetail(manifest.models.any { it.isPinned })))
     override val status: StateFlow<BrainStatus> = _status.asStateFlow()
 
     private suspend fun installer(): PinnedModelInstaller = installer
@@ -89,7 +89,7 @@ class PhoneBrainControl(
 
     override suspend fun start(): BrainStatus {
         val s = refresh()
-        if (s.model != ModelStatus.VERIFIED) {
+        if (s.model != ModelStatus.VERIFIED && s.model != ModelStatus.UNPINNED) { // unpinned: no picker dead end
             app.startActivity(Intent(app, ModelInstallActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
         return s

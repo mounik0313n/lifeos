@@ -5,13 +5,12 @@ import android.content.Context
 import android.os.SystemClock
 import android.os.UserManager
 import androidx.core.content.edit
-import com.vaultflow.shared.engines.DirectBootReconciler
 import com.vaultflow.shared.engines.ReminderEngine
 import com.vaultflow.shared.model.NodeId
 import com.vaultflow.shared.store.AndroidDbFactory
-import com.vaultflow.shared.store.VaultFlowDatabase
 import com.vaultflow.shared.store.VaultFlowRuntime
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -25,19 +24,20 @@ open class VaultFlowApplication : Application() {
     val latencyBuffer = LatencyRingBuffer()
     val phoneBrain by lazy { PhoneBrainControl(this, database = { runtime.awaitReady().database }) }
 
-    @Volatile
-    var reminderEngine: ReminderEngine? = null
+    @Volatile var reminderEngine: ReminderEngine? = null
         private set
 
     private val engineDeferred = CompletableDeferred<ReminderEngine>()
     private val compositionDeferred = CompletableDeferred<PhoneComposition>()
-    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val timings = StartTimings()
+
+    // No coroutine failure may crash the process or vanish: class names only (VF_APP), never content.
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, t -> StartTimings.uncaught(t) })
 
     /** Connectors (calendar, Health Connect, usage stats): composition root registration. */
     val connectorHub: ConnectorHub by lazy { ConnectorHub(this, appScope) }
 
-    @Volatile
-    private var unlockedInitDone = false
+    @Volatile private var unlockedInitDone = false
 
     override fun onCreate() {
         super.onCreate()
@@ -58,7 +58,7 @@ open class VaultFlowApplication : Application() {
             nodeId = nodeId,
             ioDispatcher = Dispatchers.IO,
             clockNowMs = { System.currentTimeMillis() },
-            openDatabase = { VaultFlowDatabase(dbFactory.createDriver(DB_NAME, openKey().passphrase)) },
+            openDatabase = { timings.openDb(dbFactory) { dbFactory.createDriver(DB_NAME, timings.key { openKey() }.passphrase) } },
             appLabel = "CORE",
             deviceAffinity = "phone",
             onReminderScheduled = { reminderId, fireAtMs ->
@@ -77,48 +77,42 @@ open class VaultFlowApplication : Application() {
         connectorHub.start() // Connectors: waits for the DB, then observer + WorkManager + first pull
 
         appScope.launch {
-            val ready = runtime.awaitReady()
-            val engine = ReminderEngine(
-                database = ready.database,
-                eventStore = ready.eventStore,
-                scheduler = AndroidAlarmScheduler(this@VaultFlowApplication),
-                deviceAffinity = "phone",
-                clockNowMs = { System.currentTimeMillis() },
-                onMissedReminder = { reminderId, scheduledAtMs ->
-                    ReminderReceiver.postMissedNotification(this@VaultFlowApplication, reminderId, scheduledAtMs)
-                },
-            )
-            reminderEngine = engine
-            engineDeferred.complete(engine)
-            reconcileAndRearm()
-            val composition = PhoneComposition(this@VaultFlowApplication, runtime, nodeId, engine, appScope, safeMode)
-            runCatching { composition.start() }
-            runCatching { phoneBrain.refresh() }
-            compositionDeferred.complete(composition)
+            // A failed DB open / migration fails every waiter fast with the reason (the UI shows the Repair card).
+            val ready = try { runtime.awaitReady() } catch (t: Throwable) {
+                timings.failed("db", t)
+                engineDeferred.completeExceptionally(t)
+                compositionDeferred.completeExceptionally(t)
+                return@launch
+            }
+            try {
+                val engine = ReminderEngine(
+                    database = ready.database,
+                    eventStore = ready.eventStore,
+                    scheduler = AndroidAlarmScheduler(this@VaultFlowApplication),
+                    deviceAffinity = "phone",
+                    clockNowMs = { System.currentTimeMillis() },
+                    onMissedReminder = { reminderId, scheduledAtMs ->
+                        ReminderReceiver.postMissedNotification(this@VaultFlowApplication, reminderId, scheduledAtMs)
+                    },
+                )
+                reminderEngine = engine
+                engineDeferred.complete(engine)
+                timings.rearm { reconcileAndRearm() }
+                val composition = PhoneComposition(this@VaultFlowApplication, runtime, nodeId, engine, appScope, safeMode)
+                runCatching { composition.start() }.onFailure { timings.stepFailed("composition", it) }
+                runCatching { phoneBrain.refresh() }.onFailure { timings.stepFailed("brain", it) }
+                compositionDeferred.complete(composition)
+                timings.done()
+            } catch (t: Throwable) {
+                timings.failed("start", t)
+                engineDeferred.completeExceptionally(t) // no-op when the engine already completed
+                compositionDeferred.completeExceptionally(t)
+            }
         }
         return true
     }
 
-    suspend fun reconcileAndRearm() {
-        val ready = runtime.awaitReady()
-        val engine = engineDeferred.await()
-        val dps = DirectBootAlarmStore(this)
-        val fires = dps.loadPendingFires()
-        val actions = dps.loadPendingActions()
-        if (fires.isNotEmpty() || actions.isNotEmpty()) {
-            DirectBootReconciler.reconcile(
-                engine = engine,
-                lastFiredLookup = { id ->
-                    ready.database.vaultFlowQueries.selectReminderById(id).executeAsOneOrNull()?.last_fired
-                },
-                fires = fires,
-                actions = actions,
-            )
-            dps.clearPendingFires()
-            dps.clearPendingActions()
-        }
-        engine.rearmAll(System.currentTimeMillis())
-    }
+    suspend fun reconcileAndRearm() = DirectBootRearm.run(this, runtime.awaitReady(), engineDeferred.await())
 
     suspend fun awaitReminderEngine(): ReminderEngine {
         ensureUnlockedInit()

@@ -45,8 +45,8 @@ sealed interface ConnectorsIntent : VaultFlowIntent {
 
 /** Minimal Connectors section; hidden where no platform connector exists (Desk gets the data via sync). */
 @Composable
-internal fun ConnectorsSection(state: ConnectorsUiState, onIntent: (VaultFlowIntent) -> Unit) {
-    if (state.rows.isEmpty()) return
+internal fun ConnectorsSection(state: ConnectorsUiState, onIntent: (VaultFlowIntent) -> Unit, extra: List<PlatformSettingRow> = emptyList()) {
+    if (state.rows.isEmpty() && extra.isEmpty()) return
     SectionHeader("Connectors", caption = "On-device only. Nothing leaves this phone.")
     VfCard {
         Column(verticalArrangement = Arrangement.spacedBy(VfSpace.s)) {
@@ -71,7 +71,12 @@ internal fun ConnectorsSection(state: ConnectorsUiState, onIntent: (VaultFlowInt
                     }
                 }
             }
-            VfButton("Sync now", { onIntent(ConnectorsIntent.PullNow) }, kind = ButtonKind.GHOST, icon = VfIcons.Refresh, compact = true)
+            // Platform rows (phone: notification access for UPI) sit in the same card.
+            extra.forEachIndexed { i, r ->
+                if (i > 0 || state.rows.isNotEmpty()) VfDivider(Modifier.padding(vertical = VfSpace.xs))
+                PlatformRow(r)
+            }
+            if (state.rows.isNotEmpty()) VfButton("Refresh connectors", { onIntent(ConnectorsIntent.PullNow) }, kind = ButtonKind.GHOST, icon = VfIcons.Refresh, compact = true)
         }
     }
 }

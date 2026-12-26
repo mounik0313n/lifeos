@@ -34,7 +34,16 @@ class DebugPhoneReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 if (!app.ensureUnlockedInit()) {
-                    Log.w(TAG_SYNC, "$action=SKIPPED_LOCKED")
+                    logBoth(action, "$action=SKIPPED_LOCKED")
+                    return@launch
+                }
+                // These two need no composition: answer before awaiting it, so they still report on a stuck start.
+                if (action == "KEY_STATUS") {
+                    Log.i(TAG_SEC, "KEY_STATUS ${app.keyStatusLine()}")
+                    return@launch
+                }
+                if (action == "MODEL_STATUS") {
+                    Log.i("VF_BRAIN", "MODEL_STATUS ${app.phoneBrain.statusLine()}")
                     return@launch
                 }
                 val c = withTimeout(20_000) { app.awaitComposition() }
@@ -81,8 +90,6 @@ class DebugPhoneReceiver : BroadcastReceiver() {
                         Log.i(TAG_CONN, "CONNECTOR_STATUS recorded=${n.recorded} droppedSensitive=${n.droppedSensitive} ignoredPackage=${n.ignoredPackage} notTransaction=${n.notTransaction} upiSignals=$upi ledgerDebits=$ledger")
                     }
                     "GUARDIAN_RUN" -> GuardianWorker.logReport(c.periodic("debug"))
-                    "KEY_STATUS" -> Log.i(TAG_SEC, "KEY_STATUS ${app.keyStatusLine()}")
-                    "MODEL_STATUS" -> Log.i("VF_BRAIN", "MODEL_STATUS ${app.phoneBrain.statusLine()}")
                     "NUDGE_STOP" -> {
                         val rule = intent.getStringExtra("rule").orEmpty()
                         val wasMuted = c.rules.isMuted(rule)
@@ -92,14 +99,26 @@ class DebugPhoneReceiver : BroadcastReceiver() {
                     }
                 }
             } catch (e: Exception) {
-                Log.w(TAG_SYNC, "$action=FAIL reason=${e::class.simpleName}")
+                // Class names only; the cause shows why the composition never came up (e.g. DbOpenFailedException).
+                logBoth(action, "$action=FAIL reason=${e::class.simpleName}${e.cause?.let { " cause=${it::class.simpleName}" }.orEmpty()}")
             } finally {
                 pending.finish()
             }
         }
     }
 
+    /** Every failure goes to VF_SYNC (the script's catch-all) AND to the action's own tag. */
+    private fun logBoth(action: String, line: String) {
+        Log.w(TAG_SYNC, line)
+        val own = TAG_BY_ACTION[action]
+        if (own != null && own != TAG_SYNC) Log.w(own, line)
+    }
+
     private companion object {
+        val TAG_BY_ACTION = mapOf(
+            "UPI_INJECT" to "VF_CONNECTOR", "CONNECTOR_STATUS" to "VF_CONNECTOR", "GUARDIAN_RUN" to "VF_GUARDIAN",
+            "KEY_STATUS" to "VF_SECURITY", "MODEL_STATUS" to "VF_BRAIN", "NUDGE_STOP" to "VF_RULES",
+        )
         const val TAG_SYNC = "VF_SYNC"
         const val TAG_CONN = "VF_CONNECTOR"
         const val TAG_SEC = "VF_SECURITY"
