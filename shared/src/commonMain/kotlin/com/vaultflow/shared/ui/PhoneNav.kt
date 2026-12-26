@@ -61,6 +61,17 @@ data class BottomNavLayout(
         return last?.takeIf { l -> segs.any { it.id == l } } ?: if (id in present) id else segs.first().id
     }
 
+    /**
+     * Android back from [current]: a More child goes back to the More page; any other screen goes to Now;
+     * Now itself returns null (leave the app). Segment members (Plan/Goals, Life tabs) are peers, so back goes to Now.
+     */
+    fun backFrom(current: String): String? {
+        if (current == VaultFlowTab.NOW.name) return null
+        val more = moreId
+        if (more != null && current != more && current !in bottom && highlight(current) == more) return more
+        return VaultFlowTab.NOW.name
+    }
+
     /** More page rows: the configured rows that exist, in order, then every other present id no place shows. */
     fun moreIds(present: List<String>): List<String> {
         val configured = moreRows.map { it.id }.filter { it in present }

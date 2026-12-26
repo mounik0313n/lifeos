@@ -87,4 +87,19 @@ class PhoneNavTest {
         assertEquals(2, guideSecondarySlots(1f))
         assertEquals(1, guideSecondarySlots(1.3f))
     }
+
+    @Test
+    fun backGoesUpOneLevelThenLeavesFromNow() {
+        val l = PhoneNav.layout
+        assertEquals(null, l.backFrom(VaultFlowTab.NOW.name))
+        assertEquals(VaultFlowTab.NOW.name, l.backFrom(VaultFlowTab.INBOX.name))
+        assertEquals(VaultFlowTab.NOW.name, l.backFrom(VaultFlowTab.PLAN.name))
+        assertEquals(VaultFlowTab.NOW.name, l.backFrom(VaultFlowTab.GOALS.name)) // Plan segment: peer, not a child
+        assertEquals(VaultFlowTab.NOW.name, l.backFrom(MONEY_DESTINATION_ID)) // Life tab
+        assertEquals(VaultFlowTab.NOW.name, l.backFrom(PHONE_HUB_MORE_ID))
+        assertEquals(PHONE_HUB_MORE_ID, l.backFrom(SETTINGS_ID))
+        assertEquals(PHONE_HUB_MORE_ID, l.backFrom(VaultFlowTab.TODAY.name))
+        assertEquals(PHONE_HUB_MORE_ID, l.backFrom(VaultFlowTab.ASK.name))
+        assertEquals(PHONE_HUB_MORE_ID, l.backFrom("some-unplaced-destination")) // lives under More
+    }
 }

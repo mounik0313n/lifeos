@@ -36,6 +36,7 @@ class MainActivity : ComponentActivity() {
     @Volatile private var composition: PhoneComposition? = null // life read live: set inside start(); Life/Dashboard poll
     private val life get() = composition?.life
     private val navRequests = MutableSharedFlow<String>(extraBufferCapacity = 1) // setup → My health
+    private val backPresses = MutableSharedFlow<Unit>(extraBufferCapacity = 1) // system Back → VaultFlowApp
     @Volatile private var workLife: com.vaultflow.shared.guide.WorkLifeScoreSource? = null // Dashboard work-life tile
     private val health by lazy { HealthController(runtime, lifecycleScope, { System.currentTimeMillis() }, "phone") } // Health profile
 
@@ -80,6 +81,7 @@ class MainActivity : ComponentActivity() {
         // H1 (§19): FLAG_SECURE on all CORE UI (no screenshots/recording/recents thumbnail); DEVICE-PENDING.
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         notificationsAsk.requestIfNeeded()
+        onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) { override fun handleOnBackPressed() { backPresses.tryEmit(Unit) } })
         handleLaunchIntent(intent, mode = "cold", fallbackStartNs = activityStartNs)
         onboarding.start()
 
@@ -98,6 +100,7 @@ class MainActivity : ComponentActivity() {
                 initialTheme = PhoneUiPrefs.theme(this), onThemeChange = { PhoneUiPrefs.setTheme(this, it) }, // device-local pref, not an event
                 platformSettings = settingsHost.state.collectAsState().value,
                 navigationRequests = navRequests,
+                backRequests = backPresses, onBackAtRoot = { moveTaskToBack(true) }, // Back: up a level, then out from Now
                 onInputFocused = {
                     val startNs = pendingTapStartNs
                     if (startNs != null) {

@@ -120,6 +120,10 @@ fun VaultFlowApp(
     navigationRequests: kotlinx.coroutines.flow.Flow<String>? = null,
     /** Phone: the 5-place bottom bar ([PhoneNav.layout]); null = the plain 4 + More sheet (Desk at compact width, tests). */
     bottomNav: BottomNavLayout? = null,
+    /** Phone: system Back presses ([BottomNavLayout.backFrom]); null = none (Desk, tests). */
+    backRequests: kotlinx.coroutines.flow.Flow<Unit>? = null,
+    /** Phone: Back on Now (or during setup) leaves the app. */
+    onBackAtRoot: () -> Unit = {},
 ) {
     val lang = uiLang ?: UiLang.fromCode(state.language)
     val snackbarHostState = remember { SnackbarHostState() }
@@ -187,6 +191,14 @@ fun VaultFlowApp(
         }
     }
     LaunchedEffect(navigationRequests) { navigationRequests?.collect { navigate(it) } }
+    val currentId by androidx.compose.runtime.rememberUpdatedState(extraId ?: state.selectedTab.name)
+    val setupOpen by androidx.compose.runtime.rememberUpdatedState(onboardingState?.visible == true)
+    LaunchedEffect(backRequests, bottomNav) {
+        backRequests?.collect {
+            val target = if (setupOpen) null else (bottomNav?.backFrom(currentId) ?: VaultFlowTab.NOW.name.takeIf { currentId != it })
+            if (target == null) onBackAtRoot() else navigate(target)
+        }
+    }
 
     VfTheme(mode = themeMode ?: settingsTheme, nowMs = nowMs) {
      // Telugu / Devanagari: no letter-spacing on overlines (it breaks conjuncts) and a slightly larger size.
