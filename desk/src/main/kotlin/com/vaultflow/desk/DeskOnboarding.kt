@@ -9,8 +9,8 @@ import com.vaultflow.shared.ui.onboarding.OnboardingPlatform
 import kotlinx.coroutines.CoroutineScope
 
 /**
- * Desk side of the 3-minute setup: the last step shows what this laptop can do (local AI model, hotkey, sync).
- * Content-free facts only. No permissions checklist on Desk (nothing to grant).
+ * Desk side of first-run setup: "Connect your phone" goes to Sync. [deviceFacts] (local model, hotkey, sync) stay
+ * available for Settings; content-free facts only. No permissions checklist on Desk (nothing to grant).
  */
 internal class DeskOnboardingPlatform(
     private val runtime: VaultFlowRuntime,
@@ -18,6 +18,9 @@ internal class DeskOnboardingPlatform(
     private val sync: DeskSyncService?,
 ) : OnboardingPlatform {
     override val isPhone: Boolean = false
+
+    /** Setup's last step → "Connect your phone" opens Sync ("Pair a phone", the 6-digit flow). */
+    override val pairRoute: String = com.vaultflow.desk.sync.DESK_SYNC_ID
 
     override suspend fun deviceFacts(): List<DeviceFactUi> {
         val brain = runtime.uiState.value.ask.brain

@@ -197,6 +197,7 @@ fun VaultFlowApp(
         }
     }
     LaunchedEffect(navigationRequests) { navigationRequests?.collect { navigate(it) } }
+    LaunchedEffect(onboarding) { onboarding?.navigation?.collect { navigate(it) } } // P0-6: setup → Plan / pairing / My health
     val currentId by androidx.compose.runtime.rememberUpdatedState(extraId ?: state.selectedTab.name)
     val setupOpen by androidx.compose.runtime.rememberUpdatedState(onboardingState?.visible == true)
     LaunchedEffect(backRequests, bottomNav) {

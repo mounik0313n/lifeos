@@ -15,11 +15,9 @@ import com.vaultflow.shared.store.Command
 import com.vaultflow.shared.store.DayPlanService
 import com.vaultflow.shared.store.EventStore
 import com.vaultflow.shared.store.VaultFlowDatabase
-import com.vaultflow.shared.ui.onboarding.DeviceFactUi
 import com.vaultflow.shared.ui.onboarding.OnboardingScreen
 import com.vaultflow.shared.ui.onboarding.OnboardingStep
 import com.vaultflow.shared.ui.onboarding.OnboardingUiState
-import com.vaultflow.shared.ui.onboarding.PermissionRowUi
 import com.vaultflow.shared.ui.theme.ThemeMode
 import com.vaultflow.shared.ui.theme.VfTheme
 import java.io.File
@@ -85,16 +83,15 @@ internal suspend fun onboardingSelfTest(db: VaultFlowDatabase, nodeId: String, a
     val out = if (outIdx >= 0 && outIdx + 1 < args.size) File(args[outIdx + 1]).also { it.mkdirs() } else null
     var rendered = 0
     for (phone in listOf(false, true)) {
-        for (step in OnboardingStep.entries.filter { it != OnboardingStep.HEALTH }) {
+        for (step in OnboardingStep.entries) {
             val state = OnboardingUiState(
                 loaded = true,
                 visible = true,
                 step = step,
                 isPhone = phone,
-                canPair = phone,
-                draft = OnboardingAnswers(displayName = "Asha", goals = OnboardingService.STARTER_GOALS.take(2)),
-                permissions = if (phone) listOf(PermissionRowUi("notifications", "Notifications", "Reminders.", true), PermissionRowUi("usage", "Usage access", "Screen time.", false)) else emptyList(),
-                facts = if (phone) emptyList() else listOf(DeviceFactUi("Assistant", "Ready", true), DeviceFactUi("Phone sync", "Off", false)),
+                canPair = true,
+                draft = OnboardingAnswers(displayName = "Asha"),
+                saved = if (step == OnboardingStep.DONE) listOf("Buy vegetables") else emptyList(),
             )
             val png = runCatching {
                 if (phone) UiSelfTest.renderPng(UiSelfTest.PHONE_W * 2, UiSelfTest.PHONE_H * 2, 2f) { VfTheme(ThemeMode.DARK) { OnboardingScreen(state, null) } }

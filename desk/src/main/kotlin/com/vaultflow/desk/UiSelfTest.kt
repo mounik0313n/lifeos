@@ -40,7 +40,6 @@ import com.vaultflow.shared.ui.PhoneNav
 import com.vaultflow.shared.ui.SKILLS_DESTINATION_ID
 import com.vaultflow.shared.ui.skillsDestination
 import com.vaultflow.desk.mcp.DESK_MCP_ID
-import com.vaultflow.shared.ui.onboarding.DeviceFactUi
 import com.vaultflow.shared.ui.onboarding.OnboardingScreen
 import com.vaultflow.shared.ui.onboarding.OnboardingStep
 import com.vaultflow.shared.ui.onboarding.OnboardingUiState
@@ -154,11 +153,21 @@ internal object UiSelfTest {
         Shot("life", VaultFlowTab.NOW, extraId = DESK_LIFE_ID), // Life hub → Life (areas + coach; no DB here = its empty state)
         Shot("skills", VaultFlowTab.NOW, extraId = SKILLS_DESTINATION_ID), // Life hub → Skills (no DB here)
         Shot("mcp", VaultFlowTab.NOW, extraId = DESK_MCP_ID), // More hub → Local MCP
-        Shot("onboarding-about", VaultFlowTab.NOW, onboarding = OnboardingStep.ABOUT),
+        // P0-6 first-run setup: 4 steps, Desk size + phone size, English + Telugu + Hindi.
+        Shot("onboarding-welcome", VaultFlowTab.NOW, onboarding = OnboardingStep.WELCOME),
         Shot("onboarding-day", VaultFlowTab.NOW, onboarding = OnboardingStep.DAY),
-        Shot("onboarding-goals", VaultFlowTab.NOW, onboarding = OnboardingStep.GOALS),
-        Shot("onboarding-health", VaultFlowTab.NOW, onboarding = OnboardingStep.HEALTH),
-        Shot("onboarding-device", VaultFlowTab.NOW, onboarding = OnboardingStep.DEVICE),
+        Shot("onboarding-things", VaultFlowTab.NOW, onboarding = OnboardingStep.THINGS),
+        Shot("onboarding-done", VaultFlowTab.NOW, onboarding = OnboardingStep.DONE),
+        Shot("onboarding-welcome-te", VaultFlowTab.NOW, onboarding = OnboardingStep.WELCOME),
+        Shot("onboarding-day-te", VaultFlowTab.NOW, onboarding = OnboardingStep.DAY),
+        Shot("onboarding-things-hi", VaultFlowTab.NOW, onboarding = OnboardingStep.THINGS),
+        Shot("onboarding-done-hi", VaultFlowTab.NOW, onboarding = OnboardingStep.DONE),
+        Shot("onboarding-phone-welcome", VaultFlowTab.NOW, onboarding = OnboardingStep.WELCOME, w = PHONE_W, h = PHONE_H),
+        Shot("onboarding-phone-day", VaultFlowTab.NOW, onboarding = OnboardingStep.DAY, w = PHONE_W, h = PHONE_H),
+        Shot("onboarding-phone-things", VaultFlowTab.NOW, onboarding = OnboardingStep.THINGS, w = PHONE_W, h = PHONE_H),
+        Shot("onboarding-phone-done", VaultFlowTab.NOW, onboarding = OnboardingStep.DONE, w = PHONE_W, h = PHONE_H),
+        Shot("onboarding-phone-day-te", VaultFlowTab.NOW, onboarding = OnboardingStep.DAY, w = PHONE_W, h = PHONE_H),
+        Shot("onboarding-phone-done-hi", VaultFlowTab.NOW, onboarding = OnboardingStep.DONE, w = PHONE_W, h = PHONE_H),
         Shot("commandbar", VaultFlowTab.NOW, commandBar = true),
         // Fits every screen (owner 2026-12-26): small laptop (icon rail), HD, 4K-class.
         Shot("now-1024", VaultFlowTab.NOW, w = 1024, h = 640),
@@ -177,7 +186,7 @@ internal object UiSelfTest {
         val deskScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob())
         val mcpDir = java.nio.file.Files.createTempDirectory("vf-ui-mcp").toFile().also { it.deleteOnExit() }
         val deskExtras = previewExtras(deskScope, mcpDir)
-        for (shot in shots.filter { only == null || it.name == only }) {
+        for (shot in shots.filter { only == null || it.name == only || (only.endsWith("*") && it.name.startsWith(only.dropLast(1))) }) {
             for (mode in listOf(ThemeMode.LIGHT, ThemeMode.DARK)) {
                 val label = "${shot.name}-${mode.name.lowercase()}"
                 val result = runCatching {
@@ -190,7 +199,9 @@ internal object UiSelfTest {
                             }
                         }
                     } else if (shot.onboarding != null) {
-                        renderPng(WIDTH, HEIGHT) { VfTheme(mode) { OnboardingScreen(SyntheticUi.onboarding(shot.onboarding), null) } }
+                        val ob = SyntheticUi.onboarding(shot.onboarding, shot.name)
+                        if (ob.isPhone) renderPng(PHONE_W * PHONE_SCALE, PHONE_H * PHONE_SCALE, PHONE_SCALE.toFloat()) { VfTheme(mode) { OnboardingScreen(ob, null) } }
+                        else renderPng(WIDTH, HEIGHT) { VfTheme(mode) { OnboardingScreen(ob, null) } }
                     } else renderPng(shot.w ?: WIDTH, shot.h ?: HEIGHT) {
                         VaultFlowApp(
                             state = state,
@@ -654,20 +665,33 @@ internal object SyntheticUi {
         )
     }
 
-    /** The Desk 3-minute setup at [step], with synthetic answers (all five steps, so the step dots show). */
-    fun onboarding(step: OnboardingStep): OnboardingUiState = OnboardingUiState(
-        loaded = true,
-        visible = true,
-        steps = OnboardingStep.entries.toList(),
-        step = step,
-        draft = com.vaultflow.shared.onboarding.OnboardingAnswers(displayName = "Asha"),
-        goalInput = if (step == OnboardingStep.GOALS) "Read 12 books" else "",
-        facts = listOf(
-            DeviceFactUi("Assistant", "Ready", ok = true),
-            DeviceFactUi("Command bar", "Ctrl Shift Space", ok = true),
-            DeviceFactUi("Sync", "not paired yet", ok = false),
-        ),
-    )
+    /**
+     * The first-run setup at [step] with synthetic answers. [name] picks the variant: `-te` / `-hi` = that language,
+     * `phone` = phone size (pairs the laptop). Steps 3 and 4 show one thing already saved.
+     */
+    fun onboarding(step: OnboardingStep, name: String = ""): OnboardingUiState {
+        val lang = when {
+            name.endsWith("-te") -> "te"
+            name.endsWith("-hi") -> "hi"
+            else -> "en"
+        }
+        val phone = "phone" in name
+        val saved = when (lang) {
+            "te" -> listOf("సాయంత్రం 4కి బ్యాంకుకి ఫోన్", "కూరగాయలు కొనాలి")
+            "hi" -> listOf("शाम 4 बजे बैंक को फ़ोन", "सब्ज़ी लानी है")
+            else -> listOf("Call the bank at 4pm", "Buy vegetables")
+        }
+        return OnboardingUiState(
+            loaded = true,
+            visible = true,
+            step = step,
+            isPhone = phone,
+            canPair = true,
+            draft = com.vaultflow.shared.onboarding.OnboardingAnswers(displayName = "Asha", language = lang, workStartMin = 9 * 60 + 30, workEndMin = 18 * 60 + 30),
+            saved = if (step == OnboardingStep.THINGS) saved.take(1) else if (step == OnboardingStep.DONE) saved else emptyList(),
+            things = if (step == OnboardingStep.THINGS) listOf(if (lang == "en") "Book the dentist" else "", "") else List(3) { "" },
+        )
+    }
 
     /** Three shell banners: an info card, a warning and a danger card (phone shows only the danger one + "+2 more"). */
     fun withBanners(s: VaultFlowUiState): VaultFlowUiState = s.copy(

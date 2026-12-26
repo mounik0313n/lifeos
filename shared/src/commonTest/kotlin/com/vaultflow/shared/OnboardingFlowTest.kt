@@ -5,6 +5,7 @@ import com.vaultflow.shared.engines.PlatformAlarmScheduler
 import com.vaultflow.shared.engines.ReminderEngine
 import com.vaultflow.shared.events.EventCodec
 import com.vaultflow.shared.events.FieldChange
+import com.vaultflow.shared.events.CaptureReceivedPayload
 import com.vaultflow.shared.events.GoalCreatedPayload
 import com.vaultflow.shared.events.ItemSnapshot
 import com.vaultflow.shared.events.ProfileSetPayload
@@ -29,6 +30,10 @@ import com.vaultflow.shared.store.VaultFlowRuntime
 import com.vaultflow.shared.ui.HumanFormat
 import com.vaultflow.shared.ui.onboarding.OnboardingController
 import com.vaultflow.shared.ui.onboarding.OnboardingPlatform
+import com.vaultflow.shared.ui.onboarding.OnboardingStep
+import com.vaultflow.shared.ui.VaultFlowTab
+import com.vaultflow.shared.ui.i18n.S
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.datetime.LocalDateTime
@@ -42,8 +47,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Onboarding (3-minute setup) end to end: UI controller → runtime → EventStore (`profile.set` + `goal.created`, one
- * saga) → profile fold → DayPlanService / DayPlanner → plan_blocks. Plus skip, re-run, undo, replay order, the
+ * Onboarding (P0-6, four steps) end to end: UI controller → runtime capture path (`capture.received` + items) and
+ * EventStore (`profile.set`, one saga) → profile fold → "Plan my day" → DayPlanService / DayPlanner → plan_blocks. Plus skip, re-run, undo, replay order, the
  * reminder Reschedule sheet and the jargon formatter.
  */
 class OnboardingFlowTest {
@@ -77,83 +82,140 @@ class OnboardingFlowTest {
 
     private fun blocks(db: VaultFlowDatabase) = db.vaultFlowQueries.selectActivePlanBlocksForDay(day.toString()).executeAsList()
 
-    @Test
-    fun finishingSetupAppendsOneProfileEventPlusGoalsAndThePlannerUsesTheOwnersHours() = runBlockingTest {
-        val h = harness()
-        assertTrue(h.controller.state.value.visible, "first run shows setup")
-        h.controller.edit { it.copy(displayName = "Asha", language = UserProfile.LANG_TE, wakeMin = 7 * 60, sleepMin = 23 * 60, energyPeak = DayProfile.PEAK_EVENING) }
-        h.controller.toggleGoal(OnboardingService.STARTER_GOALS[0])
-        h.controller.setGoalInput("Learn Kotlin coroutines")
-        h.controller.addOwnGoal()
-        h.controller.finish().join()
+    private fun item(db: VaultFlowDatabase, title: String) = db.vaultFlowQueries.selectActiveItems().executeAsList().singleOrNull { it.title == title }
 
-        assertFalse(h.controller.state.value.visible)
+    @Test
+    fun fourStepsCapturesThroughTheCapturePathThenPlanMyDayLandsOnPlan() = runBlockingTest {
+        val h = harness()
+        val c = h.controller
+        assertTrue(c.state.value.visible, "first run shows setup")
+        assertEquals(OnboardingStep.entries.toList(), c.state.value.steps)
+        assertEquals(OnboardingStep.WELCOME, c.state.value.step)
+        // P0-6 defaults for a profile that never set work hours: 06:30 / 09:30 / 18:30 / 22:30.
+        val d0 = c.state.value.draft
+        assertEquals(listOf(6 * 60 + 30, 9 * 60 + 30, 18 * 60 + 30, 22 * 60 + 30), listOf(d0.wakeMin, d0.workStartMin, d0.workEndMin, d0.sleepMin))
+
+        c.edit { it.copy(displayName = "Asha", language = UserProfile.LANG_TE) }
+        c.next().join()
+        assertEquals(OnboardingStep.DAY, c.state.value.step)
+        c.shiftTime(UserProfile.F_WAKE, 30) // 07:00
+        c.shiftTime(UserProfile.F_SLEEP, 30) // 23:00
+        c.edit { it.copy(energyPeak = DayProfile.PEAK_EVENING) }
+        c.next().join()
+        assertEquals(OnboardingStep.THINGS, c.state.value.step)
+        assertTrue(types(h.db).none { it == ProfileSetPayload.TYPE_NAME }, "nothing is written before step 3 is left")
+
+        c.setThing(0, "Book the dentist")
+        c.saveThing(0).join() // Enter saves one at once
+        assertEquals(listOf("Book the dentist"), c.state.value.saved)
+        assertEquals(2, c.state.value.things.size, "two capture fields left")
+        c.setThing(0, "Buy vegetables")
+        c.next().join() // Next saves the rest, then the profile → Done
+        assertEquals(OnboardingStep.DONE, c.state.value.step)
+        assertEquals(listOf("Book the dentist", "Buy vegetables"), c.state.value.saved)
+
         val t = types(h.db)
+        assertEquals(2, t.count { it == CaptureReceivedPayload.TYPE_NAME }, "real capture events")
+        assertNotNull(item(h.db, "Book the dentist"))
+        assertNotNull(item(h.db, "Buy vegetables"))
         assertEquals(1, t.count { it == ProfileSetPayload.TYPE_NAME })
-        assertEquals(2, t.count { it == GoalCreatedPayload.TYPE_NAME })
+        assertEquals(0, t.count { it == GoalCreatedPayload.TYPE_NAME }, "no goals step any more")
         val profileRow = h.db.vaultFlowQueries.selectAllEventsOrderedByHlc().executeAsList().single { it.type == ProfileSetPayload.TYPE_NAME }
         assertEquals("user", profileRow.actor)
         assertEquals(listOf("USER"), EventCodec.decodeCaps(profileRow.caps).map { it.tag })
-
         val p = UserProfileReader(h.db).read()
         assertEquals("Asha", p.displayName)
         assertEquals(UserProfile.LANG_TE, p.language)
-        assertNotNull(p.onboardedAt)
+        assertEquals(9 * 60 + 30, p.workStartMin)
+        assertNotNull(p.onboardedAt, "reaching Done marks onboarding done")
 
+        val nav = mutableListOf<String>()
+        val collector = CoroutineScope(Dispatchers.Unconfined).launch { c.navigation.collect { nav += it } }
+        c.planMyDay().join()
+        assertFalse(c.state.value.visible)
+        assertEquals(listOf(VaultFlowTab.PLAN.name), nav, "Plan my day lands on Plan")
         val bs = blocks(h.db)
         assertTrue(bs.isNotEmpty())
         assertTrue(bs.all { it.start_at >= ist(7) }, "no block before the 07:00 wake time")
         assertTrue(bs.all { it.end_at <= ist(23) }, "no block after the 23:00 sleep time")
         val deep = bs.single { it.item_id == "deep" }
         assertTrue(IstTime.toLocalDateTime(deep.start_at).hour >= 17, "deep work goes to the evening peak")
-    }
+        collector.cancel()
 
-    @Test
-    fun skipLeavesEveryPlannerDefault() = runBlockingTest {
-        val h = harness()
-        h.controller.later().join()
-        assertFalse(h.controller.state.value.visible)
-        val reader = UserProfileReader(h.db)
-        assertTrue(reader.read().onboarded)
-        assertEquals(DayProfile(), reader.dayProfile(), "skip = the historic 06:30-22:30 morning-peak profile")
-        val only = h.db.vaultFlowQueries.selectAllEventsOrderedByHlc().executeAsList().single { it.type == ProfileSetPayload.TYPE_NAME }
-        assertEquals(setOf(UserProfile.F_ONBOARDED_AT), (EventCodec.decodePayload(only.payload) as ProfileSetPayload).changes.keys)
-
-        h.runtime.replanToday()
-        val deep = blocks(h.db).single { it.item_id == "deep" }
-        assertTrue(IstTime.toLocalDateTime(deep.start_at).hour in 9..11, "default morning peak")
-        // A second start does not show setup again.
+        // An owner who finished setup is never sent back into it.
         val again = OnboardingController(h.runtime, CoroutineScope(Dispatchers.Unconfined), DeskPlatform) { h.clock[0] }
         again.start().join()
         assertFalse(again.state.value.visible)
     }
 
     @Test
-    fun reRunFromSettingsEditsOnlyWhatChangedAndNeverDuplicatesGoals() = runBlockingTest {
+    fun backNextSkipAndTheWorkHoursGuard() = runBlockingTest {
         val h = harness()
-        h.controller.edit { it.copy(wakeMin = 7 * 60) }
-        h.controller.toggleGoal(OnboardingService.STARTER_GOALS[1])
-        h.controller.finish().join()
+        val c = h.controller
+        c.back()
+        assertEquals(OnboardingStep.WELCOME, c.state.value.step, "Back on step 1 stays")
+        c.next().join()
+        c.back()
+        assertEquals(OnboardingStep.WELCOME, c.state.value.step)
+        c.next().join()
+        c.edit { it.copy(workStartMin = 18 * 60, workEndMin = 9 * 60) }
+        c.next().join()
+        assertEquals(OnboardingStep.DAY, c.state.value.step, "work must end after it starts")
+        assertEquals(S.OB_ERR_WORK, c.state.value.error)
+        c.edit { it.copy(workStartMin = 9 * 60, workEndMin = 17 * 60, language = UserProfile.LANG_HI) }
+        assertNull(c.state.value.error)
 
-        h.controller.reopen().join()
-        assertTrue(h.controller.state.value.visible && h.controller.state.value.rerun)
-        assertEquals(7 * 60, h.controller.state.value.draft.wakeMin, "re-run starts from the stored answers")
-        h.controller.edit { it.copy(wakeMin = 8 * 60) }
-        h.controller.toggleGoal(OnboardingService.STARTER_GOALS[1]) // same goal again → skipped
-        h.controller.finish().join()
+        c.later().join() // Skip on step 2
+        assertFalse(c.state.value.visible)
+        val reader = UserProfileReader(h.db)
+        assertTrue(reader.read().onboarded)
+        assertEquals(UserProfile.LANG_HI, reader.read().language, "the picked language survives Skip")
+        assertEquals(DayProfile(), reader.dayProfile(), "skip = the historic 06:30-22:30 morning-peak profile")
+        assertEquals(0, types(h.db).count { it == CaptureReceivedPayload.TYPE_NAME })
+
+        h.runtime.replanToday()
+        val deep = blocks(h.db).single { it.item_id == "deep" }
+        assertTrue(IstTime.toLocalDateTime(deep.start_at).hour in 9..11, "default morning peak")
+        val again = OnboardingController(h.runtime, CoroutineScope(Dispatchers.Unconfined), DeskPlatform) { h.clock[0] }
+        again.start().join()
+        assertFalse(again.state.value.visible, "a skipped setup does not show again")
+    }
+
+    @Test
+    fun skipWithoutChangesWritesOnlyOnboardedAt() = runBlockingTest {
+        val h = harness()
+        h.controller.later().join()
+        val only = h.db.vaultFlowQueries.selectAllEventsOrderedByHlc().executeAsList().single { it.type == ProfileSetPayload.TYPE_NAME }
+        assertEquals(setOf(UserProfile.F_ONBOARDED_AT), (EventCodec.decodePayload(only.payload) as ProfileSetPayload).changes.keys)
+    }
+
+    @Test
+    fun reRunFromSettingsEditsOnlyWhatChangedAndCloseWritesNothing() = runBlockingTest {
+        val h = harness()
+        val c = h.controller
+        c.edit { it.copy(wakeMin = 7 * 60) }
+        repeat(3) { c.next().join() }
+        assertEquals(OnboardingStep.DONE, c.state.value.step)
+        c.later().join() // Skip on Done = close (already saved)
+
+        c.reopen().join()
+        assertTrue(c.state.value.visible && c.state.value.rerun)
+        assertEquals(7 * 60, c.state.value.draft.wakeMin, "re-run starts from the stored answers")
+        c.edit { it.copy(wakeMin = 8 * 60) }
+        repeat(3) { c.next().join() }
 
         val rows = h.db.vaultFlowQueries.selectAllEventsOrderedByHlc().executeAsList().filter { it.type == ProfileSetPayload.TYPE_NAME }
         assertEquals(2, rows.size)
         val second = EventCodec.decodePayload(rows.last().payload) as ProfileSetPayload
         assertEquals(mapOf(UserProfile.F_WAKE to FieldChange(JsonPrimitive(7 * 60), JsonPrimitive(8 * 60))), second.changes)
-        assertEquals(1, types(h.db).count { it == GoalCreatedPayload.TYPE_NAME })
+        c.planMyDay().join()
         assertTrue(blocks(h.db).all { it.start_at >= ist(8) }, "planner follows the edited wake time")
 
-        // Close on a re-run writes nothing.
         val before = types(h.db).size
-        h.controller.reopen().join()
-        h.controller.later().join()
-        assertEquals(before, types(h.db).size)
+        c.reopen().join()
+        c.next().join()
+        c.later().join()
+        assertEquals(before, types(h.db).size, "Close on a re-run writes nothing")
     }
 
     @Test

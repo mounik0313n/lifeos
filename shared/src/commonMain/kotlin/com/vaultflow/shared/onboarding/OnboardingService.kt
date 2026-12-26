@@ -61,6 +61,9 @@ class OnboardingService(
 
     fun profile(): UserProfile = reader.read()
 
+    /** Profile fields that were ever answered (non-null), so first-run defaults never override a stored value. */
+    fun storedFields(): Set<String> = ProfileFold.fields(reader.entries()).filterValues { it != null && it !is JsonNull }.keys
+
     suspend fun complete(answers: OnboardingAnswers): OnboardingResult {
         validate(answers)?.let { return OnboardingResult.Rejected(it) }
         val now = clockNowMs()
