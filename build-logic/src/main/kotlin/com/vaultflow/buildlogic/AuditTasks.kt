@@ -98,6 +98,14 @@ abstract class VerifyNoContentLoggingTask : AllowlistedScanTask() {
     )
 }
 
+abstract class VerifyIcuSafeRegexTask : SourceScanTask() {
+    @TaskAction
+    fun verify() = fail(
+        "FORBIDDEN ICU-unsafe regex literal (Android's ICU engine rejects a bare '{' / '}' the JVM accepts; escape it as \\{ / \\}):",
+        AuditChecks.findIcuUnsafeRegex(sourceTexts()),
+    )
+}
+
 abstract class VerifyNoTelemetrySourcesTask : SourceScanTask() {
     @TaskAction
     fun verify() = fail(

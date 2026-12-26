@@ -59,7 +59,7 @@ open class VaultFlowApplication : Application() {
             ioDispatcher = Dispatchers.IO,
             clockNowMs = { System.currentTimeMillis() },
             openDatabase = { timings.openDb(dbFactory) { dbFactory.createDriver(DB_NAME, timings.key { openKey() }.passphrase) } },
-            appLabel = "CORE",
+            appLabel = "CORE", engineLog = { android.util.Log.i("VF_APP", it) }, // VF_APP ENGINE id=<service> state=..
             deviceAffinity = "phone",
             onReminderScheduled = { reminderId, fireAtMs ->
                 appScope.launch {
@@ -98,10 +98,12 @@ open class VaultFlowApplication : Application() {
                 reminderEngine = engine
                 engineDeferred.complete(engine)
                 timings.rearm { reconcileAndRearm() }
-                val composition = PhoneComposition(this@VaultFlowApplication, runtime, nodeId, engine, appScope, safeMode)
-                runCatching { composition.start() }.onFailure { timings.stepFailed("composition", it) }
+                // Robustness audit 2026-12-26: one try per step (PhoneComposition.start isolates each engine inside).
+                val composition = runCatching { PhoneComposition(this@VaultFlowApplication, runtime, nodeId, engine, appScope, safeMode) }
+                    .onFailure { timings.stepFailed("composition", it); compositionDeferred.completeExceptionally(it) }.getOrNull()
+                composition?.let { c -> runCatching { c.start() }.onFailure { timings.stepFailed("composition_start", it) }; compositionDeferred.complete(c) }
                 runCatching { phoneBrain.refresh() }.onFailure { timings.stepFailed("brain", it) }
-                compositionDeferred.complete(composition)
+                PhoneStartGuard(this@VaultFlowApplication).markCleanStart() // DB + reminders are OK: never stuck in safe mode
                 timings.done()
             } catch (t: Throwable) {
                 timings.failed("start", t)
@@ -126,7 +128,6 @@ open class VaultFlowApplication : Application() {
     }
 
     private val dbKey = PhoneDbKey(this)
-
     private fun openKey() = dbKey.open(DB_NAME)
 
     fun keyStatusLine(): String = dbKey.statusLine()

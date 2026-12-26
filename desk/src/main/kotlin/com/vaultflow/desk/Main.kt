@@ -109,6 +109,7 @@ fun main(args: Array<String>) {
         clockNowMs = clock,
         openDatabase = { VaultFlowDatabase(factory.createDriver(DESK_DB_FILE, security.databaseKey())).also { dbRef[0] = it } },
         appLabel = "DESK",
+        engineLog = { line -> if (!line.endsWith("state=OK")) println("VF_APP $line") }, // codes only; OK lines stay quiet
         deviceAffinity = DESK_AFFINITY,
         onReminderScheduled = reminders::onScheduled,
         onReminderCancelled = reminders::onCancelled,

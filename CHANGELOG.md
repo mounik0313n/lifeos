@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased — Robustness: one engine bug no longer takes the phone down (2026-12-26)
+- Phone start: rules, life, connectors, sync, Guardian schedule and brain now start one by one (`EngineStarter`); a failure logs `VF_APP ENGINE id=<id> state=FAILED reason=<Class>` and the rest keep running. `rules` / `life` / `connectors` are nullable and every caller handles null. The clean-start mark runs once the DB and reminders are OK, so one engine bug no longer sends the phone into safe mode.
+- Shared runtime: only the DB open fails `awaitReady()` / shows "Couldn't open your vault". Each service after it (retrieval, capture, day plan, drafts, interpreter, sync, approvals, Ask, Guide) is isolated and reported as a code (`runtime.services`).
+- Life / Dashboard errors show and log the exception class only ("Couldn't load Life (<Class>). Retrying…"); messages can carry content.
+- New build guard `verifyIcuSafeRegex` (in `verifyAuditGuards`, fixtures `build-logic/guard-fixtures/regex-icu`): regex literals in commonMain / androidMain / androidCore / androidLink with a bare `{` or `}` that is not a quantifier fail the build (the JVM accepts them, Android's ICU throws). Debug hooks `REGEX_CHECK` and `ENGINE_STATUS`, both in `phone-test.ps1 -Smoke`.
+- Phone background work: the 15-min Guardian / coach / rules tick and the sync tick moved from a non-wakeup AlarmManager repeat (never fired in Doze) to two WorkManager periodic jobs (`vf-guardian-tick`, `vf-sync-tick` with a CONNECTED network constraint; unique names, KEEP). The old alarm is cancelled.
+- Desk: a 60 s listener health check re-binds a LAN / Tailscale listener whose socket died (it only re-bound on an address change before); the accept loop no longer spins on a closed socket. Sync screen shows a one-line Tailscale firewall / network-profile hint; `docs/sync-tailscale.md` gains a checklist (Private profile, no Block rule, no sleep, open LINK once, not excluded in Tailscale, Wi-Fi-off test). No new dependency, no migration, CORE manifest still has no INTERNET.
+
 ## Unreleased — Desk feature audit fixes (2026-12-26)
 - Desk reminders: the tray menu now offers Done, Snooze 10 min and Reschedule (In 1 hour / Tonight / Tomorrow morning) for the reminder that just rang (§7; Windows toasts have no buttons). Same `ReminderEngine` paths as the phone, events only, undoable.
 - Rules: the nudge budget and quiet hours now come from `desk-settings.json` (were always the defaults); the Rules page shows the real quiet hours.

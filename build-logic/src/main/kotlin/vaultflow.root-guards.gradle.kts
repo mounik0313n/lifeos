@@ -3,6 +3,7 @@ import com.vaultflow.buildlogic.GuardChecks
 import com.vaultflow.buildlogic.VerifyAuditGuardSelfTestsTask
 import com.vaultflow.buildlogic.VerifyCommonMainPureTask
 import com.vaultflow.buildlogic.VerifyGradleWrapperJarTask
+import com.vaultflow.buildlogic.VerifyIcuSafeRegexTask
 import com.vaultflow.buildlogic.VerifyLoopbackHttpTask
 import com.vaultflow.buildlogic.VerifyNoContentLoggingTask
 import com.vaultflow.buildlogic.VerifyNoSecretsInRepoTask
@@ -99,6 +100,20 @@ val verifyNoContentLogging = tasks.register<VerifyNoContentLoggingTask>("verifyN
     allowlistFile.set(layout.projectDirectory.file("config/audit/content-logging-allowlist.txt"))
 }
 
+// Robustness audit 2026-12-26: a bare `}` in a RulesEngine regex is valid on the JVM but throws on Android (ICU),
+// which killed every phone engine at start. Scans the code that runs on Android.
+val verifyIcuSafeRegex = tasks.register<VerifyIcuSafeRegexTask>("verifyIcuSafeRegex") {
+    group = "verification"
+    description = "Fails on regex literals with an unescaped '{' or '}' that is not a quantifier (ICU/Android rejects them)."
+    repoRoot.set(layout.projectDirectory)
+    sources.from(fileTree(layout.projectDirectory) {
+        include("shared/src/commonMain/**/*.kt", "shared/src/androidMain/**/*.kt")
+        include("androidCore/src/main/**/*.kt", "androidCore/src/debug/**/*.kt", "androidCore/src/release/**/*.kt")
+        include("androidLink/src/main/**/*.kt", "androidLink/src/debug/**/*.kt", "androidLink/src/release/**/*.kt")
+        exclude(excludedTrees)
+    })
+}
+
 val verifyNoTelemetrySources = tasks.register<VerifyNoTelemetrySourcesTask>("verifyNoTelemetrySources") {
     group = "verification"
     description = "Fails on telemetry SDK imports, telemetry Gradle plugins, or SDK manifest keys."
@@ -145,7 +160,7 @@ val verifyAuditGuards = tasks.register("verifyAuditGuards") {
     description = "H4: runs every final-audit guard (sources, deps, secrets, self-tests)."
     dependsOn(
         verifyCommonMainPure, verifyLoopbackHttp, verifyServerSocketsBound, verifyNoShellExec, verifyNoContentLogging,
-        verifyNoTelemetry, verifyNoSecretsInRepo, verifyAuditGuardSelfTests,
+        verifyIcuSafeRegex, verifyNoTelemetry, verifyNoSecretsInRepo, verifyAuditGuardSelfTests,
     )
 }
 

@@ -391,6 +391,120 @@ object AuditChecks {
         }
         return v
     }
+    // ------------------------------------------------------------------ verifyIcuSafeRegex
+
+    private val REGEX_CALL = Regex("""(?<![\w.])Regex\s*\(|\bPattern\s*\.\s*compile\s*\(""")
+    private val TO_REGEX = Regex("""\.\s*toRegex\s*\(""")
+    private val QUANTIFIER = Regex("""\{\d+(,\d*)?\}""")
+
+    /**
+     * Turns the source text of a Kotlin string literal (between the quotes) into the regex pattern it denotes:
+     * escapes are decoded in plain strings, string templates (`$x`, `${...}`) become a neutral `X`. Raw strings
+     * keep backslashes; `${'$'}` is a literal dollar.
+     */
+    internal fun literalPattern(src: String, raw: Boolean): String {
+        val sb = StringBuilder()
+        var i = 0
+        while (i < src.length) {
+            val c = src[i]
+            when {
+                !raw && c == '\\' && i + 1 < src.length -> {
+                    sb.append(src[i + 1]); i += 2
+                }
+                c == '$' && i + 1 < src.length && src[i + 1] == '{' -> {
+                    var depth = 0
+                    var k = i + 1
+                    while (k < src.length) {
+                        if (src[k] == '{') depth++
+                        if (src[k] == '}') { depth--; if (depth == 0) break }
+                        k++
+                    }
+                    val inner = src.substring(i + 2, minOf(k, src.length))
+                    sb.append(if (inner == "'$'") "$" else "X")
+                    i = k + 1
+                }
+                c == '$' && i + 1 < src.length && (src[i + 1].isLetter() || src[i + 1] == '_') -> {
+                    var k = i + 1
+                    while (k < src.length && (src[k].isLetterOrDigit() || src[k] == '_')) k++
+                    sb.append('X'); i = k
+                }
+                else -> { sb.append(c); i++ }
+            }
+        }
+        return sb.toString()
+    }
+
+    /**
+     * Offsets (in [pattern]) of `{` / `}` that ICU (Android's regex engine) rejects or reads differently from the
+     * JVM: anything that is not escaped, not a quantifier `{n}` `{n,}` `{n,m}`, and not the body of `\p{..}`,
+     * `\P{..}`, `\x{..}` or `\N{..}`. The JVM accepts a bare `}` (and `{` in some places); ICU throws.
+     */
+    fun icuUnsafeBraces(pattern: String): List<Int> {
+        val bad = mutableListOf<Int>()
+        var i = 0
+        while (i < pattern.length) {
+            val c = pattern[i]
+            when {
+                c == '\\' && i + 1 < pattern.length -> {
+                    val n = pattern[i + 1]
+                    if (n in "pPxN" && i + 2 < pattern.length && pattern[i + 2] == '{') {
+                        val close = pattern.indexOf('}', i + 3)
+                        i = if (close < 0) pattern.length else close + 1
+                    } else {
+                        i += 2
+                    }
+                }
+                c == '{' -> {
+                    val q = QUANTIFIER.find(pattern, i)?.takeIf { it.range.first == i }
+                    if (q != null) i = q.range.last + 1 else { bad.add(i); i++ }
+                }
+                c == '}' -> { bad.add(i); i++ }
+                else -> i++
+            }
+        }
+        return bad
+    }
+
+    /** Regex string literals (`Regex("…")`, `Pattern.compile("…")`, `"…".toRegex()`) must be ICU-safe. */
+    fun findIcuUnsafeRegex(files: List<SourceText>): List<String> {
+        val v = mutableListOf<String>()
+        for (f in files) {
+            val lx = lex(f.text)
+            val checked = mutableSetOf<Int>()
+            fun check(lit: Literal) {
+                if (!checked.add(lit.start)) return
+                val raw = lit.start >= 3 && f.text.startsWith("\"\"\"", lit.start - 3)
+                val pattern = literalPattern(f.text.substring(lit.start, lit.end), raw)
+                val bad = icuUnsafeBraces(pattern)
+                if (bad.isNotEmpty()) {
+                    val chars = bad.map { pattern[it] }.distinct().joinToString(" ") { "'$it'" }
+                    v.add("${f.rel}:${lx.lineOf(lit.start)}: regex literal has unescaped $chars that is not a quantifier (ICU/Android throws; escape it)")
+                }
+            }
+            REGEX_CALL.findAll(lx.code).forEach { m ->
+                val span = argsSpan(lx.code, m.range.last) ?: return@forEach
+                if (span.isEmpty()) return@forEach
+                // First top-level argument only (the pattern); options / flags follow it.
+                var depth = 0
+                var end = span.last + 1
+                for (k in span) {
+                    when (lx.code[k]) {
+                        '(', '[', '{' -> depth++
+                        ')', ']', '}' -> depth--
+                        ',' -> if (depth == 0) { end = k; break }
+                    }
+                }
+                lx.literals.filter { it.start in span.first until end }.forEach(::check)
+            }
+            TO_REGEX.findAll(lx.code).forEach { m ->
+                // The receiver literal ends right before `.toRegex(` (only quotes / whitespace in between).
+                val lit = lx.literals.lastOrNull { it.end <= m.range.first } ?: return@forEach
+                if (lx.code.substring(lit.end, m.range.first).all { it == '"' || it.isWhitespace() }) check(lit)
+            }
+        }
+        return v
+    }
+
     // ------------------------------------------------------------------ verifyNoTelemetry (sources/build scripts)
 
     private val TELEMETRY_PACKAGES = Regex(
@@ -591,6 +705,14 @@ object AuditChecks {
                 "Leaky.kt:7: log/print call carries content-like value(s) \$response.body", "Leaky.kt:8: log/print call carries content-like value(s) \$ep.summary.take", "Leaky.kt:9: log/print call carries content-like value(s) \$item.rawText"),
             listOf("Clean.kt"))
         checks += 5
+
+        val icu = findIcuUnsafeRegex(fixtures(fixtureRoot, "regex-icu"))
+        expect("icuSafeRegex", icu,
+            listOf("Bad.kt:4: regex literal has unescaped '}'", "Bad.kt:5: regex literal has unescaped '{'",
+                "Bad.kt:6: regex literal has unescaped '}'", "Bad.kt:7: regex literal has unescaped '{' '}'",
+                "Bad.kt:8: regex literal has unescaped '}'"),
+            listOf("Clean.kt"))
+        checks += 6
         val tele = findTelemetryInSources(fixtures(fixtureRoot, "telemetry"))
         expect("noTelemetry-sources", tele,
             listOf("Tracker.kt:3: telemetry SDK reference 'com.google.firebase.a", "Tracker.kt:4: telemetry SDK reference 'io.sentry.S",

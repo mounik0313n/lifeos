@@ -47,6 +47,10 @@ internal data class DeskSyncUiState(
     /** "ip:port" of the Tailscale listener while bound, else null (owner decision 2026-12-26). */
     val tailnet: String? = null,
     val listenerStatus: String = "off",
+    /** A Tailscale interface is up on this laptop (shows the firewall / network-profile hint). */
+    val tailnetDetected: Boolean = false,
+    /** How many times the health check re-bound a dead listener (robustness audit 2026-12-26). */
+    val rebinds: Int = 0,
     val peers: List<SyncPeerRow> = emptyList(),
     val offer: PairingOffer? = null,
     val lastSession: SyncSessionRecord? = null,
@@ -127,19 +131,43 @@ internal class DeskSyncService(
         if (autoTick && !loopbackMode) tailnetWatch = scope.launch { watchTailnet() }
     }
 
-    /**
-     * Tailscale may connect (or get a new address) after Desk started: once a minute, if the detected
-     * tailnet address differs from the bound one, re-apply the settings (rebinds both listeners).
-     */
+    /** Once a minute: [healthCheck]. */
     private suspend fun watchTailnet() {
         while (true) {
             delay(TAILNET_WATCH_MS)
-            val s = _state.value.settings
-            if (!s.enabled || !s.tailscale) continue
-            val detected = runCatching { resolveTailnetAddress()?.hostAddress?.substringBefore('%') }.getOrNull()
-            // Compare with the last address we TRIED (not the bound one), so a bind failure is not retried every minute.
-            if (detected != lastTailnetTried) applySettings(s, persist = false)
+            runCatching { healthCheck() }
         }
+    }
+
+    /**
+     * Listener health (robustness audit 2026-12-26). Re-applies the settings (rebinds both listeners) when
+     * - a bound listener died (socket closed under us, accept loop gone: e.g. the Tailscale adapter reset), or
+     * - Tailscale connected / got a new address after Desk started (compared with the last address we TRIED,
+     *   so a bind failure is not retried every minute).
+     * Returns the reason code (`dead_listener` / `tailnet_changed`) or null when nothing was done. Read-only
+     * towards the OS: never runs netsh or any admin command.
+     */
+    suspend fun healthCheck(): String? {
+        val s = _state.value.settings
+        if (!s.enabled) return null
+        val dead = lifecycle.withLock { listOfNotNull(server, tailnetServer).any { !it.isHealthy } }
+        val tsChanged = s.tailscale &&
+            runCatching { resolveTailnetAddress()?.hostAddress?.substringBefore('%') }.getOrNull() != lastTailnetTried
+        val reason = when {
+            dead -> "dead_listener"
+            tsChanged -> "tailnet_changed"
+            else -> return null
+        }
+        println("VF_SYNC LISTENER_REBIND reason=$reason") // code only
+        applySettings(s, persist = false)
+        if (dead) _state.update { it.copy(rebinds = it.rebinds + 1) }
+        return reason
+    }
+
+    /** Test seam: drops the bound listeners' sockets the way an adapter reset does (no state change). */
+    internal fun simulateListenerLossForTest() {
+        server?.simulateSocketLossForTest()
+        tailnetServer?.simulateSocketLossForTest()
     }
 
     /** Saves [s] and (re)starts or stops the listener and triggers. */
@@ -157,6 +185,7 @@ internal class DeskSyncService(
             val address = resolveBindAddress(s)
             val detectedTs = if (s.tailscale) resolveTailnetAddress() else null
             lastTailnetTried = detectedTs?.hostAddress?.substringBefore('%')
+            _state.update { it.copy(tailnetDetected = detectedTs != null) }
             val tsAddress = detectedTs?.takeIf { it != address }
             if (address == null && tsAddress == null) {
                 runtime.attachSyncTrigger(null)

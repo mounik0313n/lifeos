@@ -1,13 +1,11 @@
 package com.vaultflow.core
 
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.content.Context
 import android.util.Log
-import androidx.core.app.NotificationCompat
 import androidx.core.content.edit
 import com.vaultflow.shared.connectors.ConnectorService
 import com.vaultflow.shared.connectors.SignalBus
+import com.vaultflow.shared.guardian.EngineStarter
 import com.vaultflow.shared.engines.ReminderEngine
 import com.vaultflow.shared.guardian.GuardianComponents
 import com.vaultflow.shared.guardian.GuardianConfig
@@ -17,8 +15,6 @@ import com.vaultflow.shared.guardian.SafeModeRule
 import com.vaultflow.shared.life.CoachRules
 import com.vaultflow.shared.life.LifeHub
 import com.vaultflow.shared.rules.DefaultRules
-import com.vaultflow.shared.rules.NudgeSink
-import com.vaultflow.shared.rules.RuleNudge
 import com.vaultflow.shared.rules.RulesEngine
 import com.vaultflow.shared.store.VaultFlowRuntime
 import com.vaultflow.shared.sync.PhoneSyncService
@@ -42,12 +38,18 @@ class PhoneComposition(
     val pipes = LinkPipeConnection(app)
     val sync = PhoneSyncService(runtime, nodeId, pipes, scope, clock)
     val bus = SignalBus()
-    lateinit var connectors: ConnectorService
-        private set
-    lateinit var rules: RulesEngine
+
+    /** Robustness audit 2026-12-26: each engine starts on its own; `VF_APP ENGINE id=<id> state=<..> reason=<Class>`. */
+    val engines = EngineStarter { Log.i("VF_APP", it) }
+
+    @Volatile var connectors: ConnectorService? = null
         private set
 
-    /** Life areas + Coach (null until the DB is ready; medication reminders arm here: affinity "phone"). */
+    /** Null when the rules engine failed to start (see [engines]); callers must handle it. */
+    @Volatile var rules: RulesEngine? = null
+        private set
+
+    /** Life areas + Coach (null until the DB is ready, or when it failed to start; medication reminders arm here: affinity "phone"). */
     @Volatile var life: LifeHub? = null
         private set
 
@@ -61,30 +63,39 @@ class PhoneComposition(
         GuardianEngine({ runtime.awaitReady().database }, core, clock, config, safeMode = safeMode, onState = runtime::publishGuardian)
     }
 
+    /** DB and reminders are already up (the caller awaited them): from here on every engine is optional. */
     suspend fun start() {
         val ready = runtime.awaitReady()
-        runtime.attachGuardian(guardian, onLeaveSafeMode = { PhoneStartGuard(app).markCleanStart() })
-        connectors = ConnectorService(ready.database, ready.eventStore, clock, listOf(AndroidDeviceConnector(app)), bus)
-        rules = RulesEngine(ready.database, ready.eventStore, clock, AndroidNudgeSink(app), DefaultRules.ALL + CoachRules.ALL, deviceAffinity = "phone", onStateChanged = { runtime.refreshState() })
-        life = LifeHub(
-            ready.database, ready.eventStore, clock, "phone",
-            onReminderScheduled = { id, at -> scope.launch { reminders.armSingle(id, at, alarmClock = true) } },
-            onReminderCancelled = { id -> scope.launch { reminders.disarm(id) } },
-        )
-        if (!safeMode) {
-            rules.attach(bus, scope)
-            scope.launch { runCatching { sync.start() } }
+        engines.start("guardian") { runtime.attachGuardian(guardian, onLeaveSafeMode = { PhoneStartGuard(app).markCleanStart() }) }
+        connectors = engines.start("connectors") { ConnectorService(ready.database, ready.eventStore, clock, listOf(AndroidDeviceConnector(app)), bus) }
+        rules = engines.start("rules") {
+            RulesEngine(ready.database, ready.eventStore, clock, AndroidNudgeSink(app), DefaultRules.ALL + CoachRules.ALL, deviceAffinity = "phone", onStateChanged = { runtime.refreshState() })
         }
-        GuardianWorker.schedule(app)
-        PhoneStartGuard(app).markCleanStart()
+        life = engines.start("life") {
+            LifeHub(
+                ready.database, ready.eventStore, clock, "phone",
+                onReminderScheduled = { id, at -> scope.launch { reminders.armSingle(id, at, alarmClock = true) } },
+                onReminderCancelled = { id -> scope.launch { reminders.disarm(id) } },
+            )
+        }
+        if (safeMode) {
+            engines.skip("rules_attach", "safe_mode")
+            engines.skip("sync", "safe_mode")
+        } else {
+            rules?.let { r -> engines.start("rules_attach") { r.attach(bus, scope) } }
+            scope.launch { engines.startSuspend("sync") { sync.start() } }
+        }
+        engines.start("guardian_schedule") { GuardianWorker.schedule(app) }
+        // markCleanStart runs in VaultFlowApplication once the DB + reminders are OK, even if an engine here failed:
+        // otherwise one engine bug would put the phone into safe mode on the next start.
     }
 
     /** One periodic cycle (GuardianWorker, every 15 min): Guardian checks + heal, rules time tick, device pull, coach tick. */
     suspend fun periodic(trigger: String): GuardianReport {
         val report = guardian.runCycle(trigger)
         if (!safeMode) {
-            runCatching { connectors.pullAll() }
-            runCatching { rules.onTimeTick() }
+            runCatching { connectors?.pullAll() }
+            runCatching { rules?.onTimeTick() }
             runCatching { life?.tick(rules) } // coach: missed-dose / evening / weekly cards + budgeted nudges
             runCatching { runtime.guideTick(AndroidNudgeSink(app)) } // GUIDE routines (DEVICE-PENDING)
         }
@@ -108,28 +119,5 @@ class PhoneStartGuard(context: Context) {
 
     private companion object {
         const val KEY = "unfinished_starts"
-    }
-}
-
-/** Rules nudges → a low-importance notification (global budget/quiet hours/cooldown enforced in shared). */
-class AndroidNudgeSink(private val context: Context) : NudgeSink {
-    override fun post(nudge: RuleNudge) {
-        val nm = context.getSystemService(NotificationManager::class.java) ?: return
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Nudges", NotificationManager.IMPORTANCE_DEFAULT))
-        val id = nudge.nudgeId.hashCode()
-        val n = NotificationCompat.Builder(context, CHANNEL)
-            .setSmallIcon(R.drawable.ic_launcher)
-            .setContentTitle(nudge.title)
-            .setContentText(nudge.text)
-            .setAutoCancel(true)
-            // §10 "Stop suggesting this" → RulesEngine.mute(ruleId) via the non-exported NudgeActionReceiver.
-            .addAction(0, context.getString(R.string.nudge_stop_suggesting), NudgeActionReceiver.stopIntent(context, nudge.ruleId, id))
-            .build()
-        runCatching { nm.notify(id, n) }
-        Log.i("VF_RULES", "NUDGE rule=${nudge.ruleId}") // id only, never the text
-    }
-
-    private companion object {
-        const val CHANNEL = "vf_nudges"
     }
 }

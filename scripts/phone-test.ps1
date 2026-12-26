@@ -378,6 +378,11 @@ if ($Smoke) {
     $mo = Invoke-PhoneDebug "MODEL_STATUS" "" "VF_BRAIN" "MODEL_STATUS"
     $moState = if ($mo -match "state=(\w+)") { $Matches[1] } else { "" }
     Add-Result "Smoke: AI model state shown" ($(if ($moState) { "PASS" } else { "FAIL" })) ($(if ($mo) { ($mo -replace '.*MODEL_STATUS ', '') + $(if ($moState -ne "VERIFIED") { $(if ($moState -eq "UNPINNED") { " (Ask shows: On-device AI isn't set up yet - Ask uses the laptop when synced)" } else { " (Ask shows: not installed - Install / Use Desk)" }) } else { "" }) } else { "no MODEL_STATUS line" }))
+    # Robustness audit 2026-12-26: every Regex-holding object initialises under ICU, and no phone engine failed to start.
+    $rx = Invoke-PhoneDebug "REGEX_CHECK" "" "VF_DEBUG" "REGEX_CHECK"
+    Add-Result "Smoke: regexes valid on ICU" ($(if ($rx -match "failed=-") { "PASS" } else { "FAIL" })) ($(if ($rx) { ($rx -replace '.*REGEX_CHECK ', '') } else { "no REGEX_CHECK line" }))
+    $en = Invoke-PhoneDebug "ENGINE_STATUS" "" "VF_APP" "ENGINE_STATUS"
+    Add-Result "Smoke: all engines started" ($(if ($en -and ($en -notmatch "=FAILED")) { "PASS" } else { "FAIL" })) ($(if ($en) { ($en -replace '.*ENGINE_STATUS ', '') } else { "no ENGINE_STATUS line" }))
     $nu = Invoke-PhoneDebug "NUDGE_STOP" "--es rule storage_low" "VF_RULES" "NUDGE_STOP_CHECK"
     Add-Result "Smoke: nudge 'Stop suggesting this' mutes rule" ($(if ($nu -match "muted=true restored=true") { "PASS" } else { "FAIL" })) ($(if ($nu) { ($nu -replace '.*NUDGE_STOP_CHECK ', '') } else { "no NUDGE_STOP_CHECK line" }))
     $smokeWatch.Stop()

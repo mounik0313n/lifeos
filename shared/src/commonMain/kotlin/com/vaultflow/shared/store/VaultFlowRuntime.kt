@@ -232,7 +232,14 @@ class VaultFlowRuntime(
     private val onRemindersChanged: (suspend () -> Unit)? = null,
     /** GUIDE (docs/plans/guide-agentic.md): meds / skills / time-slot ports of the other lanes (no-ops by default). */
     private val guidePorts: GuidePorts = GuidePorts(),
+    /** Robustness audit 2026-12-26: one `ENGINE id=<service> state=<OK|FAILED|SKIPPED> reason=<Class>` line per service. */
+    engineLog: (String) -> Unit = {},
+    /** Test seam: runs right before each service is built (by id); a throw there = that service failing. */
+    private val serviceStartHook: ((String) -> Unit)? = null,
 ) {
+    /** Per-service start states (DB open is separate: only it fails [awaitReady]). Codes only. */
+    val services = com.vaultflow.shared.guardian.EngineStarter(engineLog)
+
     // H2: no unhandled coroutine exception may escape the runtime scope (codes only, never content).
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher + CoroutineExceptionHandler { _, t -> recordUncaught(t) })
     private val readyDeferred = CompletableDeferred<DbState.Ready>()
@@ -266,7 +273,10 @@ class VaultFlowRuntime(
                 }
             }
             if (!shouldStart) return@launch
-            try {
+            // Robustness audit 2026-12-26: ONLY the DB open + EventStore can fail awaitReady() / show "Couldn't open
+            // your vault". Every service after it is built on its own (EngineStarter): a bug in one is a logged code,
+            // and the rest of the app still comes up.
+            val opened = try {
                 val db = openDatabase()
                 val store = EventStore(
                     database = db,
@@ -276,61 +286,7 @@ class VaultFlowRuntime(
                     onLocalAppend = ::onLocalAppendForSync, // Slice 7b (in-app sync block)
                     clockGuard = monotonicMs?.let { LocalClockGuard(it) }, // audit #9
                 )
-                val parts9a = buildRetrievalParts(db) // Slice 9a
-                val handler = CaptureHandler(
-                    eventStore = store,
-                    dateParser = dateParser,
-                    clockNowMs = clockNowMs,
-                    deviceAffinity = deviceAffinity,
-                    reflex = parts9a.classifier,
-                )
-                val profile = DayProfile()
-                val dayPlan = DayPlanService(
-                    database = db,
-                    eventStore = store,
-                    clockNowMs = clockNowMs,
-                    profile = profile,
-                    planner = DayPlanner(profile),
-                    profileSource = { com.vaultflow.shared.onboarding.UserProfileReader(db).dayProfile() }, // Onboarding
-                )
-                // ---- brain tools ---- (Slice 8d: propose_plan drafts + EXTERNAL-local into interpreter/approvals)
-                val drafts = PlanDraftService(db, store, clockNowMs, dayPlan)
-                val interp = PlanInterpreter(
-                    database = db,
-                    eventStore = store,
-                    clockNowMs = clockNowMs,
-                    deviceAffinity = deviceAffinity,
-                    retriever = parts9a.retriever,
-                    planDrafts = drafts,
-                    external = externalActions,
-                )
-                val sync = SyncSession(
-                    localNode = nodeId,
-                    database = db,
-                    eventStore = store,
-                    clockNowMs = clockNowMs,
-                )
-                val approvals = ApprovalService(db, store, clockNowMs, deviceAffinity, drafts, externalActions)
-                val askModel = AskReadModel(db, approvals)
-                // Final audit 2026-12-26: the default (no-op) ports were never replaced at merge, so the Guide never saw
-                // meds or slot templates. Default = the life read models; a caller-supplied GuidePorts still wins.
-                val ports = if (guidePorts == GuidePorts()) com.vaultflow.shared.life.LifeGuidePorts(db, store).ports() else guidePorts
-                val guide = GuideService(db, store, clockNowMs, dayPlan, drafts, ports, profile, deviceAffinity) // GUIDE
-                val r = DbState.Ready(db, store)
-                stateMutex.withLock {
-                    readyState = r
-                    captureHandler = handler
-                    planInterpreter = interp
-                    syncSession = sync
-                    dayPlanService = dayPlan
-                    approvalService = approvals
-                    askReadModel = askModel
-                    retrievalParts = parts9a
-                    planDraftService = drafts // brain tools
-                    guideServiceRef = guide // GUIDE
-                }
-                _dbState.value = r
-                readyDeferred.complete(r)
+                db to store
             } catch (t: Throwable) {
                 _dbState.value = DbState.Failed(t.message ?: t::class.simpleName ?: "DB open failed")
                 // One clear card (class name only, never a path or SQL text): "Couldn't open your vault: X. [Repair]".
@@ -339,6 +295,71 @@ class VaultFlowRuntime(
                 readyDeferred.completeExceptionally(DbOpenFailedException(t.message ?: "DB open failed", t))
                 return@launch
             }
+            val (db, store) = opened
+            fun <T> service(id: String, block: () -> T): T? = services.start(id) { serviceStartHook?.invoke(id); block() }
+            val parts9a = service("retrieval") { buildRetrievalParts(db) } // Slice 9a
+            val handler = service("capture") {
+                CaptureHandler(
+                    eventStore = store,
+                    dateParser = dateParser,
+                    clockNowMs = clockNowMs,
+                    deviceAffinity = deviceAffinity,
+                    reflex = parts9a?.classifier,
+                )
+            }
+            val profile = DayProfile()
+            val dayPlan = service("dayplan") {
+                DayPlanService(
+                    database = db,
+                    eventStore = store,
+                    clockNowMs = clockNowMs,
+                    profile = profile,
+                    planner = DayPlanner(profile),
+                    profileSource = { com.vaultflow.shared.onboarding.UserProfileReader(db).dayProfile() }, // Onboarding
+                )
+            }
+            // ---- brain tools ---- (Slice 8d: propose_plan drafts + EXTERNAL-local into interpreter/approvals)
+            val drafts = dayPlan?.let { dp -> service("drafts") { PlanDraftService(db, store, clockNowMs, dp) } }
+            if (dayPlan == null) services.skip("drafts", "needs_dayplan")
+            val interp = service("interpreter") {
+                PlanInterpreter(
+                    database = db,
+                    eventStore = store,
+                    clockNowMs = clockNowMs,
+                    deviceAffinity = deviceAffinity,
+                    retriever = parts9a?.retriever,
+                    planDrafts = drafts,
+                    external = externalActions,
+                )
+            }
+            val sync = service("sync") { SyncSession(localNode = nodeId, database = db, eventStore = store, clockNowMs = clockNowMs) }
+            val approvals = service("approvals") { ApprovalService(db, store, clockNowMs, deviceAffinity, drafts, externalActions) }
+            val askModel = approvals?.let { a -> service("ask") { AskReadModel(db, a) } }
+            if (approvals == null) services.skip("ask", "needs_approvals")
+            // Final audit 2026-12-26: the default (no-op) ports were never replaced at merge, so the Guide never saw
+            // meds or slot templates. Default = the life read models; a caller-supplied GuidePorts still wins.
+            val guide = dayPlan?.let { dp ->
+                service("guide") {
+                    val ports = if (guidePorts == GuidePorts()) com.vaultflow.shared.life.LifeGuidePorts(db, store).ports() else guidePorts
+                    GuideService(db, store, clockNowMs, dp, drafts, ports, profile, deviceAffinity) // GUIDE
+                }
+            }
+            if (dayPlan == null) services.skip("guide", "needs_dayplan")
+            val r = DbState.Ready(db, store)
+            stateMutex.withLock {
+                readyState = r
+                captureHandler = handler
+                planInterpreter = interp
+                syncSession = sync
+                dayPlanService = dayPlan
+                approvalService = approvals
+                askReadModel = askModel
+                retrievalParts = parts9a
+                planDraftService = drafts // brain tools
+                guideServiceRef = guide // GUIDE
+            }
+            _dbState.value = r
+            readyDeferred.complete(r)
             // Flush outside DB-open try/catch so a transient capture error never marks the DB Failed.
             runCatching { flushPending() }
             runCatching { expireStaleApprovals() }
@@ -1078,7 +1099,8 @@ class VaultFlowRuntime(
     /** After the DB opens: cold-start Reflex training (seed only) if no heads exist, then index. */
     private fun startRetrievalBackground() {
         scope.launch {
-            val p = parts()
+            // Retrieval may have failed to build (EngineStarter code "retrieval=FAILED"): nothing to train or index.
+            val p = stateMutex.withLock { retrievalParts } ?: return@launch
             if (!p.classifier.isReady()) {
                 runCatching { p.trainer.trainAll() }
                 p.classifier.reload()

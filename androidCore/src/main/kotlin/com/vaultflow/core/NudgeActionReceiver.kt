@@ -48,9 +48,10 @@ class NudgeActionReceiver : BroadcastReceiver() {
         suspend fun stopSuggesting(context: Context, ruleId: String, notificationId: Int?): Boolean {
             val app = context.applicationContext as VaultFlowApplication
             val composition = withTimeoutOrNull(20_000) { app.awaitComposition() } ?: return false
-            val muted = runCatching {
-                composition.rules.mute(ruleId)
-                composition.rules.isMuted(ruleId)
+            val rules = composition.rules // null = the rules engine failed to start (VF_APP ENGINE id=rules)
+            val muted = rules != null && runCatching {
+                rules.mute(ruleId)
+                rules.isMuted(ruleId)
             }.getOrDefault(false)
             if (notificationId != null) NotificationManagerCompat.from(context).cancel(notificationId)
             runCatching { composition.runtime.refreshState() }

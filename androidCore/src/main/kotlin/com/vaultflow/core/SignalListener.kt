@@ -36,7 +36,8 @@ class SignalListener : NotificationListenerService() {
         scope.launch {
             val composition = app.awaitComposition()
             if (composition.safeMode) return@launch
-            val result = runCatching { composition.connectors.onNotification(raw) }
+            val connectors = composition.connectors ?: run { Log.w(TAG, "NOTIF result=engine_down"); return@launch } // VF_APP ENGINE id=connectors
+            val result = runCatching { connectors.onNotification(raw) }
             Log.i(TAG, "NOTIF result=${result.getOrNull()?.let { it::class.simpleName } ?: "error"}")
         }
     }

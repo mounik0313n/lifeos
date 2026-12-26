@@ -7,6 +7,7 @@ import android.util.Base64
 import android.util.Log
 import com.vaultflow.shared.connectors.ConnectorIds
 import com.vaultflow.shared.connectors.RawNotification
+import com.vaultflow.shared.guardian.RegexInitCheck
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -25,6 +26,8 @@ import kotlinx.coroutines.withTimeout
  *   KEY_STATUS                                             VF_SECURITY KEY_STATUS ...
  *   MODEL_STATUS                                           VF_BRAIN MODEL_STATUS model=<id> state=<MISSING|VERIFIED|UNPINNED> ...
  *   NUDGE_STOP --es rule <ruleId>                          VF_RULES NUDGE_STOP_CHECK muted=<bool> restored=<bool> (real stop path, then undone)
+ *   REGEX_CHECK                                            VF_DEBUG REGEX_CHECK ok=<n> failed=<object names|-> (ICU init of every Regex holder)
+ *   ENGINE_STATUS                                          VF_APP ENGINE_STATUS <id>=<OK|FAILED(<Class>)|SKIPPED> ... (phone engines + runtime services)
  */
 class DebugPhoneReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -44,6 +47,10 @@ class DebugPhoneReceiver : BroadcastReceiver() {
                 }
                 if (action == "MODEL_STATUS") {
                     Log.i("VF_BRAIN", "MODEL_STATUS ${app.phoneBrain.statusLine()}")
+                    return@launch
+                }
+                if (action == "REGEX_CHECK") { // needs no composition: it is the thing that can kill it
+                    Log.i("VF_DEBUG", "REGEX_CHECK ${RegexInitCheck.run().logLine()}")
                     return@launch
                 }
                 val c = withTimeout(20_000) { app.awaitComposition() }
@@ -79,11 +86,11 @@ class DebugPhoneReceiver : BroadcastReceiver() {
                             postedAt = System.currentTimeMillis(),
                             key = "debug-" + System.nanoTime(),
                         )
-                        val r = c.connectors.onNotification(raw)
+                        val r = checkNotNull(c.connectors) { "connectors engine down" }.onNotification(raw)
                         Log.i(TAG_CONN, "UPI_INJECT result=${r::class.simpleName}")
                     }
                     "CONNECTOR_STATUS" -> {
-                        val n = c.connectors.counters(ConnectorIds.NOTIFICATIONS)
+                        val n = checkNotNull(c.connectors) { "connectors engine down" }.counters(ConnectorIds.NOTIFICATIONS)
                         val db = c.runtime.awaitReady().database
                         val upi = db.connectorsQueries.countSignalsOfKind("money.upi").executeAsOne()
                         val ledger = db.connectorsQueries.sumLedgerBetween("debit", 0L, Long.MAX_VALUE).executeAsOne().n
@@ -92,11 +99,13 @@ class DebugPhoneReceiver : BroadcastReceiver() {
                     "GUARDIAN_RUN" -> GuardianWorker.logReport(c.periodic("debug"))
                     "NUDGE_STOP" -> {
                         val rule = intent.getStringExtra("rule").orEmpty()
-                        val wasMuted = c.rules.isMuted(rule)
+                        val rules = checkNotNull(c.rules) { "rules engine down" } // FAIL reason=IllegalStateException
+                        val wasMuted = rules.isMuted(rule)
                         val muted = NudgeActionReceiver.stopSuggesting(app, rule, notificationId = null)
-                        if (!wasMuted) c.rules.unmute(rule) // leave the owner's settings as they were
-                        Log.i("VF_RULES", "NUDGE_STOP_CHECK muted=$muted restored=${!wasMuted && !c.rules.isMuted(rule)}")
+                        if (!wasMuted) rules.unmute(rule) // leave the owner's settings as they were
+                        Log.i("VF_RULES", "NUDGE_STOP_CHECK muted=$muted restored=${!wasMuted && !rules.isMuted(rule)}")
                     }
+                    "ENGINE_STATUS" -> Log.i("VF_APP", "ENGINE_STATUS ${c.engines.stateCodes()} ${c.runtime.services.stateCodes()}")
                 }
             } catch (e: Exception) {
                 // Class names only; the cause shows why the composition never came up (e.g. DbOpenFailedException).
@@ -118,6 +127,7 @@ class DebugPhoneReceiver : BroadcastReceiver() {
         val TAG_BY_ACTION = mapOf(
             "UPI_INJECT" to "VF_CONNECTOR", "CONNECTOR_STATUS" to "VF_CONNECTOR", "GUARDIAN_RUN" to "VF_GUARDIAN",
             "KEY_STATUS" to "VF_SECURITY", "MODEL_STATUS" to "VF_BRAIN", "NUDGE_STOP" to "VF_RULES",
+            "REGEX_CHECK" to "VF_DEBUG", "ENGINE_STATUS" to "VF_APP",
         )
         const val TAG_SYNC = "VF_SYNC"
         const val TAG_CONN = "VF_CONNECTOR"

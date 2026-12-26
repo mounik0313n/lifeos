@@ -68,7 +68,7 @@ fun LifeTab(model: LifeScreenModel?, message: String?, actions: LifeActions, mod
         )
         if (!message.isNullOrBlank()) Text(message, style = Vf.type.caption, color = c.textMuted)
         if (model == null) {
-            Text(if (loadError != null) "Couldn't load Life ($loadError). Retrying every few seconds." else "Loading…", style = Vf.type.body, color = if (loadError != null) c.warning else c.textMuted)
+            Text(if (loadError != null) "Couldn't load Life ($loadError). Retrying…" else "Loading…", style = Vf.type.body, color = if (loadError != null) c.warning else c.textMuted)
             return@Column
         }
         Gap(VfSpace.s)

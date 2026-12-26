@@ -245,7 +245,7 @@ class DesktopTcpSyncServer(
     val boundAddress: InetAddress get() = serverSocket.inetAddress
 
     @Volatile private var running = true
-    private var acceptThread: Thread? = null
+    @Volatile private var acceptThread: Thread? = null
     private val slots = Semaphore(limits.maxConnections)
     val backoff = HandshakeBackoff(limits, nowMs)
     private val accepted = AtomicLong()
@@ -254,6 +254,18 @@ class DesktopTcpSyncServer(
     private val handshakeFailures = AtomicLong()
     private val watchdog: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "vf-sync-handshake-watchdog").apply { isDaemon = true }
+    }
+
+    /**
+     * True while the listener can still take connections: not closed, socket open, accept loop alive.
+     * Desk re-binds when this turns false (robustness audit 2026-12-26: a dead Tailscale listener stayed dead).
+     */
+    val isHealthy: Boolean
+        get() = running && !serverSocket.isClosed && acceptThread?.isAlive == true
+
+    /** Test seam: closes the listening socket WITHOUT [close], as when the OS drops the interface under it. */
+    fun simulateSocketLossForTest() {
+        runCatching { serverSocket.close() }
     }
 
     val stats: SyncServerStats
@@ -265,7 +277,8 @@ class DesktopTcpSyncServer(
                 val socket = try {
                     serverSocket.accept()
                 } catch (_: Throwable) {
-                    if (!running) break else continue
+                    // A closed socket throws on every accept: stop (and let [isHealthy] report it) instead of spinning.
+                    if (!running || serverSocket.isClosed) break else continue
                 }
                 val ip = socket.inetAddress?.hostAddress ?: "?"
                 if (backoff.isBlocked(ip)) {

@@ -42,7 +42,7 @@ fun LifeScreenHost(hub: () -> LifeHub?) {
             if (h != null) {
                 val r = withContext(Dispatchers.Default) { runCatching { h.dashboard.build() } }
                 r.onSuccess { model = it; loadError = null }
-                    .onFailure { e -> loadError = "${e::class.simpleName}: ${e.message?.take(160)}"; println("VF_UI life_load_failed ${e::class.simpleName}: ${e.message?.take(160)}") }
+                    .onFailure { e -> loadError = e::class.simpleName ?: "Error"; println("VF_UI life_load_failed reason=${e::class.simpleName}") } // class only: messages can carry content
             }
             // Cold start: the hub appears once the DB + composition are ready, so poll fast until the first model.
             delay(lifePollDelayMs(model != null))

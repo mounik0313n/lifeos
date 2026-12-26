@@ -87,7 +87,7 @@ fun DashboardHost(hub: () -> LifeHub?, lifeId: String, feeds: () -> List<Dashboa
             if (h != null) {
                 val r = withContext(Dispatchers.Default) { runCatching { h.dashboard.insights() } }
                 r.onSuccess { model = it; loadError = null }
-                    .onFailure { e -> loadError = "${e::class.simpleName}: ${e.message?.take(160)}"; println("VF_UI dashboard_load_failed ${e::class.simpleName}: ${e.message?.take(160)}") }
+                    .onFailure { e -> loadError = e::class.simpleName ?: "Error"; println("VF_UI dashboard_load_failed reason=${e::class.simpleName}") } // class only: messages can carry content
             }
             if (h != null) patterns = withContext(Dispatchers.Default) { runCatching { h.patterns.ui(lang) }.getOrNull() } ?: patterns
             if (h != null) tiles = withContext(Dispatchers.Default) { feeds().flatMap { f -> runCatching { f.tiles(h.now()) }.getOrDefault(emptyList()) } }
@@ -124,7 +124,7 @@ fun DashboardScreen(
     val go = LocalVfNavigate.current
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = VfSpace.m)) {
         if (model == null) {
-            Text(if (loadError != null) "Couldn't load the dashboard ($loadError). Retrying every few seconds." else "Loading…", style = Vf.type.body, color = if (loadError != null) c.warning else c.textMuted)
+            Text(if (loadError != null) "Couldn't load the dashboard ($loadError). Retrying…" else "Loading…", style = Vf.type.body, color = if (loadError != null) c.warning else c.textMuted)
             return@Column
         }
         if (patterns != null) {

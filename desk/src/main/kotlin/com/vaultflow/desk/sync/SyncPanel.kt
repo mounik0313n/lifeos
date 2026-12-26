@@ -163,6 +163,8 @@ internal fun SyncScreen(s: DeskSyncUiState, nowMs: Long, actions: SyncActions) {
                         }
                     }
                     TailnetRow(s, actions)
+                    // Read-only hint (the app never runs netsh / admin commands): docs/sync-tailscale.md.
+                    if (s.tailnetDetected) SelectionContainer { Text(TAILNET_FIREWALL_HINT, style = Vf.type.caption, color = c.textFaint) }
                     Text("Windows may ask once to allow Java on private networks: allow it for Private only.", style = Vf.type.caption, color = c.textFaint)
                 }
             }
@@ -255,6 +257,11 @@ internal fun SyncScreen(s: DeskSyncUiState, nowMs: Long, actions: SyncActions) {
         }
     }
 }
+
+/** One line under the Tailscale row whenever a Tailscale interface is up (robustness audit 2026-12-26). */
+internal const val TAILNET_FIREWALL_HINT =
+    "If the phone can't reach this laptop over Tailscale: in admin PowerShell run " +
+        "Get-NetConnectionProfile -InterfaceAlias Tailscale (should be Private) and scripts/sync-firewall.ps1 -Apply"
 
 /**
  * "Reachable over Tailscale: 100.x.y.z" while the Tailscale listener is bound (owner decision 2026-12-26),

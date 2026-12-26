@@ -164,10 +164,6 @@
             android:directBootAware="true"
             android:exported="false" />
 
-        <receiver
-            android:name=".GuardianWorker"
-            android:exported="false" />
-
         <!-- §10 "Stop suggesting this" nudge action (own immutable PendingIntent only). -->
         <receiver
             android:name=".NudgeActionReceiver"
