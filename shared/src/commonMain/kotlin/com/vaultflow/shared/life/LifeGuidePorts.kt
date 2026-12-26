@@ -61,7 +61,13 @@ class LifeGuidePorts(private val database: VaultFlowDatabase, private val eventS
         }
     }
 
-    fun ports(): GuidePorts = GuidePorts(meds = meds, slots = slots)
+    /** Personal patterns why-hint. Every call passes nowMs explicitly, so the engines' own clocks are never read. */
+    private val patternsService by lazy {
+        com.vaultflow.shared.patterns.PatternsService(database, eventStore, CoachEngine(database, eventStore, { 0L }), { 0L })
+    }
+    val patterns: com.vaultflow.shared.guide.GuidePatternsPort = com.vaultflow.shared.guide.GuidePatternsPort { now -> patternsService.guideHint(now) }
+
+    fun ports(): GuidePorts = GuidePorts(meds = meds, slots = slots, patterns = patterns)
 
     private fun dayStart(nowMs: Long): Long = IstTime.toEpochMs(LocalDateTime(IstTime.toLocalDateTime(nowMs).date, LocalTime(0, 0)))
 

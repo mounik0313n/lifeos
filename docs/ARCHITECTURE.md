@@ -453,6 +453,8 @@ data class Signal(val id: Id, val source: String, val kind: String,
 | Calendar (on-device provider) | On change + hourly | Title, time, attendees |
 | Battery/storage | Every 6 h | Numbers only |
 | Desk WorkSensor | Every 30 s sample → 5 min aggregate | App + window title + repo; **titles hashed for apps on the private list** |
+| Call log (owner decision 2026-12-26) | Hourly | Direction, start, duration + contact key = SHA-256(device salt, normalised number); **no number, no name**; caps `CALLLOG` |
+| Mail notifications (owner decision 2026-12-26) | Real-time listener | `email.received{hour_bucket, app, count}` from package + time only; **title/text never read** |
 
 **SignalBus:** `SharedFlow<Signal>` → Rules engine (real time) + `signals` table (hot tier, TTL 7–30 days) → Night Mind.
 
@@ -464,6 +466,8 @@ Eval: on each signal/time tick → match triggers → evaluate Expr (safe, no I/
 Nudge budget: global max 3 proactive notifications/day; each has "stop suggesting this".
 ```
 **Owner decision (2026-12-25):** life areas (health/fitness, medications, job/work, skills/learning) + deterministic Coach; reuse goals/habits/reminders/checkins; coach nudges go through the rules engine and nudge budget. Medication reminders are user-scheduled Flow D reminders (exempt from the budget); Done/Skip on one occurrence records the dose and never cancels the series. Plan: `docs/plans/life-areas-coach.md`.
+
+**Owner decision (2026-12-26): personal patterns + call-log / mail metadata.** Patterns stay on device: a pure, deterministic `PatternsEngine` (no LLM) over daily feature rows from read models and hot-tier signals runs a fixed set of two-group tests (≥ 14 data days, ≥ 5 days per group, effect size ≥ 0.5 plus a practical floor) and shows ≤ 3 template sentences (EN/TE/HI) on the Dashboard; accepting a suggestion creates a habit or ideal-week slot through the existing commands; "Hide" is the existing card dismiss. CORE reads the call log (`READ_CALL_LOG`, metadata only; moved from the forbidden list to the reviewed allowlist). Email uses notification metadata only (no Gmail API); subject/body never reach storage or any planner context. `READ_SMS` stays forbidden. Plan: `docs/plans/personal-patterns.md`.
 
 ---
 

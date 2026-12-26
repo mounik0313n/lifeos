@@ -12,7 +12,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /**
- * §10 notifications connector (UPI). Title/text are untrusted and are handed straight to the shared
+ * §10 notifications connector (UPI; mail apps are counted per hour from pkg + time only). Title/text are untrusted and are handed straight to the shared
  * UpiNotificationParser via ConnectorService.onNotification: package allowlist, then OTP/PIN dropped
  * BEFORE anything is extracted; only parser output (amount, direction, counterparty) becomes an event.
  * Nothing from the notification is logged (the result kind only). Needs the owner to grant
@@ -31,6 +31,7 @@ class SignalListener : NotificationListenerService() {
             text = (extras.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: extras.getCharSequence(Notification.EXTRA_TEXT))?.toString(),
             postedAt = sbn.postTime,
             key = sbn.key,
+            isGroupSummary = (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0,
         )
         scope.launch {
             val composition = app.awaitComposition()

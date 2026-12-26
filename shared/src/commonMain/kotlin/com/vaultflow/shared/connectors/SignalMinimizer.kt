@@ -118,6 +118,28 @@ object SignalMinimizer {
                     put("attendees", attendees)
                 }
             }
+            SignalKinds.CALL_LOG -> {
+                val dir = d.str("direction")?.takeIf { it in CallLogMapper.DIRECTIONS } ?: return null
+                val start = d.long("start_at") ?: return null
+                val dur = d.long("duration_sec")?.takeIf { it in 0L..DAY_MS / 1000 } ?: return null
+                val key = d.str("contact_key")?.takeIf { hexKey.matches(it) } ?: return null
+                buildJsonObject {
+                    put("direction", dir)
+                    put("start_at", start)
+                    put("duration_sec", dur)
+                    put("contact_key", key)
+                }
+            }
+            SignalKinds.EMAIL_RECEIVED -> {
+                val hour = d.long("hour_bucket")?.takeIf { MailNotificationMeta.isIstHourBucket(it) } ?: return null
+                val app = d.str("app")?.takeIf { it in MailNotificationMeta.APPS.values } ?: return null
+                val count = (d.long("count") ?: 1L).coerceIn(1L, 50L)
+                buildJsonObject {
+                    put("hour_bucket", hour)
+                    put("app", app)
+                    put("count", count)
+                }
+            }
             else -> return null
         }
         return s.copy(data = out, sensitivity = sensitivityOf(s.kind))

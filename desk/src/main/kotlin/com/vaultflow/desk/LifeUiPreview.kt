@@ -3,6 +3,11 @@ package com.vaultflow.desk
 import com.vaultflow.shared.life.AreaMinutes
 import com.vaultflow.shared.life.DashboardModel
 import com.vaultflow.shared.life.ScreenUi
+import com.vaultflow.shared.patterns.DayFeatures
+import com.vaultflow.shared.patterns.PatternsEngine
+import com.vaultflow.shared.patterns.PatternsUi
+import com.vaultflow.shared.patterns.render
+import com.vaultflow.shared.ui.i18n.UiLang
 import com.vaultflow.shared.ui.DashboardScreen
 import com.vaultflow.shared.ui.ExtraDestination
 import com.vaultflow.shared.ui.kit.NavItem
@@ -30,9 +35,24 @@ internal object LifeUiPreview {
         slotsKeptWeek = 9, slotsDueWeek = 12, slotsMissedToday = listOf("Gym 07:00"),
     )
 
+    /** Synthetic 21 days through the REAL engine (heavy-meeting days skip workouts, late screens cut sleep, 09–11 peak). */
+    fun patterns(): PatternsUi {
+        val rows = (0 until 21).map { i ->
+            val wd = i % 7 + 1
+            DayFeatures(
+                day = "2027-01-${(4 + i).toString().padStart(2, '0')}", weekday = wd, steps = 6000 + i * 37,
+                meetingMin = if (wd == 1 || wd == 3) 240 else 60, workoutMin = if (wd == 1 || wd == 3) (if (i == 14) 20 else 0) else 30,
+                lateScreenMin = if (i % 3 == 0) 60 else 0, sleepMin = if (i > 0 && (i - 1) % 3 == 0) 335 + i % 2 * 10 else 455 + i % 3 * 5,
+                deepWorkMin = if (wd > 5) 0 else 175, focusByHour = if (wd > 5) emptyMap() else mapOf(9 to 60, 10 to 60, 14 to 20, 16 to 20, 17 to 15),
+            )
+        }
+        val r = PatternsEngine.analyze(rows)
+        return PatternsUi(r.dataDays, PatternsEngine.MIN_DAYS, r.learning, r.findings.take(3).map { it.render(UiLang.EN) })
+    }
+
     fun destination(id: String, group: String?): ExtraDestination = ExtraDestination(
         nav = NavItem(id, "Dashboard", VfIcons.Activity, group = group),
         title = "Dashboard",
         subtitle = "Last 7 days across work, health, meds, skills, food and screen time",
-    ) { DashboardScreen(dashboard(), lifeId = "life") }
+    ) { DashboardScreen(dashboard(), lifeId = "life", patterns = patterns()) }
 }

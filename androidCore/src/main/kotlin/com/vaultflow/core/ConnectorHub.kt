@@ -21,7 +21,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Android composition of the §10 connectors (calendar, Health Connect, usage stats) around the shared
+ * Android composition of the §10 connectors (calendar, Health Connect, usage stats, call log) around the shared
  * [ConnectorService]: device-local on/off toggles, calendar ContentObserver (debounced), WorkManager
  * schedules ([ConnectorWorker]), and the content-free Settings → Connectors rows. A new / moved meeting
  * re-plans today (`fixed_event_added`). All state changes go through the shared hub → EventStore.
@@ -30,7 +30,8 @@ class ConnectorHub(private val app: VaultFlowApplication, private val scope: Cor
     val calendar = CalendarConnector(app)
     val health = HealthConnectConnector(app)
     val usage = UsageConnector(app)
-    private val all: List<Connector> = listOf(calendar, health, usage)
+    val calls = CallLogConnector(app)
+    private val all: List<Connector> = listOf(calendar, health, usage, calls)
     private val prefs = app.getSharedPreferences("vaultflow_connectors", Context.MODE_PRIVATE)
     private val service = CompletableDeferred<ConnectorService>()
     private var observerJob: Job? = null
@@ -120,6 +121,7 @@ class ConnectorHub(private val app: VaultFlowApplication, private val scope: Cor
             ConnectorIds.CALENDAR to "Calendar",
             ConnectorIds.HEALTH to "Health Connect",
             ConnectorIds.USAGE to "Screen time",
+            ConnectorIds.CALL_LOG to "Calls",
         )
     }
 }

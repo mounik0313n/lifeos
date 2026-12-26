@@ -80,6 +80,7 @@ class GuideSnapshotReader(
             tasks = tasks, blocks = blocks, meetings = meetings, meds = meds, habits = habits, slots = slots, skills = skills,
             wellbeing = wellbeing(nowMs, midnight, dayStartMs, shutdownMs, view.latestEnergy, blocks),
             pendingApprovals = pendingApprovals, settings = settings(), eveningForced = eveningForced, snoozed = snoozed,
+            patternHint = runCatching { ports.patterns.hint(nowMs) }.getOrNull(),
         )
     }
 

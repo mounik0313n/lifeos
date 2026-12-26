@@ -11,7 +11,7 @@ import com.vaultflow.shared.connectors.ConnectorIds
 import java.util.concurrent.TimeUnit
 
 /**
- * §10 pull schedule: calendar + usage hourly (the calendar also pulls on change via the hub's observer),
+ * §10 pull schedule: calendar + usage + call log hourly (the calendar also pulls on change via the hub's observer),
  * Health Connect every 6 h (one of the runs lands in the night window). Battery-friendly: no wake locks,
  * WorkManager batches with other jobs; a locked device (no credential storage yet) retries later.
  */
@@ -32,7 +32,7 @@ class ConnectorWorker(context: Context, params: WorkerParameters) : CoroutineWor
             wm.enqueueUniquePeriodicWork(
                 "vf-connectors-hourly", ExistingPeriodicWorkPolicy.KEEP,
                 PeriodicWorkRequestBuilder<ConnectorWorker>(1, TimeUnit.HOURS)
-                    .setInputData(workDataOf(KEY_IDS to arrayOf(ConnectorIds.CALENDAR, ConnectorIds.USAGE)))
+                    .setInputData(workDataOf(KEY_IDS to arrayOf(ConnectorIds.CALENDAR, ConnectorIds.USAGE, ConnectorIds.CALL_LOG)))
                     .build(),
             )
             wm.enqueueUniquePeriodicWork(

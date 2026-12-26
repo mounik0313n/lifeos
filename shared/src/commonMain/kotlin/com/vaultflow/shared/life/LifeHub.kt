@@ -20,6 +20,9 @@ class LifeHub(
     val service = LifeService(database, eventStore, clockNowMs, deviceAffinity, onReminderScheduled, onReminderCancelled)
     val coach = CoachEngine(database, eventStore, clockNowMs)
     val dashboard = LifeDashboard(database, coach, clockNowMs)
+
+    /** Personal patterns (owner decision 2026-12-26): deterministic, on device, shown on the Dashboard. */
+    val patterns = com.vaultflow.shared.patterns.PatternsService(database, eventStore, coach, clockNowMs, service)
     private var lastTickAt = 0L
 
     /** The hub clock (UTC ms), for read-only feeds. */

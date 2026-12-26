@@ -678,3 +678,6 @@ Plan: `docs/plans/brain-quality-fix.md`. Status: **PARTIAL** — measurable impr
   (+ explicit `work-runtime-ktx:2.7.1`, already merged by Glance), verification metadata reviewed.
 - Google ecosystem options doc: `docs/plans/connectors-google.md` (recommendation: on-device providers now; Desk-mediated APIs later if wanted). OWNER-PENDING.
 
+## Personal patterns + call-log / mail metadata — 2026-12-26 (staged, not committed)
+- Scope table: `docs/plans/personal-patterns.md`. Shared engine + E2E DONE (`PatternsEngineTest` 14, `PatternsFlowE2ETest` 5); Desk `--phase patterns` (117) PASS; Android call-log + mail listener DEVICE-PENDING.
+- `READ_CALL_LOG` moved from `AuditChecks.ALWAYS_FORBIDDEN` to `permission-allowlist.txt` (owner decision 2026-12-26); `READ_SMS` stays forbidden.

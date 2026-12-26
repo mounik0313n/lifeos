@@ -70,6 +70,12 @@ object SignalKinds {
     const val DEVICE_STORAGE = "device.storage"
     const val HEALTH_DAILY = "health.daily"
 
+    /** Phone call metadata (direction, start, duration, hashed contact key); owner decision 2026-12-26. */
+    const val CALL_LOG = "call.log"
+
+    /** Mail-app notification counted per IST hour (no title/text); owner decision 2026-12-26. */
+    const val EMAIL_RECEIVED = "email.received"
+
     /** Desk drift (§17): bus-only, derived from already-recorded work.activity signals; never stored. */
     const val WORK_DRIFT = "work.drift"
 }
@@ -81,7 +87,12 @@ object ConnectorIds {
     const val CALENDAR = "android.calendar"
     const val DEVICE = "android.device"
     const val HEALTH = "android.health"
+    const val CALL_LOG = "android.calllog"
+
+    /** Call-log provenance tag (untrusted, never USER). */
+    val CALLLOG_CAP = CapSource("CALLLOG")
 
     /** Provenance of a connector's signals: external, never USER, so never planner context. */
-    fun caps(connectorId: String): List<CapSource> = listOf(CapSource("SENSOR:$connectorId"))
+    fun caps(connectorId: String): List<CapSource> =
+        if (connectorId == CALL_LOG) listOf(CALLLOG_CAP) else listOf(CapSource("SENSOR:$connectorId"))
 }

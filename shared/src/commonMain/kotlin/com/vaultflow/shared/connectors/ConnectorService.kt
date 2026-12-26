@@ -70,11 +70,17 @@ class ConnectorService(
 
     /** Flow G notifications path. Returns what happened (content-free). */
     suspend fun onNotification(n: RawNotification): UpiParseResult {
+        // Mail apps: metadata only (pkg + IST hour). Title / text are never looked at on this path.
+        if (MailNotificationMeta.isMailApp(n.pkg)) {
+            MailNotificationMeta.signal(n)?.let { ingest(ConnectorIds.NOTIFICATIONS, listOf(it), listOf(CapSource.notif(n.pkg)), NOTIFICATION_RETENTION_MS) }
+            return UpiParseResult.MailCounted
+        }
         val result = UpiNotificationParser.parse(n)
         when (result) {
             UpiParseResult.DroppedSensitive -> bump(ConnectorIds.NOTIFICATIONS) { it.copy(droppedSensitive = it.droppedSensitive + 1) }
             UpiParseResult.IgnoredPackage -> bump(ConnectorIds.NOTIFICATIONS) { it.copy(ignoredPackage = it.ignoredPackage + 1) }
             UpiParseResult.NotTransaction -> bump(ConnectorIds.NOTIFICATIONS) { it.copy(notTransaction = it.notTransaction + 1) }
+            UpiParseResult.MailCounted -> Unit
             is UpiParseResult.Transaction -> {
                 val signal = Signal(
                     id = SignalIds.of(SignalKinds.MONEY_UPI, "${n.pkg}|${n.key}|${n.postedAt}"),

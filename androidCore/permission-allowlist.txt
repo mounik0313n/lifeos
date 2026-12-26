@@ -17,3 +17,4 @@ android.permission.health.READ_SLEEP # Connectors s10: Health Connect nightly sl
 android.permission.health.READ_RESTING_HEART_RATE # Connectors s10: Health Connect daily resting heart rate average only
 android.permission.health.READ_EXERCISE # Connectors s10: Health Connect daily exercise minutes only (active minutes)
 android.permission.PACKAGE_USAGE_STATS # Connectors s10: special access (user grants in Settings); per-app foreground minutes for digital wellbeing, no content
+android.permission.READ_CALL_LOG # Owner decision 2026-12-26 (patterns): call METADATA only (type, date, duration); numbers hashed with a device salt in memory, never stored; CALLLOG caps, never planner context

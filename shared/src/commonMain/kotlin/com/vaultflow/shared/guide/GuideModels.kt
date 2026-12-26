@@ -117,6 +117,8 @@ data class GuideSnapshot(
     val eveningForced: Boolean = false,
     /** Action keys snoozed by the owner (in-memory UX state). */
     val snoozed: Set<String> = emptySet(),
+    /** Personal-patterns why-hint for the primary action (null = none relevant now). */
+    val patternHint: GuidePatternHint? = null,
 )
 
 enum class GuideKind { MEETING_NOW, MEETING_PREP, MED, BLOCK, TASK, BREAK, SHUTDOWN, REST, SCREEN, HABIT, SLOT, SKILL, APPROVALS, CLEAR }
@@ -196,11 +198,27 @@ object NoGuideTimeSlots : GuideTimeSlotsPort {
     override fun slotsToday(nowMs: Long): List<GuideTimeSlotSource> = emptyList()
 }
 
+/**
+ * Personal patterns lane: the top visible insight as a short why-hint, ONLY when it is relevant right now
+ * (e.g. the deep-work peak hour). Built from code templates + numbers, never from untrusted text. Default: none.
+ */
+fun interface GuidePatternsPort {
+    fun hint(nowMs: Long): GuidePatternHint?
+}
+
+/** Appended to the primary action's why when the primary's kind is in [kinds]. */
+data class GuidePatternHint(val insightId: String, val kinds: Set<GuideKind>, val why: String)
+
+object NoGuidePatterns : GuidePatternsPort {
+    override fun hint(nowMs: Long): GuidePatternHint? = null
+}
+
 /** Composition-root seam for the other lanes (wired at merge; defaults are no-ops). */
 data class GuidePorts(
     val meds: GuideMedsPort = NoGuideMeds,
     val skills: GuideSkillsPort = NoGuideSkills,
     val slots: GuideTimeSlotsPort = NoGuideTimeSlots,
+    val patterns: GuidePatternsPort = NoGuidePatterns,
 )
 
 /** Dashboard lane reads the daily work-life score through this. */

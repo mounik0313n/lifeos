@@ -11,6 +11,8 @@ data class RawNotification(
     val postedAt: Long,
     /** OS notification key (opaque); only ever hashed into a signal id. */
     val key: String,
+    /** A group summary (e.g. "3 new emails") repeats its children: not counted as mail. */
+    val isGroupSummary: Boolean = false,
 )
 
 sealed interface UpiParseResult {
@@ -19,6 +21,9 @@ sealed interface UpiParseResult {
 
     /** Package not on the payments allowlist: not even parsed. */
     data object IgnoredPackage : UpiParseResult
+
+    /** From a mail app: counted as `email.received` metadata (pkg + hour only); title/text never read. */
+    data object MailCounted : UpiParseResult
 
     /** From a payments app but not a completed transaction (promo, request, failure, due bill...). */
     data object NotTransaction : UpiParseResult

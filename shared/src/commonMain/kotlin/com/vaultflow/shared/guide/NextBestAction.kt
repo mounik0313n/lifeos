@@ -159,8 +159,13 @@ object NextBestAction {
             val clear = GuideAction("clear", GuideKind.CLEAR, if (protect) "You're done for today" else "You're clear for now", if (protect) "Evening protected" else "Nothing urgent. Capture something or open Plan.", 0, buttons = listOf(GuideButton.OPEN_PLAN))
             return GuideRanking(clear, emptyList(), listOf(clear))
         }
-        return GuideRanking(ranked.first(), ranked.drop(1).take(MAX_ALTERNATIVES), ranked)
+        val primary = withPatternWhy(ranked.first(), s.patternHint)
+        return GuideRanking(primary, ranked.drop(1).take(MAX_ALTERNATIVES), listOf(primary) + ranked.drop(1))
     }
+
+    /** Personal patterns: the top insight joins the primary's why only when it is about this kind of action (never re-ranks). */
+    fun withPatternWhy(a: GuideAction, hint: GuidePatternHint?): GuideAction =
+        if (hint == null || a.kind !in hint.kinds || hint.why.isBlank()) a else a.copy(why = a.why + " · " + hint.why)
 
     /**
      * Minutes from now until the next commitment (meeting or a block that is not the current one),

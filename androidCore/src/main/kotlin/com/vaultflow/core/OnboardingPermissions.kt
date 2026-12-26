@@ -42,7 +42,8 @@ class OnboardingPermissions(
         PermissionRowUi(ConnectorIds.CALENDAR, "Calendar", "Meetings become fixed blocks in your plan.", granted(Manifest.permission.READ_CALENDAR)),
         PermissionRowUi(ConnectorIds.USAGE, "Usage access", "Screen-time minutes per app (never content).", hub().usage.status().state == ConnectorState.READY),
         PermissionRowUi(ConnectorIds.HEALTH, "Health Connect", "Daily sleep, steps and resting heart rate.", hub().health.status().state == ConnectorState.READY),
-        PermissionRowUi(LISTENER, "Notification access", "Reads UPI payment alerts to track spending (codes and OTPs are dropped).", listenerOn()),
+        PermissionRowUi(ConnectorIds.CALL_LOG, "Call log", "Call counts and minutes per day for your patterns (numbers are hashed, never stored).", granted(Manifest.permission.READ_CALL_LOG)),
+        PermissionRowUi(LISTENER, "Notification access", "Reads UPI payment alerts to track spending (codes and OTPs are dropped); counts mail alerts per hour (never the subject or text).", listenerOn()),
     )
 
     override fun requestPermission(id: String) {
@@ -51,7 +52,7 @@ class OnboardingPermissions(
             EXACT_ALARMS ->
                 open(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.fromParts("package", activity.packageName, null)))
             LISTENER -> open(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-            ConnectorIds.CALENDAR, ConnectorIds.USAGE, ConnectorIds.HEALTH -> connectors.handle(ConnectorsIntent.Grant(id))
+            ConnectorIds.CALENDAR, ConnectorIds.USAGE, ConnectorIds.HEALTH, ConnectorIds.CALL_LOG -> connectors.handle(ConnectorsIntent.Grant(id))
         }
     }
 

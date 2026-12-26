@@ -12,13 +12,15 @@ import com.vaultflow.shared.ui.ConnectorsIntent
 import kotlinx.coroutines.launch
 
 /**
- * Settings → Connectors on Android: runtime permission (calendar), the Health Connect permission
+ * Settings → Connectors on Android: runtime permissions (calendar, call log), the Health Connect permission
  * contract, and the system Usage-access screen (special access; no runtime dialog exists). Must be
  * constructed before the activity is STARTED (it registers activity-result launchers).
  */
 class ConnectorPermissions(private val activity: ComponentActivity, private val hub: () -> ConnectorHub) {
     private val calendarLauncher =
         activity.registerForActivityResult(ActivityResultContracts.RequestPermission()) { refreshAndPull(ConnectorIds.CALENDAR) }
+    private val callLogLauncher =
+        activity.registerForActivityResult(ActivityResultContracts.RequestPermission()) { refreshAndPull(ConnectorIds.CALL_LOG) }
     private val healthLauncher =
         activity.registerForActivityResult(PermissionController.createRequestPermissionResultContract()) { refreshAndPull(ConnectorIds.HEALTH) }
 
@@ -26,12 +28,13 @@ class ConnectorPermissions(private val activity: ComponentActivity, private val 
         when (intent) {
             is ConnectorsIntent.SetEnabled -> hub().setEnabled(intent.connectorId, intent.enabled)
             ConnectorsIntent.PullNow -> activity.lifecycleScope.launch {
-                hub().pull(listOf(ConnectorIds.CALENDAR, ConnectorIds.HEALTH, ConnectorIds.USAGE))
+                hub().pull(listOf(ConnectorIds.CALENDAR, ConnectorIds.HEALTH, ConnectorIds.USAGE, ConnectorIds.CALL_LOG))
             }
             is ConnectorsIntent.Grant -> when (intent.connectorId) {
                 ConnectorIds.CALENDAR -> calendarLauncher.launch(Manifest.permission.READ_CALENDAR)
                 ConnectorIds.HEALTH -> if (hub().health.available()) healthLauncher.launch(HealthConnectConnector.PERMISSIONS)
                 ConnectorIds.USAGE -> openUsageAccess()
+                ConnectorIds.CALL_LOG -> callLogLauncher.launch(Manifest.permission.READ_CALL_LOG)
             }
         }
     }

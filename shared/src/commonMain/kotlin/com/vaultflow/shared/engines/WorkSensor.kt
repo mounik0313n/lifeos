@@ -82,6 +82,16 @@ data class WorkActivity(
 
 /** Pure bucketing helpers (no clock, no I/O). */
 object WorkBucketing {
+    /** The `signal.recorded` command for one closed bucket slice (the WorkSensor's only write; also used by Desk selftests). */
+    fun recordCommand(a: WorkActivity, bucketMs: Long, ttlMs: Long): RecordSignalCommand = RecordSignalCommand(
+        signalId = Id.uuidv7(a.bucketStartMs),
+        source = SignalRecordedPayload.SOURCE_DESK_WORK_SENSOR,
+        kind = SignalRecordedPayload.KIND_WORK_ACTIVITY,
+        at = a.bucketStartMs,
+        data = EventCodec.json.encodeToJsonElement(WorkActivityData.serializer(), a.toData()).jsonObject,
+        ttlUntil = a.bucketStartMs + bucketMs + ttlMs,
+    )
+
     fun normalizeApp(raw: String): String =
         raw.trim().substringAfterLast('\\').substringAfterLast('/').lowercase().removeSuffix(".exe")
 
@@ -178,16 +188,7 @@ class WorkSensor(
         openBucketStart = null
         if (acts.isEmpty()) return acts
         val ttlMs = config.ttlDays * 86_400_000L
-        val commands = acts.map { a ->
-            RecordSignalCommand(
-                signalId = Id.uuidv7(a.bucketStartMs),
-                source = SignalRecordedPayload.SOURCE_DESK_WORK_SENSOR,
-                kind = SignalRecordedPayload.KIND_WORK_ACTIVITY,
-                at = a.bucketStartMs,
-                data = EventCodec.json.encodeToJsonElement(WorkActivityData.serializer(), a.toData()).jsonObject,
-                ttlUntil = a.bucketStartMs + config.bucketMs + ttlMs,
-            )
-        }
+        val commands = acts.map { a -> WorkBucketing.recordCommand(a, config.bucketMs, ttlMs) }
         eventStore.append(commands, actor = Actor.SYSTEM)
         return acts
     }

@@ -21,6 +21,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,6 +36,11 @@ import com.vaultflow.shared.life.DashboardModel
 import com.vaultflow.shared.life.DashboardFeed
 import com.vaultflow.shared.life.DashboardTile
 import com.vaultflow.shared.life.LifeHub
+import com.vaultflow.shared.life.LifeResult
+import com.vaultflow.shared.patterns.PatternsService
+import com.vaultflow.shared.patterns.PatternsUi
+import com.vaultflow.shared.ui.i18n.LocalUiLang
+import com.vaultflow.shared.ui.i18n.S
 import com.vaultflow.shared.ui.kit.Gap
 import com.vaultflow.shared.ui.kit.Tone
 import com.vaultflow.shared.ui.kit.VfCard
@@ -46,6 +52,7 @@ import com.vaultflow.shared.ui.theme.VfIcons
 import com.vaultflow.shared.ui.theme.VfSpace
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -68,26 +75,55 @@ fun dashboardDestination(
 fun DashboardHost(hub: () -> LifeHub?, lifeId: String, feeds: () -> List<DashboardFeed> = { emptyList() }) {
     var model by remember { mutableStateOf<DashboardModel?>(null) }
     var tiles by remember { mutableStateOf<List<DashboardTile>>(emptyList()) }
-    LaunchedEffect(Unit) {
+    var patterns by remember { mutableStateOf<PatternsUi?>(null) }
+    var patternMsg by remember { mutableStateOf<String?>(null) }
+    var version by remember { mutableStateOf(0) }
+    val lang = LocalUiLang.current
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(version, lang) {
         while (true) {
             val h = hub()
             if (h != null) model = withContext(Dispatchers.Default) { runCatching { h.dashboard.insights() }.getOrNull() } ?: model
+            if (h != null) patterns = withContext(Dispatchers.Default) { runCatching { h.patterns.ui(lang) }.getOrNull() } ?: patterns
             if (h != null) tiles = withContext(Dispatchers.Default) { feeds().flatMap { f -> runCatching { f.tiles(h.now()) }.getOrDefault(emptyList()) } }
             delay(if (model == null) 2_000L else 120_000L)
         }
     }
-    DashboardScreen(model, lifeId, tiles = tiles)
+    fun act(ok: S, block: suspend (LifeHub) -> LifeResult) {
+        val h = hub() ?: return
+        scope.launch {
+            patternMsg = withContext(Dispatchers.Default) { runCatching { PatternsService.message(block(h), ok, lang) }.getOrNull() }
+            version++
+        }
+    }
+    val patternActions = PatternActions(
+        accept = { id -> act(if (id == "deep_peak") S.PAT_SLOT_ADDED else S.PAT_ADDED) { it.patterns.accept(id, lang) } },
+        hide = { id -> act(S.PAT_HIDDEN) { it.patterns.hide(id) } },
+    )
+    DashboardScreen(model, lifeId, tiles = tiles, patterns = patterns, patternActions = patternActions, patternMessage = patternMsg)
 }
 
 /** Minimal dark-glass cards with plain Canvas charts (no chart library). */
 @Composable
-fun DashboardScreen(model: DashboardModel?, lifeId: String, modifier: Modifier = Modifier, tiles: List<DashboardTile> = emptyList()) {
+fun DashboardScreen(
+    model: DashboardModel?,
+    lifeId: String,
+    modifier: Modifier = Modifier,
+    tiles: List<DashboardTile> = emptyList(),
+    patterns: PatternsUi? = null,
+    patternActions: PatternActions = PatternActions(),
+    patternMessage: String? = null,
+) {
     val c = Vf.colors
     val go = LocalVfNavigate.current
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = VfSpace.m)) {
         if (model == null) {
             Text("Loading…", style = Vf.type.body, color = c.textMuted)
             return@Column
+        }
+        if (patterns != null) {
+            PatternsSection(patterns, patternActions, patternMessage)
+            Gap(VfSpace.m)
         }
         // Shades of the one accent plus greys (SOLID theme): no rainbow of area colours.
         val areaColors = listOf(c.accent, c.accentStrong, c.textMuted, c.textFaint, c.borderStrong)

@@ -7,6 +7,8 @@ Status words: `DONE` · `HOST-DONE` (tests/selftests on the laptop, not on the p
 nothing phone-specific has been built since Slice 5a, and every phone check below is `DEVICE-PENDING`.
 No full `check --no-daemon --rerun-tasks` result is recorded for `6bd1266` (parallel agents kept OOM-killing Gradle); the lead must run one before the next tag.
 
+**2026-12-26 personal patterns:** Dashboard Patterns (≤ 3 on-device insights, accept → habit/slot, hide), call-log + mail-notification metadata connectors: HOST-DONE (`docs/plans/personal-patterns.md`); phone reading DEVICE-PENDING.
+
 ## Per-slice status
 
 | Slice | Desk / host | Phone | Overall | Evidence |

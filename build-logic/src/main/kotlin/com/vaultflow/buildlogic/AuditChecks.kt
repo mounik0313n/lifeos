@@ -478,7 +478,7 @@ object AuditChecks {
         "android.permission.READ_SMS",
         "android.permission.RECEIVE_SMS",
         "android.permission.SEND_SMS",
-        "android.permission.READ_CALL_LOG",
+        // READ_CALL_LOG moved to the reviewed allowlist by owner decision 2026-12-26 (call METADATA only, numbers hashed).
         "android.permission.ACCESS_FINE_LOCATION",
         "android.permission.ACCESS_BACKGROUND_LOCATION",
         "android.permission.MANAGE_EXTERNAL_STORAGE",

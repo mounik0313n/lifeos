@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — Personal patterns + call / mail metadata (2026-12-26)
+- Dashboard "Patterns": up to 3 on-device insights from your own data (e.g. "You worked out on 0 of 6 days with over 3 h of meetings…"), each with "Based on N days", Clear/Possible, an optional one-tap habit or ideal-week slot, and Hide. Before 14 days: "Learning your patterns · N of 14 days". Pure deterministic engine (`shared/patterns/`), 12 fixed tests, ≥ 14 days, ≥ 5 per group, effect size ≥ 0.5; EN/TE/HI templates; no LLM.
+- Phone: call-log connector (`READ_CALL_LOG`, metadata only, numbers hashed with a device salt) and mail-notification counts (hour + app only; title/text never read). No `READ_SMS`, no `INTERNET`. Guide adds the top insight to the next action's "why" only when relevant. Desk selftest `--phase patterns` (117). No new dependency, no migration.
+
 ## Unreleased — Sync when apart, over Tailscale (2026-12-26)
 - Owner decision: Desk also listens on the Tailscale interface (100.64.0.0/10, fd7a:115c:a1e0::/48, or a private address on the adapter named "Tailscale"); never 0.0.0.0 or a public address. Same port, same Noise XXpsk3 responder. Sync screen: "Reachable over Tailscale: 100.x.y.z" + on/off.
 - Pairing code: optional `tsHint` (old codes without it still parse; codes without Tailscale are unchanged). LINK connect order (shared `PipeDialOrder`, IP literals only): LAN hint (2.5 s) → NSD → tailnet hint → owner-typed "Laptop address (Tailscale)" (pairing screen, only when the code has no hint). Binder TX_OPEN gains an optional trailing fallback list (backward compatible both ways).

@@ -21,6 +21,8 @@
 
     <!-- Connectors (§10): on-device providers only, read-only, numbers / titles minimised in shared code. -->
     <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <!-- Owner decision 2026-12-26: call-log METADATA only (type, date, duration; numbers hashed in memory). -->
+    <uses-permission android:name="android.permission.READ_CALL_LOG" />
     <uses-permission android:name="android.permission.health.READ_STEPS" />
     <uses-permission android:name="android.permission.health.READ_SLEEP" />
     <uses-permission android:name="android.permission.health.READ_RESTING_HEART_RATE" />
