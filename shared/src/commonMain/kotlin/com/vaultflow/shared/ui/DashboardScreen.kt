@@ -77,13 +77,18 @@ fun DashboardHost(hub: () -> LifeHub?, lifeId: String, feeds: () -> List<Dashboa
     var tiles by remember { mutableStateOf<List<DashboardTile>>(emptyList()) }
     var patterns by remember { mutableStateOf<PatternsUi?>(null) }
     var patternMsg by remember { mutableStateOf<String?>(null) }
+    var loadError by remember { mutableStateOf<String?>(null) }
     var version by remember { mutableStateOf(0) }
     val lang = LocalUiLang.current
     val scope = rememberCoroutineScope()
     LaunchedEffect(version, lang) {
         while (true) {
             val h = hub()
-            if (h != null) model = withContext(Dispatchers.Default) { runCatching { h.dashboard.insights() }.getOrNull() } ?: model
+            if (h != null) {
+                val r = withContext(Dispatchers.Default) { runCatching { h.dashboard.insights() } }
+                r.onSuccess { model = it; loadError = null }
+                    .onFailure { e -> loadError = "${e::class.simpleName}: ${e.message?.take(160)}"; println("VF_UI dashboard_load_failed ${e::class.simpleName}: ${e.message?.take(160)}") }
+            }
             if (h != null) patterns = withContext(Dispatchers.Default) { runCatching { h.patterns.ui(lang) }.getOrNull() } ?: patterns
             if (h != null) tiles = withContext(Dispatchers.Default) { feeds().flatMap { f -> runCatching { f.tiles(h.now()) }.getOrDefault(emptyList()) } }
             delay(if (model == null) 2_000L else 120_000L)
@@ -100,7 +105,7 @@ fun DashboardHost(hub: () -> LifeHub?, lifeId: String, feeds: () -> List<Dashboa
         accept = { id -> act(if (id == "deep_peak") S.PAT_SLOT_ADDED else S.PAT_ADDED) { it.patterns.accept(id, lang) } },
         hide = { id -> act(S.PAT_HIDDEN) { it.patterns.hide(id) } },
     )
-    DashboardScreen(model, lifeId, tiles = tiles, patterns = patterns, patternActions = patternActions, patternMessage = patternMsg)
+    DashboardScreen(model, lifeId, tiles = tiles, patterns = patterns, patternActions = patternActions, patternMessage = patternMsg, loadError = loadError)
 }
 
 /** Minimal dark-glass cards with plain Canvas charts (no chart library). */
@@ -113,12 +118,13 @@ fun DashboardScreen(
     patterns: PatternsUi? = null,
     patternActions: PatternActions = PatternActions(),
     patternMessage: String? = null,
+    loadError: String? = null,
 ) {
     val c = Vf.colors
     val go = LocalVfNavigate.current
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = VfSpace.m)) {
         if (model == null) {
-            Text("Loading…", style = Vf.type.body, color = c.textMuted)
+            Text(if (loadError != null) "Couldn't load the dashboard ($loadError). Retrying every few seconds." else "Loading…", style = Vf.type.body, color = if (loadError != null) c.warning else c.textMuted)
             return@Column
         }
         if (patterns != null) {

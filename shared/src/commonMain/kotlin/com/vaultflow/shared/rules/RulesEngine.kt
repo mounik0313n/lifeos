@@ -275,7 +275,7 @@ class RulesEngine(
     companion object {
         const val KIND_RULE = "rule"
         const val APPROVAL_EXPIRY_MS = 48L * 3_600_000L
-        private val PLACEHOLDER = Regex("""\{([A-Za-z0-9_.]+)}""")
+        private val PLACEHOLDER = Regex("""\{([A-Za-z0-9_.]+)\}""")
 
         fun muteKey(ruleId: String) = "rule:$ruleId"
 

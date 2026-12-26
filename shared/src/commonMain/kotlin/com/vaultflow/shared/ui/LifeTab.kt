@@ -58,7 +58,7 @@ data class LifeActions(
  * coach cards, medications and screen-time limits. Minimal; built only from the existing kit.
  */
 @Composable
-fun LifeTab(model: LifeScreenModel?, message: String?, actions: LifeActions, modifier: Modifier = Modifier) {
+fun LifeTab(model: LifeScreenModel?, message: String?, actions: LifeActions, modifier: Modifier = Modifier, loadError: String? = null) {
     val c = Vf.colors
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         var log by remember { mutableStateOf("") }
@@ -68,7 +68,7 @@ fun LifeTab(model: LifeScreenModel?, message: String?, actions: LifeActions, mod
         )
         if (!message.isNullOrBlank()) Text(message, style = Vf.type.caption, color = c.textMuted)
         if (model == null) {
-            Text("Loading…", style = Vf.type.body, color = c.textMuted)
+            Text(if (loadError != null) "Couldn't load Life ($loadError). Retrying every few seconds." else "Loading…", style = Vf.type.body, color = if (loadError != null) c.warning else c.textMuted)
             return@Column
         }
         Gap(VfSpace.s)

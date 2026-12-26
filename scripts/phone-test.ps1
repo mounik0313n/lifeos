@@ -249,10 +249,10 @@ function Invoke-PhoneDebug($Action, $Extra, $Tag, $Pattern, $TimeoutSec = 25) {
     adb shell $cmd | Out-Null
     $deadline = (Get-Date).AddSeconds($TimeoutSec)
     while ((Get-Date) -lt $deadline) {
-        $hit = (adb logcat -d -s "${Tag}:I" "${Tag}:W") | Select-String -Pattern $Pattern | Select-Object -Last 1
+        $hit = (adb logcat -d -s "${Tag}:I") | Select-String -Pattern $Pattern | Select-Object -Last 1
         if ($hit) { return $hit.ToString() }
         # The receiver logs every failure on VF_SYNC as <ACTION>=FAIL reason=<class> or <ACTION>=SKIPPED_LOCKED.
-        $fail = (adb logcat -d -s "VF_SYNC:W" "VF_SYNC:I") | Select-String -Pattern "$Action=(FAIL|SKIPPED_LOCKED)" | Select-Object -Last 1
+        $fail = (adb logcat -d -s "VF_SYNC:I") | Select-String -Pattern "$Action=(FAIL|SKIPPED_LOCKED)" | Select-Object -Last 1
         if ($fail) { return ($fail.ToString() -replace ".*?($Action=)", '$1') }
         Start-Sleep -Milliseconds 700
     }

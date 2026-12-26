@@ -35,10 +35,15 @@ fun LifeScreenHost(hub: () -> LifeHub?) {
     var model by remember { mutableStateOf<LifeScreenModel?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var version by remember { mutableStateOf(0) }
+    var loadError by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(version) {
         while (true) {
             val h = hub()
-            if (h != null) model = withContext(Dispatchers.Default) { runCatching { h.dashboard.build() }.getOrNull() } ?: model
+            if (h != null) {
+                val r = withContext(Dispatchers.Default) { runCatching { h.dashboard.build() } }
+                r.onSuccess { model = it; loadError = null }
+                    .onFailure { e -> loadError = "${e::class.simpleName}: ${e.message?.take(160)}"; println("VF_UI life_load_failed ${e::class.simpleName}: ${e.message?.take(160)}") }
+            }
             // Cold start: the hub appears once the DB + composition are ready, so poll fast until the first model.
             delay(lifePollDelayMs(model != null))
         }
@@ -62,6 +67,7 @@ fun LifeScreenHost(hub: () -> LifeHub?) {
     LifeTab(
         model = model,
         message = message,
+        loadError = loadError,
         actions = LifeActions(
             quickLog = { t -> act { it.handleCapture(t) ?: "Not a life log. Use capture for tasks." } },
             dose = { id, slot, taken -> act { say(it.service.recordDose(id, slot, taken), if (taken) "Marked taken." else "Marked skipped.") } },
