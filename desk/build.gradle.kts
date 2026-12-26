@@ -32,6 +32,9 @@ dependencies {
 compose.desktop {
     application {
         mainClass = "com.vaultflow.desk.MainKt"
+        // Instant feedback on launch: the JVM shows desk/resources/common/splash.png before Compose starts and
+        // closes it when the first window opens (solid theme, no text from user data).
+        jvmArgs += listOf("-splash:\$APPDIR/resources/splash.png")
 
         nativeDistributions {
             targetFormats(TargetFormat.Msi)
@@ -43,6 +46,7 @@ compose.desktop {
             // `createDistributable` = jpackage app image (no WiX needed). `packageMsi` needs the WiX
             // toolset, which the Compose plugin would download from the internet: owner OK required first.
             modules("java.desktop", "java.instrument", "java.naming", "java.net.http", "java.sql", "jdk.unsupported")
+            appResourcesRootDir.set(project.layout.projectDirectory.dir("resources"))
             packageName = "VaultFlow"
             packageVersion = "0.1.0"
         }

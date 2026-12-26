@@ -130,6 +130,7 @@ internal fun ApplicationScope.DeskApp(
 
     val workLifeRef = remember { java.util.concurrent.atomic.AtomicReference<com.vaultflow.shared.guide.WorkLifeScoreSource?>(null) }
     LaunchedEffect(runtime) { workLifeRef.set(runCatching { runtime.workLifeSource() }.getOrNull()) }
+    LaunchedEffect(Unit) { androidx.compose.runtime.withFrameNanos { }; println("VF_STARTUP first_frame_ms=${processUptimeMs()}") }
     val extras = remember(controller, voice, sync, security, skills, health) {
         buildList {
             // Wave 2 dashboard (shared) + health / money / work-life tiles (final audit 2026-12-26: feeds were never passed).

@@ -61,6 +61,7 @@ fun main(args: Array<String>) {
     // the single-instance path: it locks the profile per call, or relays to the running Desk (mcp/DeskMcp.kt).
     if (com.vaultflow.desk.mcp.DeskMcp.FLAG in args) exitProcess(com.vaultflow.desk.mcp.DeskMcp.run(args, DeskProfile.resolve(args)))
 
+    val jvmUpMs = processUptimeMs() // java.base only (the packaged runtime has no java.management)
     val profileDir = DeskProfile.resolve(args)
     SingleInstance.acquireOrExit(profileDir) { exitProcess(it) } // QA-05: one Desk process per profile; before the H2 start guard so a second launch never counts as a failed start
     // ---- H2 guardian: safe-mode start counter (before anything that could crash) ----
@@ -203,6 +204,7 @@ fun main(args: Array<String>) {
     }
     // ---- end H2 ----
 
+    println("VF_STARTUP jvm_ms=$jvmUpMs init_ms=${processUptimeMs()}")
     application {
         DeskApp(runtime, controller, notices, voice, sync, appScope, security, profileDir, skills, export = ExportService.forProfile(profileDir, File(profileDir, DESK_DB_FILE), security::databaseKey), onQuit = {
             sync.shutdown()
@@ -218,3 +220,7 @@ fun main(args: Array<String>) {
 /** H2 selftest flags: a start that crashes right after the counter, and one that only reports the mode. */
 internal const val GUARDIAN_CRASH_FLAG = "--guardian-crash-start"
 internal const val GUARDIAN_MODE_FLAG = "--guardian-print-mode"
+
+/** Milliseconds since this process started (ProcessHandle is in java.base), or -1 if the OS does not say. */
+internal fun processUptimeMs(): Long =
+    ProcessHandle.current().info().startInstant().map { System.currentTimeMillis() - it.toEpochMilli() }.orElse(-1L)
