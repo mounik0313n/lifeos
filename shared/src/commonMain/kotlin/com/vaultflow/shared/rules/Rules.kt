@@ -13,6 +13,12 @@ sealed interface RuleTrigger {
     /** Fires once per IST day, at or after [minuteOfDayIst] (within [graceMin]). */
     data class AtTime(val minuteOfDayIst: Int, val graceMin: Int = 180) : RuleTrigger
 
+    /**
+     * Owner rules (2026-12-26): a watched read-model fact ("overdue tasks ≥ 1", "sleep < 6 h") checked on every
+     * time tick; the condition says when, the cooldown says how often.
+     */
+    data object OnTick : RuleTrigger
+
     /** Reserved: no place connector exists on the phone yet (no location permission in Slice 10). */
     data class AtPlace(val placeId: String) : RuleTrigger
 }
@@ -95,10 +101,20 @@ sealed interface RuleArg {
 }
 
 /** Effect goes through the SAME gates as the brain: ToolCommandBuilder → CapabilityPolicy → commit | queue | reject. */
-data class RuleToolCall(val tool: String, val args: Map<String, RuleArg>)
+data class RuleToolCall(
+    val tool: String,
+    val args: Map<String, RuleArg>,
+    /** Owner rules "suggest a habit": always queue for approval, even where the policy would allow it. */
+    val askFirst: Boolean = false,
+)
 
 /** Proactive notification; `{key}` placeholders are filled from the context (display only, never state). */
-data class NudgeSpec(val title: String, val text: String)
+data class NudgeSpec(
+    val title: String,
+    val text: String,
+    /** Owner rules: a quiet card on Rules / Activity only (no notification, outside the notification budget). */
+    val quiet: Boolean = false,
+)
 
 data class RuleAction(val nudge: NudgeSpec? = null, val tool: RuleToolCall? = null)
 

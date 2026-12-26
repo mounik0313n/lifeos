@@ -201,7 +201,7 @@ fun main(args: Array<String>) {
     guardian.start(appScope)
     appScope.launch {
         // Clean start = DB open + reminders armed + first Guardian cycle done. Safe mode stays until the owner leaves it.
-        runtime.awaitReady()
+        runtime.awaitOpened() // laptop-bugfixes: also after a failed open + Retry
         val first = guardian.state.first { it.lastRunAtMs != null }
         println("VF_GUARDIAN: first_cycle ms=${first.lastDurationMs} components=${first.components.size} open_incidents=${first.incidents.size} safe_mode=$safeMode")
         if (!safeMode) startGuard.markCleanStart()

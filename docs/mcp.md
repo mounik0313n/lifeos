@@ -74,8 +74,9 @@ When Desk is started from Gradle (`:desk:run`) the command shown is the Java lau
   `skill.practice.logged` ⇄ `skill.practice.removed`, `skill.target.set`, `skill.plan.proposed` ⇄
   `skill.plan.withdrawn`, `skill.plan.status`. The read model is an in-memory fold (`SkillFold`): no table,
   no migration (only a read query in `Skills.sq`).
-- Evidence: logged practice, WorkSensor minutes whose **repo** matches a skill keyword (never window titles),
-  USER habits (done days × minutes) and USER goal titles.
+- Evidence (dynamic since skill-map-dynamic): the `SkillSignals` engine over logged practice, Life skill quick logs,
+  USER tasks/goals/projects/habits and WorkSensor samples (app, repo, non-private title words), see
+  `docs/plans/skill-map-dynamic.md`. The local model still sees only `SkillGuide.facts`.
 - Gap = max(0, target − own rating); priority = gap × 1.5 when not practised for 14 days; readiness =
   Σ min(level, target) / Σ target.
 - Weekly plan: `weeklyMinutes / 45` blocks (1–14) over the next 7 days, split over the top 4 gaps by priority,

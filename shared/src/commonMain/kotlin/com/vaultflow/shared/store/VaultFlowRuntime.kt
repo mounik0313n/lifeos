@@ -114,6 +114,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -142,6 +143,7 @@ import com.vaultflow.shared.night.NotInstalledReflexTrainer
 import com.vaultflow.shared.ui.BackupUiModel
 import com.vaultflow.shared.ui.MorningPackUiModel
 import com.vaultflow.shared.ui.NightUiState
+import com.vaultflow.shared.ui.i18n.S as RS // Day review night messages
 
 sealed interface DbState {
     data object Opening : DbState
@@ -162,6 +164,10 @@ fun vaultOpenFailedWarning(t: Throwable, nowMs: Long): com.vaultflow.shared.ui.W
         messageCode = "Couldn't open your vault: $reason.", createdAt = nowMs,
     )
 }
+
+/** laptop-bugfixes: tries per open (first + one automatic re-try) and the wait between them. */
+const val VAULT_OPEN_ATTEMPTS = 2
+const val VAULT_RETRY_DELAY_MS = 1_500L
 
 /** Thrown by [VaultFlowRuntime.awaitReady] when the database could not be opened (QA-05). */
 class DbOpenFailedException(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
@@ -233,16 +239,22 @@ class VaultFlowRuntime(
     /** GUIDE (docs/plans/guide-agentic.md): meds / skills / time-slot ports of the other lanes (no-ops by default). */
     private val guidePorts: GuidePorts = GuidePorts(),
     /** Robustness audit 2026-12-26: one `ENGINE id=<service> state=<OK|FAILED|SKIPPED> reason=<Class>` line per service. */
-    engineLog: (String) -> Unit = {},
+    private val engineLog: (String) -> Unit = {},
     /** Test seam: runs right before each service is built (by id); a throw there = that service failing. */
     private val serviceStartHook: ((String) -> Unit)? = null,
+    /** laptop-bugfixes: wait before the one automatic re-try of a failed vault open (profile / DB lock still held). */
+    private val vaultRetryDelayMs: Long = VAULT_RETRY_DELAY_MS,
+    /** Day review (night-day-review): sleep / plan-usage alignment sources of other lanes (defaults: Health Connect sleep, none). */
+    private val dayReviewSources: com.vaultflow.shared.night.DayReviewSources = com.vaultflow.shared.night.DayReviewSources(),
 ) {
     /** Per-service start states (DB open is separate: only it fails [awaitReady]). Codes only. */
     val services = com.vaultflow.shared.guardian.EngineStarter(engineLog)
 
     // H2: no unhandled coroutine exception may escape the runtime scope (codes only, never content).
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher + CoroutineExceptionHandler { _, t -> recordUncaught(t) })
-    private val readyDeferred = CompletableDeferred<DbState.Ready>()
+    /** Replaced by [retryVaultOpen] after a failed open, so awaitReady() callers after a Retry wait for the new try. */
+    private val readyDeferred = MutableStateFlow(CompletableDeferred<DbState.Ready>())
+    private var opening = false
     private val stateMutex = Mutex()
     private val pendingQueue = mutableListOf<PendingCapture>()
     private val persistedEventIdsByItem = mutableMapOf<String, Id>()
@@ -259,7 +271,7 @@ class VaultFlowRuntime(
     private val _dbState = MutableStateFlow<DbState>(DbState.Opening)
     val dbState: StateFlow<DbState> = _dbState.asStateFlow()
 
-    private val _uiState = MutableStateFlow(VaultFlowUiState(appLabel = appLabel))
+    private val _uiState = MutableStateFlow(VaultFlowUiState(appLabel = appLabel, vaultOpening = true))
     val uiState: StateFlow<VaultFlowUiState> = _uiState.asStateFlow()
 
     fun start() {
@@ -269,14 +281,40 @@ class VaultFlowRuntime(
             val shouldStart = stateMutex.withLock {
                 if (started) false else {
                     started = true
+                    opening = true
                     true
                 }
             }
-            if (!shouldStart) return@launch
+            if (shouldStart) openVault(readyDeferred.value)
+        }
+    }
+
+    /**
+     * "Couldn't open your data · Retry": only after a failed open (never while open or opening). A fresh
+     * [readyDeferred] means awaitReady() callers from now on wait for this try. Returns false when nothing to do.
+     */
+    fun retryVaultOpen(): Boolean {
+        if (_dbState.value !is DbState.Failed) return false
+        scope.launch {
+            val deferred = stateMutex.withLock {
+                if (opening || readyState != null) return@launch
+                opening = true
+                CompletableDeferred<DbState.Ready>().also { readyDeferred.value = it }
+            }
+            _dbState.value = DbState.Opening
+            _uiState.update { s -> s.copy(vaultOpening = true, vaultError = null, dbError = null, warnings = s.warnings.filterNot { it.kind == VAULT_OPEN_FAILED }) }
+            openVault(deferred)
+        }
+        return true
+    }
+
+    private suspend fun openVault(deferred: CompletableDeferred<DbState.Ready>) {
             // Robustness audit 2026-12-26: ONLY the DB open + EventStore can fail awaitReady() / show "Couldn't open
             // your vault". Every service after it is built on its own (EngineStarter): a bug in one is a logged code,
             // and the rest of the app still comes up.
-            val opened = try {
+            // laptop-bugfixes: a failed open (e.g. the previous Desk still holds the DB lock) is logged (class only)
+            // and tried once more after [vaultRetryDelayMs]; only then the full-screen "Couldn't open your data".
+            suspend fun tryOpen(): Pair<VaultFlowDatabase, EventStore> {
                 val db = openDatabase()
                 val store = EventStore(
                     database = db,
@@ -286,14 +324,35 @@ class VaultFlowRuntime(
                     onLocalAppend = ::onLocalAppendForSync, // Slice 7b (in-app sync block)
                     clockGuard = monotonicMs?.let { LocalClockGuard(it) }, // audit #9
                 )
-                db to store
-            } catch (t: Throwable) {
+                return db to store
+            }
+            var opened: Pair<VaultFlowDatabase, EventStore>? = null
+            var failure: Throwable? = null
+            for (attempt in 1..VAULT_OPEN_ATTEMPTS) {
+                try {
+                    opened = tryOpen()
+                    break
+                } catch (t: Throwable) {
+                    failure = t
+                    engineLog("vault_open_failed code=${vaultOpenFailedWarning(t, 0L).scope} attempt=$attempt")
+                    if (attempt < VAULT_OPEN_ATTEMPTS) delay(vaultRetryDelayMs)
+                }
+            }
+            if (opened == null) {
+                val t = failure ?: IllegalStateException("DB open failed")
+                val warning = vaultOpenFailedWarning(t, clockNowMs())
                 _dbState.value = DbState.Failed(t.message ?: t::class.simpleName ?: "DB open failed")
-                // One clear card (class name only, never a path or SQL text): "Couldn't open your vault: X. [Repair]".
-                _uiState.update { it.copy(dbError = t.message ?: "DB open failed", warnings = it.warnings + vaultOpenFailedWarning(t, clockNowMs())) }
+                // One clear card (class name only, never a path or SQL text) + the full-screen error with Retry.
+                _uiState.update {
+                    it.copy(
+                        dbError = t.message ?: "DB open failed", vaultOpening = false, vaultError = warning.scope,
+                        warnings = it.warnings.filterNot { w -> w.kind == VAULT_OPEN_FAILED } + warning,
+                    )
+                }
+                stateMutex.withLock { opening = false }
                 // QA-05: never leave awaitReady() callers (plan, goals, Ask, brain) suspended forever.
-                readyDeferred.completeExceptionally(DbOpenFailedException(t.message ?: "DB open failed", t))
-                return@launch
+                deferred.completeExceptionally(DbOpenFailedException(t.message ?: "DB open failed", t))
+                return
             }
             val (db, store) = opened
             fun <T> service(id: String, block: () -> T): T? = services.start(id) { serviceStartHook?.invoke(id); block() }
@@ -358,18 +417,25 @@ class VaultFlowRuntime(
                 planDraftService = drafts // brain tools
                 guideServiceRef = guide // GUIDE
             }
+            stateMutex.withLock { opening = false }
+            _uiState.update { it.copy(vaultOpening = false, vaultError = null, dbError = null, warnings = it.warnings.filterNot { w -> w.kind == VAULT_OPEN_FAILED }) }
             _dbState.value = r
-            readyDeferred.complete(r)
+            deferred.complete(r)
             // Flush outside DB-open try/catch so a transient capture error never marks the DB Failed.
             runCatching { flushPending() }
             runCatching { expireStaleApprovals() }
             refreshStateAwait()
             startRetrievalBackground() // Slice 9a
             startNightServices() // Slice 9b
-        }
     }
 
-    suspend fun awaitReady(): DbState.Ready = readyDeferred.await()
+    suspend fun awaitReady(): DbState.Ready = readyDeferred.value.await()
+
+    /**
+     * laptop-bugfixes: waits until the vault is open, across a failed open and the owner's Retry; never throws.
+     * For long-lived platform wiring (reminders, sync, sensors) that must come up whenever the vault does.
+     */
+    suspend fun awaitOpened(): DbState.Ready = dbState.first { it is DbState.Ready } as DbState.Ready
 
     suspend fun pendingCount(): Int = stateMutex.withLock { pendingQueue.count { !it.cancelled } }
 
@@ -1106,7 +1172,7 @@ class VaultFlowRuntime(
     }
 
     private fun GoalsView.toUi(): GoalsUiState = GoalsUiState(
-        goals = goals.map { GoalUiModel(it.id, it.title, it.area, it.metric, it.target, it.period, it.status == STATUS_ARCHIVED) },
+        goals = goals.map { GoalUiModel(it.id, it.title, it.area, it.metric, it.target, it.period, it.status == STATUS_ARCHIVED, it.progress) },
         projects = projects.map { ProjectUiModel(it.id, it.title, it.goalId, it.area, it.status == STATUS_ARCHIVED, it.deadline, it.openTasks, it.doneTasks) },
         habits = habits.map {
             HabitUiModel(it.id, it.title, it.schedule, it.target, it.durationMin, it.status == STATUS_ARCHIVED, it.scheduledToday, it.doneToday, it.streak, it.week)
@@ -1343,12 +1409,38 @@ class VaultFlowRuntime(
     private var memoryServiceRef: MemoryService? = null
     private var morningPackRef: MorningPackBuilder? = null
     private var nightWatcherStarted = false
+    private var dayReviewRef: com.vaultflow.shared.night.DayReviewService? = null // Day review (night-day-review)
+
+    /** Day review service (built with the Night parts; works on every device, Night Mind or not). */
+    /**
+     * Day review inputs from the other lanes unless a caller passed its own: tracked sleep (health_records,
+     * screen-off or Health Connect nights) and learned laptop-vs-plan alignment (work.activity buckets).
+     */
+    private fun defaultDayReviewSources(db: VaultFlowDatabase, store: EventStore): com.vaultflow.shared.night.DayReviewSources {
+        val given = dayReviewSources
+        val sleepRepo = com.vaultflow.shared.sleep.SleepReadModel(db)
+        val align = com.vaultflow.shared.engines.WorkAlignmentService(db, store, clockNowMs)
+        return com.vaultflow.shared.night.DayReviewSources(
+            sleep = given.sleep ?: com.vaultflow.shared.night.DayReviewSleepSource { day, _ -> sleepRepo.night(day)?.asleepMin },
+            alignment = if (given.alignment !== com.vaultflow.shared.night.NoAlignmentSource) given.alignment
+            else com.vaultflow.shared.night.DayReviewAlignmentSource { day, _ -> runCatching { align.forDay(day.toString()).alignedPct }.getOrNull() },
+        )
+    }
+
+    internal suspend fun dayReview(): com.vaultflow.shared.night.DayReviewService {
+        nightParts()
+        return stateMutex.withLock { checkNotNull(dayReviewRef) }
+    }
 
     private suspend fun nightParts(): Triple<NightMindRunner, MemoryService, MorningPackBuilder> {
         val r = awaitReady()
         return stateMutex.withLock {
+            val review = dayReviewRef ?: com.vaultflow.shared.night.DayReviewService(
+                r.database, r.eventStore, dayPlanService, clockNowMs, defaultDayReviewSources(r.database, r.eventStore),
+            ).also { dayReviewRef = it } // Day review (night-day-review)
             val runner = nightRunnerRef ?: NightMindRunner(
                 r.database, r.eventStore, brain?.reader ?: UnconfiguredReader(), effectiveNightWiring(), nodeId, clockNowMs,
+                dayReview = review,
             ).also { nightRunnerRef = it }
             val mem = memoryServiceRef ?: MemoryService(r.database, r.eventStore).also { memoryServiceRef = it }
             val packs = morningPackRef ?: MorningPackBuilder(r.database).also { morningPackRef = it }
@@ -1465,6 +1557,9 @@ class VaultFlowRuntime(
         }
     }
 
+    /** Day review: a night message in the UI language (VfStrings). */
+    private fun nightText(key: RS): String = com.vaultflow.shared.ui.i18n.VfStrings.get(key, com.vaultflow.shared.ui.i18n.UiLang.fromCode(_uiState.value.language))
+
     private fun showNightMessage(text: String?) {
         _uiState.update { it.copy(night = it.night.copy(message = text)) }
     }
@@ -1473,7 +1568,16 @@ class VaultFlowRuntime(
     suspend fun goodnight(force: Boolean = false, trigger: String = NightMindRunner.TRIGGER_GOODNIGHT): GoodnightResult? =
         withContext(ioDispatcher) {
             if (night == null) {
-                showNightMessage("Night Mind is not available on this device.")
+                // Day review (night-day-review): a device without Night Mind (the phone) still reviews the day and
+                // drafts tomorrow on Goodnight; the laptop's overnight run does the rest.
+                _uiState.update { it.copy(night = it.night.copy(running = true, message = null)) }
+                val out = try {
+                    runCatching { dayReview().reviewAndPlan(NightWindow.nightDay(clockNowMs()), NightMindRunner.TRIGGER_GOODNIGHT, force) }.getOrNull()
+                } finally {
+                    _uiState.update { it.copy(night = it.night.copy(running = false)) }
+                }
+                showNightMessage(nightText(if (out == null) RS.REV_MSG_FAILED else if (out.draft is com.vaultflow.shared.night.NightDraftOutcome.Proposed) RS.REV_MSG_REVIEWED else RS.REV_MSG_REVIEWED_ONLY))
+                refreshStateAwait()
                 return@withContext null
             }
             _uiState.update { it.copy(night = it.night.copy(running = true, message = null)) }
@@ -1484,8 +1588,12 @@ class VaultFlowRuntime(
             }
             showNightMessage(
                 when (out) {
-                    is GoodnightResult.Ran -> "Night run ${out.run.id}: ${out.run.status}"
-                    is GoodnightResult.AlreadyRan -> "Tonight already ran (${out.run.status}). Use Run again to repeat."
+                    is GoodnightResult.Ran -> when (out.run.status) {
+                        "ok" -> nightText(RS.REV_MSG_NIGHT_OK)
+                        "failed" -> nightText(RS.REV_MSG_NIGHT_FAILED)
+                        else -> nightText(RS.REV_MSG_NIGHT_PARTIAL)
+                    }
+                    is GoodnightResult.AlreadyRan -> nightText(RS.REV_MSG_ALREADY)
                 },
             )
             refreshStateAwait()
@@ -1497,6 +1605,7 @@ class VaultFlowRuntime(
         scope.launch {
             runCatching { nightParts().third.ensureDeadMan(clockNowMs()) }
             if (night != null) runCatching { nightParts().first.resumeUnfinished() }
+            runCatching { dayReview().catchUp(clockNowMs()) } // Day review: first open after 04:00 with yesterday unreviewed
             refreshStateAwait()
         }
         if (night?.autoWindow != true || nightWatcherStarted) return
@@ -1510,6 +1619,7 @@ class VaultFlowRuntime(
                     if (packs.ensureDeadMan(now)) refreshStateAwait()
                     val ran = runner.latest()?.day == NightWindow.nightDay(now).toString()
                     if (NightWindow.isInWindow(now) && !ran) goodnight(force = false, trigger = NightMindRunner.TRIGGER_WINDOW)
+                    else if (!NightWindow.isInWindow(now) && dayReview().catchUp(now)) refreshStateAwait() // Day review catch-up
                 }
             }
         }
@@ -1589,10 +1699,13 @@ class VaultFlowRuntime(
             facts = mem.facts(),
         )
         val nowMs = clockNowMs()
+        // Day review (night-day-review): hero ring, bento stats, 7-day bars, What slipped, tomorrow's draft.
+        val rv = runCatching { com.vaultflow.shared.ui.DayReviewState.build(stateMutex.withLock { readyState }!!.database, dayReview(), nowMs) }.getOrNull()
+        val ui2 = if (rv == null) ui else ui.copy(review = rv.review, reviewWeek = rv.week, tomorrow = rv.tomorrow)
         val pack = packs.load(IstTime.toLocalDateTime(nowMs).date, nowMs) // QA §4: live plan section
             ?.takeIf { !it.dismissed }
             ?.let { MorningPackUiModel(it.day, it.kind, it.builtAt, it.entries) }
-        return ui to pack
+        return ui2 to pack
     }
 
     private companion object {
@@ -1974,6 +2087,7 @@ class VaultFlowRuntime(
     }
 
     private val refreshMutex = Mutex()
+    private var staleReplanRunning = false
     private var refreshTicket = 0L
     private var refreshDoneTicket = 0L
 
@@ -2048,7 +2162,16 @@ class VaultFlowRuntime(
         val warnings = ready?.database?.vaultFlowQueries?.selectActiveWarnings()?.executeAsList().orEmpty()
             .map { w -> WarningUiModel(w.id, w.kind, w.scope, w.severity, w.message_code, w.created_at) }
 
-        val planView = stateMutex.withLock { dayPlanService }?.view(nowMs)
+        val planSvc = stateMutex.withLock { dayPlanService }
+        val planView = planSvc?.view(nowMs)
+        // laptop-bugfixes: an item deleted / archived / done since the last proposal (Remove test data, an approved
+        // archive, a synced delete) re-plans today once, so the stored "Not today" list is rewritten too.
+        if (planSvc != null && !staleReplanRunning && planSvc.notTodayIsStale(nowMs)) {
+            staleReplanRunning = true
+            scope.launch {
+                try { runCatching { replanToday(DayPlanService.TRIGGER_ITEMS_CHANGED) } } finally { staleReplanRunning = false }
+            }
+        }
         // QA §3: Now = ranked + capped; Inbox keeps every item.
         val now = NowRanking.rank(allItems, planView?.blocks.orEmpty().map { NowBlock(it.itemId, it.startAtMs, it.endAtMs) }, nowMs)
         val askModel = stateMutex.withLock { askReadModel }
@@ -2073,7 +2196,7 @@ class VaultFlowRuntime(
                 nowMoreCount = now.moreCount,
                 inboxItems = allItems,
                 cards = cards,
-                warnings = warnings,
+                warnings = if (ready == null) state.warnings else warnings, // keep "Couldn't open your vault" until it opens
                 plan = if (planView == null) state.plan else state.plan.copy(
                     day = planView.day,
                     dayStartMs = planView.dayStartMs,
@@ -2091,7 +2214,7 @@ class VaultFlowRuntime(
                     history = askHistory ?: state.ask.history,
                     relay = askRelayThread ?: state.ask.relay, // Ask relay
                 ),
-                goals = goalsView?.toUi()?.copy(message = state.goals.message) ?: state.goals,
+                goals = goalsView?.toUi()?.let { g -> ready?.database?.let { db -> com.vaultflow.shared.sleep.SleepGoals.withMeasures(g, db, nowMs) } ?: g }?.copy(message = state.goals.message) ?: state.goals, // sleep goal = tracked nights
                 night = nightUi.copy(running = state.night.running, message = state.night.message, undo = state.night.undo, revealedIdentity = state.night.revealedIdentity), // Slice 9b
                 morningPack = pack,
                 deadLetters = h2.first, // H2

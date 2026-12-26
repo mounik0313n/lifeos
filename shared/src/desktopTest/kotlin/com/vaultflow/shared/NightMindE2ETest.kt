@@ -136,7 +136,7 @@ class NightMindE2ETest {
                 assertEquals("night:2026-12-25", run.id)
                 assertEquals("ok", run.status, run.steps.joinToString { "${it.kind}=${it.status}:${it.error}" })
                 val st = run.steps.associate { it.kind to it.status }
-                for (k in listOf(NightSteps.INGEST, NightSteps.WORK_TIMELINE, NightSteps.STATS, NightSteps.EMBED, NightSteps.MEMORY, NightSteps.ANTICIPATE, NightSteps.RETRAIN, NightSteps.BACKUP, NightSteps.MORNING_PACK, NightSteps.REPORT)) {
+                for (k in listOf(NightSteps.INGEST, NightSteps.WORK_TIMELINE, NightSteps.STATS, NightSteps.EMBED, NightSteps.MEMORY, NightSteps.REVIEW, NightSteps.ANTICIPATE, NightSteps.RETRAIN, NightSteps.BACKUP, NightSteps.MORNING_PACK, NightSteps.REPORT)) {
                     assertEquals(JobStatus.DONE, st[k], k)
                 }
                 assertEquals(JobStatus.UNAVAILABLE, st[NightSteps.PHONE_SYNC])
@@ -180,12 +180,23 @@ class NightMindE2ETest {
                 assertTrue(File(dir, "backups/tmp").listFiles().orEmpty().isEmpty(), "VACUUM INTO temp deleted")
                 assertNotNull(runtime.uiState.value.night.recoveryRecipient).let { assertTrue(it.startsWith("age1")) }
 
+                // Day review (night-day-review): step E0 appended day.reviewed → day_reviews; E drafted tomorrow.
+                val review = assertNotNull(db.dayReviewQueries.selectDayReview("2026-12-25").executeAsOneOrNull())
+                assertTrue(review.data_.contains("\"tasksDone\""), review.data_)
+                assertTrue(db.vaultFlowQueries.selectAllEventsOrderedByHlc().executeAsList().any { it.type == "day.reviewed" })
+                val nightUi = runtime.uiState.value.night
+                assertEquals("2026-12-25", assertNotNull(nightUi.review).day)
+                assertEquals(1, nightUi.review.habitsDone)
+                val draft = assertNotNull(nightUi.tomorrow, "the night drafted tomorrow")
+                assertEquals("nightdraft:2026-12-26", draft.draftId)
+                assertTrue(draft.blocks.any { it.title == "Fix login bug" })
+
                 // Same night again → no-op (no new jobs, no new events).
                 val eventsBefore = db.vaultFlowQueries.selectAllEventsOrderedByHlc().executeAsList().size
                 now = ist(2026, 12, 25, 23, 50)
                 handler.handle(NightIntent.Goodnight())?.join()
                 assertEquals(eventsBefore, db.vaultFlowQueries.selectAllEventsOrderedByHlc().executeAsList().size)
-                assertEquals(13, db.nightQueries.selectJobsForDag(run.id).executeAsList().size)
+                assertEquals(14, db.nightQueries.selectJobsForDag(run.id).executeAsList().size) // 13 + E0 day review
 
                 // ---- Morning (07:00 IST next day): Morning Pack at the top of Now ----
                 now = ist(2026, 12, 26, 7)
@@ -199,6 +210,7 @@ class NightMindE2ETest {
                 assertTrue(kinds.getValue(PackEntryKind.HABITS_DUE).any { it.title == "Read" })
                 assertTrue(kinds.getValue(PackEntryKind.PLAN_PREVIEW).any { it.title == "Fix login bug" })
                 assertTrue(kinds.getValue(PackEntryKind.YESTERDAY_STATS).first().detail.contains("tasks done 1"))
+                assertEquals(PackEntryKind.YESTERDAY_REVIEW, pack.entries.first().kind, "the review leads the briefing")
                 val packEvil = kinds.getValue(PackEntryKind.YESTERDAY_EPISODES).single { it.refId == evilEp.id }
                 assertTrue("NOTE:mail-1" in packEvil.caps, "pack entries carry caps")
                 assertTrue(pack.entries.all { it.caps.isNotEmpty() })

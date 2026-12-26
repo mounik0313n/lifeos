@@ -27,6 +27,8 @@ data class LifeScreenModel(
     val limits: Map<String, Int>,
     val food: FoodTodayUi = FoodTodayUi(),
     val templates: List<SlotTemplateUi> = emptyList(),
+    /** Life hub bento (goals, habits, health ring, sleep, skills, work); null = not built (tests, old callers). */
+    val bento: LifeBentoModel? = null,
 )
 
 /** Today's food log (kcal / protein are offline ESTIMATES) and optional daily targets. */
@@ -45,7 +47,7 @@ data class FoodItemUi(val meal: String, val name: String, val qty: String, val k
 data class SlotTemplateUi(val id: String, val label: String, val area: String, val days: String, val time: String)
 
 /** Builds the Life screen model from read models only (no writes). */
-class LifeDashboard(private val database: VaultFlowDatabase, private val coach: CoachEngine, private val clockNowMs: () -> Long) {
+class LifeDashboard(private val database: VaultFlowDatabase, private val coach: CoachEngine, private val clockNowMs: () -> Long, private val bento: LifeBentoBuilder? = null) {
     private val life = database.lifeQueries
 
     fun build(now: Long = clockNowMs()): LifeScreenModel {
@@ -64,7 +66,8 @@ class LifeDashboard(private val database: VaultFlowDatabase, private val coach: 
         }
         val cards = life.selectOpenCards(20).executeAsList().map { CoachCardUi(it.id, it.kind, it.title, it.body, it.severity) }
         val limits = life.selectAllLimits().executeAsList().filterNot { it.category.startsWith(LifeCommand.TARGET_PREFIX) }.mapNotNull { r -> r.limit_min?.let { r.category to it.toInt() } }.toMap()
-        return LifeScreenModel(rows, due, medUis, cards, limits, foodToday(today), templates())
+        val bentoModel = bento?.let { b -> runCatching { b.build(days, tasksToday(today), now) }.getOrNull() } // display-only
+        return LifeScreenModel(rows, due, medUis, cards, limits, foodToday(today), templates(), bentoModel)
     }
 
     /** One row per area: today's line + one value per day of [days] for the sparkline. */

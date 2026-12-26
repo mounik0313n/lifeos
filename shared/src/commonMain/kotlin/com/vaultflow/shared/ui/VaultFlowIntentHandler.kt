@@ -87,6 +87,7 @@ class VaultFlowIntentHandler(
             }
 
             VaultFlowIntent.RequestReplan -> scope.launch { runtime.replanToday() }
+            VaultFlowIntent.RetryVaultOpen -> { runtime.retryVaultOpen(); null }
             is VaultFlowIntent.SetBlockLocked -> scope.launch { runtime.setPlanBlockLocked(intent.blockId, intent.locked) }
             is VaultFlowIntent.MoveBlock -> scope.launch { runtime.movePlanBlock(intent.blockId, intent.newStartMs) }
             is VaultFlowIntent.NudgeBlock -> {

@@ -34,6 +34,8 @@ object NightSteps {
     const val STATS = "B-stats"
     const val EMBED = "C-embed"
     const val MEMORY = "D-memory"
+    /** Day review (night-day-review): the deterministic DayReviewEngine over the night's day. */
+    const val REVIEW = "E0-day-review"
     const val ANTICIPATE = "E-anticipate"
     const val JUDGE = "F-judge"
     const val RETRAIN = "G-reflex-retrain"
@@ -50,6 +52,7 @@ object NightSteps {
         STATS to "Daily numbers",
         EMBED to "Index new items for search",
         MEMORY to "Sum up the day",
+        REVIEW to "Review the day",
         ANTICIPATE to "Draft tomorrow's plan",
         JUDGE to "Review yesterday's answers",
         RETRAIN to "Improve quick sorting",
@@ -69,12 +72,13 @@ object NightSteps {
             s(STATS, JobDep(INGEST), soft(WORK_TIMELINE)),
             s(EMBED, soft(INGEST), soft(PHONE_SYNC)),
             s(MEMORY, JobDep(INGEST), soft(PHONE_SYNC)),
-            s(ANTICIPATE, soft(STATS), soft(MEMORY)),
+            s(REVIEW, soft(INGEST), soft(PHONE_SYNC), soft(WORK_TIMELINE), soft(STATS)),
+            s(ANTICIPATE, soft(STATS), soft(MEMORY), soft(REVIEW)),
             s(JUDGE, soft(MEMORY), max = 1),
             s(RETRAIN, soft(EMBED)),
             s(EVAL_GATES, soft(JUDGE), soft(RETRAIN), max = 1),
             s(BACKUP, soft(STATS), soft(EMBED), soft(MEMORY), soft(ANTICIPATE), soft(RETRAIN), soft(EVAL_GATES), max = 2),
-            s(MORNING_PACK, soft(STATS), soft(MEMORY), soft(ANTICIPATE), soft(BACKUP)),
+            s(MORNING_PACK, soft(STATS), soft(MEMORY), soft(REVIEW), soft(ANTICIPATE), soft(BACKUP)),
             s(REPORT, soft(MORNING_PACK), soft(BACKUP), soft(EVAL_GATES)),
         )
     }
@@ -122,6 +126,8 @@ class NightMindRunner(
     private val clockNowMs: () -> Long,
     val jobRunner: JobRunner = JobRunner(database, node, clockNowMs),
     private val idleSleep: suspend (Long) -> Unit = { delay(it) },
+    /** Day review + next-day draft (night-day-review). Null = step "Review the day" is unavailable. */
+    private val dayReview: DayReviewService? = null,
 ) {
     private val n = database.nightQueries
     private val mutex = Mutex()
@@ -322,11 +328,44 @@ class NightMindRunner(
                 if (session != null) runCatching { session.release() }
             }
         }
+        NightSteps.REVIEW -> {
+            val svc = dayReview
+            if (svc == null) {
+                StepOutcome.Unavailable("day review not wired on this device")
+            } else {
+                val (rev, appended) = svc.reviewDay(day, runTrigger(ctx), force = isRerun(ctx))
+                StepOutcome.Done(
+                    "tasks ${rev.tasksDone}/${rev.tasksPlanned}" + (rev.completionPct?.let { " ($it%)" } ?: "") +
+                        ", ${rev.carried.size} carried, habits ${rev.habitsDone}/${rev.habitsDue}, focus ${rev.focusMin} min" +
+                        (rev.capacityNext?.let { "; plan $it tomorrow" } ?: "") + if (appended) "" else " (kept earlier review)",
+                    buildJsonObject {
+                        put("tasksPlanned", rev.tasksPlanned)
+                        put("tasksDone", rev.tasksDone)
+                        rev.completionPct?.let { put("completionPct", it) }
+                        put("carried", rev.carried.size)
+                        rev.capacityNext?.let { put("capacityNext", it) }
+                    },
+                )
+            }
+        }
         NightSteps.ANTICIPATE -> {
+            // Day review: the REAL draft for tomorrow (carry-overs first, learned capacity), Accept / Reject in the UI.
+            val draft = dayReview?.let { svc ->
+                svc.review(day.toString())?.let { svc.draftNextDay(it, force = isRerun(ctx)) }
+            }
             val p = previews.preview(day.plus(DatePeriod(days = 1)))
+            val draftText = when (draft) {
+                is NightDraftOutcome.Proposed -> "draft ${draft.tasks} task(s), ${draft.blocks} block(s) for ${draft.day}" +
+                    if (draft.capacityOut > 0) ", ${draft.capacityOut} left for later" else ""
+                is NightDraftOutcome.Skipped -> "no new draft (${draft.reason})"
+                null -> "preview ${p.blocks.size} block(s) for ${p.day}, ${p.notTodayCount} not today (not committed)"
+            }
             StepOutcome.Done(
-                "preview ${p.blocks.size} block(s) for ${p.day}, ${p.notTodayCount} not today (not committed)",
-                buildJsonObject { put("preview", EventCodec.json.encodeToJsonElement(PlanPreview.serializer(), p)) },
+                draftText,
+                buildJsonObject {
+                    put("preview", EventCodec.json.encodeToJsonElement(PlanPreview.serializer(), p))
+                    if (draft is NightDraftOutcome.Proposed) put("draftId", draft.draftId)
+                },
             )
         }
         NightSteps.JUDGE -> nightJudge(day)
@@ -382,6 +421,11 @@ class NightMindRunner(
         }
         else -> error("unknown night step $kind")
     }
+
+    /** "Run again" runs use a `/r<N>` dag id (see [goodnight]). */
+    private fun isRerun(ctx: NightContext): Boolean = ctx.dagId.contains("/r")
+
+    private fun runTrigger(ctx: NightContext): String = n.selectNightRunById(ctx.dagId).executeAsOneOrNull()?.trigger ?: TRIGGER_WINDOW
 
     private fun memorySummary(r: ConsolidationReport): String = buildString {
         append("${r.recorded} episode(s) (${r.readerSummaries} LLM, ${r.deterministicSummaries} deterministic")

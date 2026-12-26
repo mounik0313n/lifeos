@@ -6,6 +6,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -14,18 +17,21 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,6 +51,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.vaultflow.shared.ui.theme.Vf
+import com.vaultflow.shared.ui.theme.VfIcons
 import com.vaultflow.shared.ui.theme.VfMotion
 import com.vaultflow.shared.ui.theme.VfRadius
 import com.vaultflow.shared.ui.theme.VfSize
@@ -288,4 +295,238 @@ fun BentoAccentButton(text: String, onClick: () -> Unit, modifier: Modifier = Mo
 @Composable
 fun BentoColumn(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(BentoGap), content = content)
+}
+
+// ---------------- Life / Goals bento tiles (visual revamp, lane visual-revamp-rest) ----------------
+
+/*
+ * Visual revamp (owner 2026-12-26, "Life OS" bento reference): compact bento tiles, a few big bold numbers,
+ * rings and week grids, the lime accent used sparingly, one-line empty states with one clear action.
+ * Everything reads colour / type / spacing from the theme tokens; dark and light both pass VfContrastTest.
+ */
+
+/** Bento tile: icon + title row (chevron when tappable), then [content]. 22 dp corners, opaque surface. */
+@Composable
+fun BentoTile(
+    title: String,
+    icon: ImageVector,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    trailing: @Composable (RowScope.() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val c = Vf.colors
+    val shape = RoundedCornerShape(22.dp)
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    Column(
+        modifier
+            .clip(shape)
+            .background(if (hovered && onClick != null) c.raised else c.surface)
+            .border(VfSize.hairline, c.border, shape)
+            .hoverable(interaction)
+            .then(if (onClick != null) Modifier.clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick) else Modifier)
+            .padding(VfSpace.l),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(28.dp).clip(RoundedCornerShape(9.dp)).background(c.accentSoft), contentAlignment = Alignment.Center) {
+                Icon(icon, null, tint = c.accent, modifier = Modifier.size(VfSize.iconS))
+            }
+            Spacer(Modifier.width(VfSpace.s))
+            Text(title, style = Vf.type.title.copy(fontSize = 15.sp), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            if (trailing != null) trailing()
+            if (onClick != null) Icon(VfIcons.ChevronRight, null, tint = c.textFaint, modifier = Modifier.size(VfSize.iconS))
+        }
+        Spacer(Modifier.height(VfSpace.m))
+        content()
+    }
+}
+
+/** Big bold number with a small unit and a muted caption under it ("6h 40m" · "avg sleep"). */
+@Composable
+fun BigNumber(value: String, caption: String?, modifier: Modifier = Modifier, unit: String? = null, size: Int = 30, attention: Boolean = false) {
+    val c = Vf.colors
+    Column(modifier) {
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(
+                value,
+                style = Vf.type.number.copy(fontSize = size.sp, lineHeight = (size + 4).sp),
+                color = if (attention) c.warning else c.text,
+                maxLines = 1,
+            )
+            if (unit != null) {
+                Spacer(Modifier.width(VfSpace.xs))
+                Text(unit, style = Vf.type.bodySmall, color = c.textMuted, maxLines = 1, modifier = Modifier.padding(bottom = 4.dp))
+            }
+        }
+        if (caption != null) Text(caption, style = Vf.type.caption.copy(fontSize = 12.sp, lineHeight = 16.sp), color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** Week-over-week change in points: "+12" accent pill, "−5" warning-muted text, "=" neutral; null draws nothing. */
+@Composable
+fun DeltaPill(points: Int?, modifier: Modifier = Modifier, suffix: String = "%") {
+    if (points == null) return
+    val c = Vf.colors
+    val (text, fg, bg) = when {
+        points > 0 -> Triple("+$points$suffix", c.accent, c.accentSoft)
+        points < 0 -> Triple("\u2212${-points}$suffix", c.warning, c.warningSoft)
+        else -> Triple("=", c.textMuted, c.sunken)
+    }
+    Box(modifier.clip(VfRadius.pill).background(bg).padding(horizontal = VfSpace.s, vertical = VfSpace.xxs)) {
+        Text(text, style = Vf.type.label, color = fg, maxLines = 1)
+    }
+}
+
+/** Seven tiny bars (0..1 each, null = no data dot); today (last) is the solid accent, the rest a shade. */
+@Composable
+fun MiniBars(values: List<Float?>, modifier: Modifier = Modifier, height: Dp = 22.dp, barWidth: Dp = 5.dp, description: String = "") {
+    val c = Vf.colors
+    Row(
+        modifier.height(height).semantics { if (description.isNotEmpty()) contentDescription = description },
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        values.forEachIndexed { i, v ->
+            val last = i == values.lastIndex
+            val h = v?.coerceIn(0f, 1f)
+            Box(
+                Modifier.width(barWidth)
+                    .fillMaxHeight(if (h == null || h < 0.08f) 0.12f else h)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(
+                        when {
+                            h == null -> c.sunken
+                            last -> c.accent
+                            else -> c.accent.copy(alpha = if (c.isDark) 0.45f else 0.5f)
+                        },
+                    ),
+            )
+        }
+    }
+}
+
+/** Ring with the percentage in the middle (goal rows); null [fraction] = an empty ring with "—". */
+@Composable
+fun PercentRing(fraction: Float?, modifier: Modifier = Modifier, size: Dp = 44.dp, stroke: Dp = 5.dp, description: String = "") {
+    val c = Vf.colors
+    val p by animateFloatAsState((fraction ?: 0f).coerceIn(0f, 1f), VfMotion.slow(), label = "pring")
+    Box(modifier.size(size).semantics { if (description.isNotEmpty()) contentDescription = description }, contentAlignment = Alignment.Center) {
+        Canvas(Modifier.size(size)) {
+            val sw = stroke.toPx()
+            val arc = Size(this.size.width - sw, this.size.height - sw)
+            drawArc(c.sunken, 0f, 360f, false, Offset(sw / 2, sw / 2), arc, style = Stroke(sw))
+            if (fraction != null && p > 0f) drawArc(c.accent, -90f, 360f * p, false, Offset(sw / 2, sw / 2), arc, style = Stroke(sw, cap = StrokeCap.Round))
+        }
+        Text(
+            fraction?.let { "${(it.coerceIn(0f, 1f) * 100 + 0.5f).toInt()}" } ?: "\u2014",
+            style = Vf.type.label.copy(fontWeight = FontWeight.Bold, fontSize = if (size < 40.dp) 11.sp else 13.sp),
+            color = if (fraction == null) c.textFaint else c.text,
+        )
+    }
+}
+
+/** One ring of a [ConcentricRings]: 0..1 [fraction] (null = no data yet) and its legend line. */
+data class RingPart(val label: String, val value: String, val fraction: Float?)
+
+/** Up to three concentric rings (activity-ring style) in accent shades, with a legend beside them. */
+@Composable
+fun ConcentricRings(parts: List<RingPart>, modifier: Modifier = Modifier, size: Dp = 108.dp, stroke: Dp = 10.dp) {
+    val c = Vf.colors
+    val shades = listOf(1f, 0.7f, 0.45f)
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(size).semantics { contentDescription = parts.joinToString(", ") { "${it.label} ${it.value}" } }, contentAlignment = Alignment.Center) {
+            Canvas(Modifier.size(size)) {
+                val sw = stroke.toPx()
+                val gap = sw * 0.45f
+                parts.take(3).forEachIndexed { i, part ->
+                    val inset = sw / 2 + i * (sw + gap)
+                    val d = this.size.width - 2 * inset
+                    if (d <= 0f) return@forEachIndexed
+                    drawArc(c.sunken, 0f, 360f, false, Offset(inset, inset), Size(d, d), style = Stroke(sw))
+                    val f = (part.fraction ?: 0f).coerceIn(0f, 1f)
+                    if (f > 0f) drawArc(c.accent.copy(alpha = shades[i]), -90f, 360f * f, false, Offset(inset, inset), Size(d, d), style = Stroke(sw, cap = StrokeCap.Round))
+                }
+            }
+        }
+        Spacer(Modifier.width(VfSpace.l))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(VfSpace.s)) {
+            parts.take(3).forEachIndexed { i, part ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(8.dp).clip(VfRadius.pill).background(c.accent.copy(alpha = shades[i])))
+                    Spacer(Modifier.width(VfSpace.s))
+                    Column {
+                        Text(part.value, style = Vf.type.bodyStrong.copy(fontWeight = FontWeight.SemiBold), color = if (part.fraction == null) c.textMuted else c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(part.label, style = Vf.type.caption, color = c.textMuted, maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * One-line empty state (owner: friendly, one clear action): icon, one sentence, one ghost/primary action.
+ * Replaces the tall illustrated empty cards inside dense screens.
+ */
+@Composable
+fun EmptyLine(text: String, modifier: Modifier = Modifier, icon: ImageVector = VfIcons.Plus, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
+    val c = Vf.colors
+    val shape = RoundedCornerShape(16.dp)
+    Row(
+        modifier.fillMaxWidth().heightIn(min = 52.dp).clip(shape).background(c.sunken.copy(alpha = if (c.isDark) 0.7f else 1f))
+            .border(VfSize.hairline, c.border, shape).padding(horizontal = VfSpace.m, vertical = VfSpace.s),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = c.textMuted, modifier = Modifier.size(VfSize.iconS))
+        Spacer(Modifier.width(VfSpace.s))
+        Text(text, style = Vf.type.bodySmall, color = c.textMuted, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (actionLabel != null && onAction != null) {
+            Spacer(Modifier.width(VfSpace.s))
+            VfButton(actionLabel, onAction, kind = ButtonKind.SECONDARY, compact = true, icon = VfIcons.Plus)
+        }
+    }
+}
+
+/** A grid tile that opens a destination (More / Life hubs): icon, title, one-line description. */
+@Composable
+fun HubTile(title: String, caption: String?, icon: ImageVector, onClick: () -> Unit, modifier: Modifier = Modifier, badge: Int? = null) {
+    val c = Vf.colors
+    val shape = RoundedCornerShape(20.dp)
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    Column(
+        modifier.heightIn(min = 112.dp).clip(shape).background(if (hovered) c.raised else c.surface).border(VfSize.hairline, c.border, shape)
+            .hoverable(interaction).clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
+            .padding(VfSpace.l),
+        verticalArrangement = Arrangement.spacedBy(VfSpace.s),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)).background(c.accentSoft), contentAlignment = Alignment.Center) {
+                Icon(icon, null, tint = c.accent, modifier = Modifier.size(VfSize.iconM))
+            }
+            Spacer(Modifier.weight(1f))
+            if (badge != null && badge > 0) {
+                Box(Modifier.clip(VfRadius.pill).background(c.accent).padding(horizontal = VfSpace.s, vertical = VfSpace.xxs)) {
+                    Text(badge.toString(), style = Vf.type.label, color = c.onAccent)
+                }
+            }
+        }
+        Text(title, style = Vf.type.title.copy(fontSize = 15.sp), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (caption != null) Text(caption, style = Vf.type.bodySmall, color = c.textMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** Lays [items] out in a grid of [columns] equal tiles (rows of weight-1 cells; short rows padded). */
+@Composable
+fun <T> TileGrid(items: List<T>, columns: Int, modifier: Modifier = Modifier, gap: Dp = VfSpace.m, tile: @Composable (T, Modifier) -> Unit) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(gap)) {
+        for (row in items.chunked(columns.coerceAtLeast(1))) {
+            // Equal-height tiles in a row (the tallest caption sets the row height).
+            Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                for (t in row) tile(t, Modifier.weight(1f).fillMaxHeight())
+                repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
 }

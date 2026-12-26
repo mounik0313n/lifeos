@@ -122,7 +122,7 @@ internal class DeskSyncService(
     val tailnetBoundAddress: InetAddress? get() = tailnetServer?.boundAddress
 
     suspend fun start() {
-        val ready = runtime.awaitReady()
+        val ready = runtime.awaitOpened() // laptop-bugfixes: also after a failed open + Retry
         val session = runtime.getSyncSession()
         val ring = SyncKeyring(ready.database, nodeId, clockNowMs).also { it.staticKey() }
         val coord = SyncCoordinator(

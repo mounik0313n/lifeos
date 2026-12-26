@@ -13,7 +13,14 @@ data class GoalUiModel(
     val target: String,
     val period: String,
     val archived: Boolean,
+    /** Real progress (sleep / focus / skill / tasks / habits …) from [com.vaultflow.shared.goals.GoalProgressEngine]; null = none yet. */
+    val progress: com.vaultflow.shared.goals.GoalProgress? = null,
+    /** Measured progress from tracked data (a "Sleep 7 hours" goal: nights at goal this week), else null. */
+    val measure: GoalMeasureUi? = null,
 )
+
+/** Progress measured from real data: [done] of [total] (e.g. 5 of 7 nights), shown as "5/7 nights ≥ 7h". */
+data class GoalMeasureUi(val done: Int, val total: Int, val label: String)
 
 data class ProjectUiModel(
     val id: String,

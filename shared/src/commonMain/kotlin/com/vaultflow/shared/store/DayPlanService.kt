@@ -95,6 +95,7 @@ class DayPlanService(
     private val lifeQueries = database.lifeQueries
     private val healthReader = com.vaultflow.shared.connectors.HealthDailyReader(database)
     private val pinsDb = database // GUIDE: planner userPin input (docs/plans/guide-agentic.md)
+    private val draftQueriesForCapacity = database.brainToolsQueries // Day review: accepted night draft capacity
     private val mutex = Mutex()
 
     /** The day profile for this pass: the owner's onboarding answers when wired, else the fixed one. */
@@ -161,7 +162,18 @@ class DayPlanService(
      * With a [window] (IST minutes, Slice 8d `propose_plan` scopes) only blocks fully inside the window may
      * move, and new blocks are placed only inside it. Locked / started / done / past blocks never move.
      */
-    internal fun computeProposal(day: LocalDate, nowMs: Long, trigger: String, window: IntRange? = null): Proposal {
+    internal fun computeProposal(
+        day: LocalDate,
+        nowMs: Long,
+        trigger: String,
+        window: IntRange? = null,
+        /**
+         * Day review (night-day-review): picks which candidate tasks the planner may place (the night draft's
+         * learned capacity, carry-overs first). Tasks it drops go to Not today with [REASON_CAPACITY].
+         * Null = every candidate, except the capacity-trimmed tasks of an ACCEPTED night draft for [day].
+         */
+        taskSelector: ((List<CandidateTask>) -> List<CandidateTask>)? = null,
+    ): Proposal {
         val dayStr = day.toString()
         val profile = currentProfile()
         val startMin = window?.let { maxOf(profile.dayStartMin, it.first) } ?: profile.dayStartMin
@@ -194,7 +206,7 @@ class DayPlanService(
         val capsById = allTaskRows.associate { it.id to EventCodec.decodeCaps(it.caps) } +
             habitRows.associate { "habit:" + it.id to EventCodec.decodeCaps(it.caps) }
         val pinned = com.vaultflow.shared.guide.GuidePins.pinnedFor(pinsDb, day) // GUIDE: Close the day → top 3 pinned
-        val tasks = taskRows.map { row ->
+        val allCandidates = taskRows.map { row ->
             CandidateTask(
                 id = row.id,
                 title = row.title,
@@ -209,6 +221,15 @@ class DayPlanService(
                 area = row.area,
             )
         }
+        // Day review (night-day-review): learned capacity. A night draft picks its tasks; on a day whose night draft
+        // was ACCEPTED, the tasks that draft left out for capacity stay out (new captures and pinned tasks still flow in).
+        val capacityOut: Set<String> = if (taskSelector != null) {
+            val kept = taskSelector(allCandidates).map { it.id }.toSet()
+            allCandidates.map { it.id }.filter { it !in kept }.toSet()
+        } else {
+            acceptedNightDraftCapacityOut(dayStr) - pinned
+        }
+        val tasks = allCandidates.filter { it.id !in capacityOut }
         val fixed = fixedEventsBetween(dayStartMs, dayEndMs).map { FixedEvent(it.id, it.title, it.startAtMs, it.endAtMs) }
         val existingRows = queries.selectActivePlanBlocksForDay(dayStr).executeAsList()
         val openTaskIds = allTaskRows.map { it.id }.toSet()
@@ -263,7 +284,8 @@ class DayPlanService(
             .map { it.id }
             .sorted()
         val notToday = plan.notToday.map { NotTodaySnapshot(itemId = it.itemId, reason = it.reason) } +
-            skippedTwice.map { (id, _) -> NotTodaySnapshot(itemId = id, reason = REASON_SKIPPED_TWICE) }
+            skippedTwice.map { (id, _) -> NotTodaySnapshot(itemId = id, reason = REASON_SKIPPED_TWICE) } +
+            capacityOut.sorted().map { NotTodaySnapshot(itemId = it, reason = REASON_CAPACITY) }
         fun capsOf(kind: String, id: String?): List<CapSource> =
             id?.let { if (kind == KIND_HABIT) capsById["habit:$it"] else capsById[it] }.orEmpty()
         val planCaps = (
@@ -286,6 +308,14 @@ class DayPlanService(
                 )
             }
         return Proposal(dayStr, newBlocks, superseded, notToday, planCaps, resets, existingById)
+    }
+
+    /** Day review: task ids an ACCEPTED night draft for [day] left out for capacity (empty = no such draft). */
+    private fun acceptedNightDraftCapacityOut(day: String): Set<String> {
+        val row = draftQueriesForCapacity.selectPlanDraftById(nightDraftId(day)).executeAsOneOrNull() ?: return emptySet()
+        if (row.status != PlanDraftProjector.STATUS_ACCEPTED) return emptySet()
+        return runCatching { EventCodec.json.decodeFromString<List<NotTodaySnapshot>>(row.not_today) }.getOrDefault(emptyList())
+            .filter { it.reason == REASON_CAPACITY }.map { it.itemId }.toSet()
     }
 
     suspend fun setLocked(blockId: String, locked: Boolean): PlanEditResult = mutex.withLock {
@@ -400,7 +430,11 @@ class DayPlanService(
         // Titles are joined from the source rows by id (plan events never carry them; legacy titles are a fallback).
         fun habitTitle(id: String?) = id?.let { goalsQueries.selectHabitById(it).executeAsOneOrNull()?.title }
         fun itemTitle(id: String?) = id?.let { queries.selectItemById(it).executeAsOneOrNull()?.title }
-        val notToday = planDay?.not_today?.let { EventCodec.json.decodeFromString<List<NotTodaySnapshot>>(it) }.orEmpty()
+        // The stored list is the last proposal's; anything deleted, archived, done (or a habit checked in /
+        // archived) since then is dropped here, with the same "still plannable" rule computeProposal uses.
+        val stored = planDay?.not_today?.let { EventCodec.json.decodeFromString<List<NotTodaySnapshot>>(it) }.orEmpty()
+        val live = if (stored.isEmpty()) emptySet() else plannableIds(dayStr)
+        val notToday = stored.filter { it.itemId in live }
             .map { n -> n.copy(title = itemTitle(n.itemId) ?: habitTitle(n.itemId) ?: n.title) }
         val progress = goalsQueries.selectBlockProgressForDay("plan:$dayStr:%").executeAsList().associateBy { it.block_id }
         fun overdue(itemId: String?): Boolean {
@@ -431,6 +465,23 @@ class DayPlanService(
             latestEnergy = latestEnergy(day)?.first,
             hasPlan = planDay != null,
         )
+    }
+
+    /** Ids that may still appear in today's plan: open tasks, and active habits not yet done on [dayStr]. */
+    private fun plannableIds(dayStr: String): Set<String> {
+        val habitsDone = goalsQueries.selectHabitIdsDoneOnDay(dayStr).executeAsList().toSet()
+        return queries.selectPlannableTasks().executeAsList().map { it.id }.toSet() +
+            goalsQueries.selectVisibleHabits().executeAsList().filter { it.status == STATUS_ACTIVE && it.id !in habitsDone }.map { it.id }
+    }
+
+    /** True when today's stored "Not today" list names something that is no longer plannable (deleted / done). */
+    fun notTodayIsStale(nowMs: Long = clockNowMs()): Boolean {
+        val dayStr = today(nowMs).toString()
+        val stored = queries.selectPlanDay(dayStr).executeAsOneOrNull()?.not_today
+            ?.let { EventCodec.json.decodeFromString<List<NotTodaySnapshot>>(it) }.orEmpty()
+        if (stored.isEmpty()) return false
+        val live = plannableIds(dayStr)
+        return stored.any { it.itemId !in live }
     }
 
     private suspend fun update(blockId: String, changes: Map<String, FieldChange>): PlanEditResult {
@@ -473,6 +524,13 @@ class DayPlanService(
         const val STATUS_DONE = "done"
         const val SKIP_LIMIT = 2L
         const val REASON_SKIPPED_TWICE = "skipped_twice"
+        /** Day review: left out of a night draft by the learned capacity (night-day-review). */
+        const val REASON_CAPACITY = "capacity"
+        /** Day review: the night draft for the next day (night-day-review). */
+        const val TRIGGER_NIGHT_REVIEW = "night_review"
+
+        /** Deterministic id of the night draft for [day] (one per day, whichever device drafts it). */
+        fun nightDraftId(day: String) = "nightdraft:$day"
         const val DEFAULT_ENERGY_NEED = 3
         const val LOW_ENERGY_MAX = 2
         const val DAY_MS = 86_400_000L
@@ -485,6 +543,8 @@ class DayPlanService(
         const val TRIGGER_OVERRUN = "overrun"
         const val TRIGGER_SKIPPED_TWICE = "skipped_twice"
         const val TRIGGER_TASK_DONE = "task_done"
+        /** "Not today" named a task / habit that was deleted, archived or done since (any device, any path). */
+        const val TRIGGER_ITEMS_CHANGED = "items_changed"
 
         /** IST calendar day of [nowMs] as `YYYY-MM-DD`. */
         fun istDay(nowMs: Long): String = IstTime.toLocalDateTime(nowMs).date.toString()

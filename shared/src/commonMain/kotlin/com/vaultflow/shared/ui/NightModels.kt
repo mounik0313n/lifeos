@@ -19,7 +19,51 @@ data class NightUiState(
     val facts: List<FactUiModel> = emptyList(),
     val message: String? = null,
     val undo: PlanUndoPrompt? = null,
+    /** Day review (night-day-review): the latest reviewed day, its 7-day bars and the next-day draft. */
+    val review: DayReviewUiModel? = null,
+    val reviewWeek: List<ReviewDayBar> = emptyList(),
+    val tomorrow: TomorrowDraftUiModel? = null,
 )
+
+/** One reviewed day as the Night screen shows it (numbers from `day_reviews`, titles joined from `items`). */
+data class DayReviewUiModel(
+    val day: String,
+    val completionPct: Int?,
+    val tasksPlanned: Int,
+    val tasksDone: Int,
+    val unplannedDone: Int,
+    val focusMin: Int,
+    val workMin: Int?,
+    val habitsDue: Int,
+    val habitsDone: Int,
+    val sleepMin: Int?,
+    val alignmentPct: Int?,
+    val energyAvg10: Int?,
+    val blocksSkipped: Int,
+    val blocksMoved: Int,
+    val carried: Int,
+    val capacityNext: Int?,
+    val slipped: List<SlippedUiModel>,
+)
+
+/** "What slipped": [reason] = skipped | not_started | started | overdue. */
+data class SlippedUiModel(val itemId: String, val title: String, val reason: String, val caps: List<String>)
+
+/** One bar of the 7-day completion chart ([pct] null = no plan / no review that day). */
+data class ReviewDayBar(val day: String, val pct: Int?)
+
+/** The next-day night draft. [status] = draft | accepted | rejected. */
+data class TomorrowDraftUiModel(
+    val draftId: String,
+    val day: String,
+    val status: String,
+    val blocks: List<TomorrowBlockUiModel>,
+    val tasks: Int,
+    val carriedIn: Int,
+    val leftForLater: Int,
+)
+
+data class TomorrowBlockUiModel(val title: String, val startAtMs: Long, val endAtMs: Long, val kind: String, val carried: Boolean)
 
 data class BackupUiModel(
     val id: String,

@@ -7,7 +7,11 @@ Status words: `DONE` · `HOST-DONE` (tests/selftests on the laptop, not on the p
 nothing phone-specific has been built since Slice 5a, and every phone check below is `DEVICE-PENDING`.
 No full `check --no-daemon --rerun-tasks` result is recorded for `6bd1266` (parallel agents kept OOM-killing Gradle); the lead must run one before the next tag.
 
+**2026-12-26 night day review:** Night reviews the day (deterministic, `day.reviewed` → `day_reviews`) and drafts tomorrow with the real planner (carry-overs first, learned capacity); redesigned Night screen on Desk + phone; Backups moved to Settings: HOST-DONE (`docs/plans/night-day-review.md`).
+
 **2026-12-26 personal patterns:** Dashboard Patterns (≤ 3 on-device insights, accept → habit/slot, hide), call-log + mail-notification metadata connectors: HOST-DONE (`docs/plans/personal-patterns.md`); phone reading DEVICE-PENDING.
+
+**2026-12-26 owner rules + Activity log:** Rules builder (WHEN time/signal → remind / task / suggest habit / quiet nudge, Test dry run, On/Off, undo) and the day-grouped Activity log with system health, phone + Desk: HOST-DONE (`docs/plans/rules-and-activity.md`, `RulesAndActivityTest`); firing on the phone DEVICE-PENDING.
 
 ## Per-slice status
 

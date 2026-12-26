@@ -10,6 +10,8 @@ import com.vaultflow.shared.events.SkillPlanStatusPayload
 import com.vaultflow.shared.events.SkillPlanWithdrawnPayload
 import com.vaultflow.shared.events.SkillPracticeLoggedPayload
 import com.vaultflow.shared.events.SkillPracticeRemovedPayload
+import com.vaultflow.shared.events.SkillSuggestionHiddenPayload
+import com.vaultflow.shared.events.SkillSuggestionRestoredPayload
 import com.vaultflow.shared.events.SkillTargetProfile
 import com.vaultflow.shared.events.SkillTargetSetPayload
 import com.vaultflow.shared.events.SkillUpdatedPayload
@@ -61,6 +63,8 @@ data class SkillState(
     val plans: List<SkillPlanDraft>,
     /** True when every `skill.target.set` event so far is USER provenance. */
     val targetUserOnly: Boolean = true,
+    /** Suggestion keys the owner hid ("Hide" on a suggested skill; skill-map-dynamic). */
+    val hidden: Set<String> = emptySet(),
 ) {
     val latestDraft: SkillPlanDraft? get() = plans.lastOrNull { it.status == SkillPlanStatusPayload.DRAFT }
 }
@@ -94,6 +98,7 @@ object SkillFold {
         val plans = LinkedHashMap<String, MutPlan>()
         var target: SkillTargetProfile? = null
         var targetUserOnly = true
+        val hidden = LinkedHashSet<String>()
         for (e in events) {
             when (val p = e.payload) {
                 is SkillCreatedPayload -> {
@@ -125,6 +130,8 @@ object SkillFold {
                 }
                 is SkillPlanWithdrawnPayload -> plans[e.entityId]?.withdrawn = true
                 is SkillPlanStatusPayload -> plans[e.entityId]?.status = p.after
+                is SkillSuggestionHiddenPayload -> hidden += p.key
+                is SkillSuggestionRestoredPayload -> hidden -= p.key
             }
         }
         return SkillState(
@@ -135,6 +142,7 @@ object SkillFold {
             target = target,
             plans = plans.values.filter { !it.withdrawn }.map { SkillPlanDraft(it.id, it.weekStart, it.blocks, it.status, it.at) },
             targetUserOnly = targetUserOnly,
+            hidden = hidden.toSet(),
         )
     }
 

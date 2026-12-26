@@ -115,10 +115,11 @@ class HealthDashboardReader(private val database: VaultFlowDatabase, private val
         val water = food.filter { it.name == FOOD_WATER }
         val logged = HealthDashMath.daily(fit.map { it.at to it.minutes.toInt() }, today, HealthDash.DAYS)
         val glasses = HealthDashMath.daily(water.map { it.at to it.qty.toInt() }, today, HealthDash.DAYS)
+        val sleep = com.vaultflow.shared.sleep.SleepReadModel(database) // tracked nights fill days without a Health Connect total
         val days = (0 until HealthDash.DAYS).map { i ->
             val d = first.plus(DatePeriod(days = i)).toString()
             val s = sensor[d]
-            HealthDayStat(d, s?.steps, s?.sleepMin, s?.restingHr, s?.activeMin, logged[i], glasses[i])
+            HealthDayStat(d, s?.steps, sleep.preferredMinutes(d, s?.sleepMin), s?.restingHr, s?.activeMin, logged[i], glasses[i])
         }
         val dayStart = MedSchedule.dayStartMs(today)
         val recent = buildList {
@@ -130,7 +131,7 @@ class HealthDashboardReader(private val database: VaultFlowDatabase, private val
         return HealthDash(
             days = days,
             hourlyMin = HealthDashMath.hourly(fit.map { it.at to it.minutes.toInt() }, today),
-            hasSensor = sensor.isNotEmpty(),
+            hasSensor = sensor.isNotEmpty() || days.any { it.sleepMin != null },
             stepGoal = profile.targetSteps,
             sleepGoalH = profile.targetSleepH,
             waterGoal = waterGoal,
@@ -141,7 +142,7 @@ class HealthDashboardReader(private val database: VaultFlowDatabase, private val
 
     private fun dueDoses(now: Long): List<DoseSlotUi> {
         val coach = com.vaultflow.shared.life.CoachEngine(database, eventStore, { now })
-        return com.vaultflow.shared.life.LifeDashboard(database, coach) { now }.dueDoses(now)
+        return com.vaultflow.shared.life.LifeDashboard(database, coach, { now }).dueDoses(now)
     }
 
     private fun hhmm(ms: Long) = IstTime.toLocalDateTime(ms).let { "${it.hour.toString().padStart(2, '0')}:${it.minute.toString().padStart(2, '0')}" }

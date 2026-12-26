@@ -59,6 +59,10 @@ internal data class DeskWorkState(
     val ruleCards: List<RuleNudge> = emptyList(),
     val ruleNudgesToday: Int = 0,
     val maxNudgesPerDay: Int = NudgePolicy().maxPerDay,
+    /** Work-plan-sync: today's learned laptop-vs-plan alignment (bento, lanes, where time went, sessions). */
+    val alignment: com.vaultflow.shared.engines.DayAlignment? = null,
+    /** Last label result for the Work screen's feedback line (null = none yet). */
+    val labelSaved: Boolean? = null,
 )
 
 /**
@@ -94,9 +98,14 @@ internal class DeskController(
     @Volatile private var runner: WorkSensorRunner? = null
     @Volatile private var drift: DriftNudgeEngine? = null
     @Volatile private var timeline: WorkTimelineService? = null
+    /** Work-plan-sync: learned alignment (also the drift nudge's off-plan check and the overnight review's source). */
+    @Volatile var alignment: com.vaultflow.shared.engines.WorkAlignmentService? = null
+        private set
     /** Slice 10: SignalBus → [RulesEngine] (drift + time rules); nudges become tray notices + cards. */
     private val signalBus = SignalBus()
     @Volatile private var rules: RulesEngine? = null
+    /** Owner rules + Activity log (2026-12-26): the shared Rules screen drives the same engine. */
+    val rulesEngine: RulesEngine? get() = rules
     /** Life areas + Coach (owner decision 2026-12-25). */
     @Volatile var life: LifeHub? = null
         private set
@@ -138,11 +147,13 @@ internal class DeskController(
         }
         if (!safeMode) registerHotkey()
         scope.launch {
-            val ready = runtime.awaitReady()
+            val ready = runtime.awaitOpened() // laptop-bugfixes: also after a failed open + Retry
             reminders.start(ready) { runtime.refreshState() }
             val db = ready.database
             val s = WorkSensor(ready.eventStore, DeskSettingsCodec.sensorConfig(settings.settings))
-            val d = DriftNudgeEngine(db, clockNowMs)
+            val align = com.vaultflow.shared.engines.WorkAlignmentService(db, ready.eventStore, clockNowMs, DeskSettingsCodec.sensorConfig(settings.settings).bucketMs)
+            alignment = align
+            val d = DriftNudgeEngine(db, clockNowMs, classifier = align) // learned off-plan check, same budget
             val engine = RulesEngine(
                 database = db,
                 eventStore = ready.eventStore,
@@ -229,9 +240,12 @@ internal class DeskController(
         scope.launch {
             runCatching {
                 val now = clockNowMs()
-                val view = t.today(DeskSettingsCodec.driftConfig(settings.settings), s.config.bucketMs, s.openActivities(), now)
+                val live = s.openActivities()
+                val view = t.today(DeskSettingsCodec.driftConfig(settings.settings), s.config.bucketMs, live, now)
+                val aligned = alignment?.let { a -> runCatching { a.today(live, now) }.getOrNull() }
                 _state.value = _state.value.copy(
                     timeline = view,
+                    alignment = aligned ?: _state.value.alignment,
                     currentBlock = d.currentBlock(now),
                     nudgesToday = d.nudgesToday(now),
                     mutedKeys = d.mutedKeys(),
@@ -240,6 +254,16 @@ internal class DeskController(
                     ruleNudgesToday = rules?.nudgesToday(now) ?: 0,
                 )
             }
+        }
+    }
+
+    /** Work screen: "This was for [task]" ([itemId]), "Not work" ([notWork]) or clear (neither). One USER event. */
+    fun labelWork(session: com.vaultflow.shared.engines.WorkSession, itemId: String?, notWork: Boolean) {
+        val a = alignment ?: return
+        scope.launch {
+            val ok = runCatching { a.label(session, itemId, notWork, clockNowMs()) }.isSuccess
+            _state.value = _state.value.copy(labelSaved = ok)
+            refreshWork()
         }
     }
 

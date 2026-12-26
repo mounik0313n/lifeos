@@ -27,8 +27,9 @@ open class VaultFlowApplication : Application() {
     @Volatile var reminderEngine: ReminderEngine? = null
         private set
 
-    private val engineDeferred = CompletableDeferred<ReminderEngine>()
-    private val compositionDeferred = CompletableDeferred<PhoneComposition>()
+    // laptop-bugfixes: replaced once the vault opens after a failed open + Retry (readers fetch them on every call).
+    @Volatile private var engineDeferred = CompletableDeferred<ReminderEngine>()
+    @Volatile private var compositionDeferred = CompletableDeferred<PhoneComposition>()
     private val timings = StartTimings()
 
     // No coroutine failure may crash the process or vanish: class names only (VF_APP), never content.
@@ -82,7 +83,11 @@ open class VaultFlowApplication : Application() {
                 timings.failed("db", t)
                 engineDeferred.completeExceptionally(t)
                 compositionDeferred.completeExceptionally(t)
-                return@launch
+                // laptop-bugfixes: "Couldn't open your data · Retry" re-opens the vault; wire everything once it opens.
+                val opened = runtime.awaitOpened()
+                engineDeferred = CompletableDeferred()
+                compositionDeferred = CompletableDeferred()
+                opened
             }
             try {
                 val engine = ReminderEngine(

@@ -79,6 +79,12 @@ object HumanFormat {
      * drafts): "Today 5:30 PM", "Tomorrow 9:00 AM", "Yesterday 6:00 PM", "Fri 27 Dec 10:00 AM"; date-only dues →
      * "Today" / "Tomorrow" / "Fri 27 Dec". Without a clock: "Fri 27 Dec 10:00 AM". Day words follow [lang].
      */
+    /** [friendly] inside a sentence: English "today 6:00 PM" / "yesterday …" in lower case (other words unchanged). */
+    fun friendlyInline(epochMs: Long, nowMs: Long?, lang: UiLang = EN): String {
+        val f = friendly(epochMs, nowMs, lang)
+        return if (lang == EN && (f.startsWith("Today") || f.startsWith("Yesterday") || f.startsWith("Tomorrow"))) f.replaceFirstChar { it.lowercase() } else f
+    }
+
     fun friendly(epochMs: Long, nowMs: Long?, lang: UiLang = EN): String {
         val day = if (nowMs == null) dayLabel(epochMs, lang) else relativeWord(dayOffset(epochMs, nowMs), lang) ?: dayLabel(epochMs, lang)
         if (isDateOnly(epochMs)) return day

@@ -79,6 +79,8 @@ data class HealthView(
     val weekly: WeeklySummary,
     /** Dashboard numbers (steps / sleep / activity / water / doses), read models only. */
     val dash: HealthDash = HealthDash(),
+    /** Tracked sleep (last night, 7 nights vs goal); docs/plans/sleep-inactivity.md. */
+    val sleep: com.vaultflow.shared.sleep.SleepSummary? = null,
 )
 
 /** Result of one health action: the events it appended (undo them in reverse order) + a short message. */
@@ -169,6 +171,7 @@ class HealthService(
             checkinDue = CheckinCards.due(IstTime.toLocalDateTime(nowMs).hour, morning != null, evening != null),
             weekly = weekly(nowMs, profile, condKeys),
             dash = runCatching { HealthDashboardReader(database, eventStore).build(nowMs, profile, vitalsAll) }.getOrDefault(HealthDash()),
+            sleep = runCatching { com.vaultflow.shared.sleep.SleepService(database, eventStore, clockNowMs).summary(nowMs) }.getOrNull(),
         )
     }
 

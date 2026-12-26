@@ -105,6 +105,7 @@ class Projector(
     healthQueries: HealthQueries, // Health profile + companion
     moneyQueries: MoneyQueries, // Money view
     askRelayQueries: AskRelayQueries, // Ask relay (proposed)
+    dayReviewQueries: DayReviewQueries, // Day review (night-day-review)
 ) {
     private val plan = PlanProjector(queries)
     private val goals = GoalsProjector(goalsQueries) // Slice 5a
@@ -120,6 +121,7 @@ class Projector(
     private val health = com.vaultflow.shared.health.HealthProjector(healthQueries) // Health profile + companion
     private val money = com.vaultflow.shared.money.MoneyProjector(moneyQueries) // Money view
     private val askRelay = AskRelayProjector(askRelayQueries) // Ask relay (proposed)
+    private val dayReviews = DayReviewProjector(dayReviewQueries) // Day review (night-day-review)
 
     fun apply(event: Event) {
         when (val payload = event.payload) {
@@ -205,6 +207,7 @@ class Projector(
             is MoneySettingSetPayload -> money.applySetting(event.hlc, payload) // Money view
             is com.vaultflow.shared.events.AskRequestedPayload -> askRelay.applyRequested(event, payload) // Ask relay
             is com.vaultflow.shared.events.AskAnsweredPayload -> askRelay.applyAnswered(event.hlc, payload) // Ask relay
+            is com.vaultflow.shared.events.DayReviewedPayload -> dayReviews.apply(event, payload) // Day review
             // Slice 5a goals / projects / habits / habit check-ins / block progress.
             is GoalCreatedPayload, is GoalDeletedPayload, is GoalUpdatedPayload,
             is ProjectCreatedPayload, is ProjectDeletedPayload, is ProjectUpdatedPayload,
@@ -236,6 +239,7 @@ class Projector(
             is com.vaultflow.shared.events.HealthEventPayload -> health.apply(event) // Health profile + companion
             is CaptureReceivedPayload, is ActionRejectedPayload, is SyncAckedPayload, is ExternalRunRecordedPayload -> Unit
             is com.vaultflow.shared.events.SkillPayload -> Unit // skill map: in-memory fold of skill.* events (SkillFold), no table
+            is com.vaultflow.shared.events.RulePayload -> Unit // owner rules: in-memory fold of rule.* events (UserRuleFold), no table
             // Onboarding: the profile read model is a per-field LWW fold over these events (UserProfileReader), no table.
             is com.vaultflow.shared.events.ProfileSetPayload -> Unit
         }
@@ -254,6 +258,7 @@ class Projector(
         health.clear() // Health profile + companion
         money.clear() // Money view
         askRelay.clear() // Ask relay
+        dayReviews.clear() // Day review
         goals.clear()
         memory.clear() // Slice 9b
         queries.deleteAllCards()

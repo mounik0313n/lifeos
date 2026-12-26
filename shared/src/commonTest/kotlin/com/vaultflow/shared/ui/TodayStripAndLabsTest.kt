@@ -35,11 +35,11 @@ class TodayStripAndLabsTest {
 
     @Test
     fun labsHidesOnlyTheEarlyExtras() {
-        for (id in listOf("desk_mcp", SKILLS_DESTINATION_ID, "desk-connectors", "desk-scripts")) {
+        for (id in listOf("desk_mcp", "desk-connectors", "desk-scripts")) {
             assertFalse(Labs.visible(id, labsOn = false), id)
             assertTrue(Labs.visible(id, labsOn = true), id)
         }
-        for (id in listOf(VaultFlowTab.NOW.name, "desk-sync", SETTINGS_ID, "desk-life")) assertTrue(Labs.visible(id, labsOn = false), id)
+        for (id in listOf(VaultFlowTab.NOW.name, "desk-sync", SETTINGS_ID, "desk-life", SKILLS_DESTINATION_ID)) assertTrue(Labs.visible(id, labsOn = false), id)
     }
 
     @Test

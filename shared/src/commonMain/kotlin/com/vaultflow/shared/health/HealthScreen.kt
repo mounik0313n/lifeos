@@ -88,6 +88,7 @@ fun HealthScreen(state: HealthUiState, onAction: (HealthAction) -> Unit, initial
                 Text("Loading…", style = Vf.type.body, color = Vf.colors.textMuted)
                 return@Column
             }
+            com.vaultflow.shared.sleep.SleepCard(v.sleep, { onAction(HealthAction.Sleep(it)) }) // tracked sleep (phone screen-off time)
             HealthDashboardSection(v, onAction, initialPeriod)
             Text("Profile & records", style = Vf.type.headline, color = Vf.colors.text, modifier = Modifier.padding(top = VfSpace.m))
             // Two columns on wide windows (Desk, tablet), one on phones.

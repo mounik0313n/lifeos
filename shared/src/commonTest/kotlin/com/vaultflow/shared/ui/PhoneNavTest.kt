@@ -52,10 +52,14 @@ class PhoneNavTest {
 
     @Test
     fun moreHubListsTheShortListAndAnythingLeftOver() {
-        val phone = core.filter { it != "NIGHT" } + phoneExtras + SETTINGS_ID // Night is hidden on the phone
+        val phone = core.filter { it != "NIGHT" } + phoneExtras + SETTINGS_ID // a list without Night
+        // Day review (night-day-review): Night now shows on the phone too, listed after System.
+        assertEquals(listOf("TODAY", "VAULT", "ASK", SETTINGS_ID, "HEALTH", "NIGHT"), l.moreIds(core + phoneExtras + SETTINGS_ID))
         assertEquals(listOf("TODAY", "VAULT", "ASK", SETTINGS_ID, "HEALTH"), l.moreIds(phone))
         assertEquals(listOf("TODAY", "VAULT", "ASK", SETTINGS_ID, "HEALTH", "NIGHT", "extra-x"), l.moreIds(core + phoneExtras + SETTINGS_ID + "extra-x"))
         assertTrue("HEALTH" !in l.moreIds(phone - "HEALTH"), "System only where Guardian runs")
+        // work-plan-sync: More → Work right after Today when the phone wires it.
+        assertEquals(listOf("TODAY", WORK_SYNC_PHONE_ID, "VAULT", "ASK", SETTINGS_ID, "HEALTH"), l.moreIds(phone + WORK_SYNC_PHONE_ID))
     }
 
     @Test

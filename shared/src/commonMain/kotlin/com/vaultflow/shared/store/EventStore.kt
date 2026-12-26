@@ -96,6 +96,9 @@ class EventStore(
     private val clockGuard: LocalClockGuard? = null,
 ) {
     private val queries = database.vaultFlowQueries
+
+    /** This device's node id (Activity log: "from your phone" vs this device). */
+    val localNode: String get() = node
     val projector = Projector(
         queries, database.goalsQueries, database.brainQueries, database.workQueries, database.retrievalQueries,
         database.memoryQueries, database.brainToolsQueries, database.selfUpdateQueries, database.connectorsQueries,
@@ -104,6 +107,7 @@ class EventStore(
         database.healthQueries,
         database.moneyQueries, // Money view
         database.askRelayQueries, // Ask relay (proposed)
+        database.dayReviewQueries, // Day review (night-day-review)
     )
     private val writerMutex = Mutex()
     private var clockJumpWarned = false
@@ -591,6 +595,7 @@ class EventStore(
             // Slice 5a: goals / projects / habits / habit check-ins / block progress.
             is MoneyCommand -> writeEvent(nowMs, cmd.entity, cmd.entityId, actor, cmd.caps, null, sagaId, cmd.payload()) // Money view
             is AskRelayCommand -> writeEvent(nowMs, AskRelayCommand.ENTITY_ASK, cmd.askId, actor, cmd.caps, null, sagaId, cmd.payload()) // Ask relay
+            is RecordDayReviewCommand -> writeEvent(nowMs, RecordDayReviewCommand.ENTITY_DAY_REVIEW, cmd.entityId, actor, cmd.caps, null, sagaId, cmd.payload) // Day review
             is GoalsCommand -> writeEvent(nowMs, cmd.entity, cmd.entityId, actor, cmd.caps, null, sagaId, cmd.payload())
             is LifeCommand -> writeEvent(nowMs, cmd.entity, cmd.entityId, actor, cmd.caps, null, sagaId, cmd.payload()) // Life areas + Coach
             is HealthCommand -> writeEvent(nowMs, cmd.entity, cmd.entityId, actor, cmd.caps, null, sagaId, cmd.payload()) // Health profile
@@ -602,6 +607,7 @@ class EventStore(
             // Slice 8d: plan drafts + EXTERNAL-local audit records.
             is BrainToolCommand -> writeEvent(nowMs, cmd.entity, cmd.entityId, actor, cmd.caps, null, sagaId, cmd.payload())
             is SkillCommand -> writeEvent(nowMs, cmd.entity, cmd.entityId, actor, cmd.caps, null, sagaId, cmd.payload) // skill map (2026-12-26)
+            is RuleCommand -> writeEvent(nowMs, RuleCommand.ENTITY, cmd.ruleId, actor, cmd.caps, null, sagaId, cmd.payload) // owner rules (2026-12-26)
             is Command.Undo -> appendUndoInTx(cmd.targetEventId, actor, sagaId, nowMs)
         }
     }
@@ -643,6 +649,7 @@ class EventStore(
             is LedgerCategorizedPayload -> mapOf("category" to FieldChange(payload.before?.let(::JsonPrimitive), payload.after?.let(::JsonPrimitive)))
             is MoneySettingSetPayload -> mapOf("value" to FieldChange(payload.before?.let(::JsonPrimitive), payload.after?.let(::JsonPrimitive)))
             is com.vaultflow.shared.events.ProfileSetPayload -> payload.changes // Onboarding
+            is com.vaultflow.shared.events.RulePayload -> com.vaultflow.shared.rules.UserRuleFold.undoGuard(payload) // owner rules
             else -> null
         }
         if (fieldChanges != null) {
@@ -656,6 +663,7 @@ class EventStore(
                     is WellbeingLimitSetPayload -> projector.getWellbeingLimit(payload.category)?.let(::JsonPrimitive) // Life areas
                     is LedgerCategorizedPayload, is MoneySettingSetPayload -> projector.getMoneyFieldValue(payload, targetEvent.entityId.value) // Money view
                     is com.vaultflow.shared.events.ProfileSetPayload -> com.vaultflow.shared.onboarding.UserProfileReader(database).fieldValue(field) // Onboarding
+                    is com.vaultflow.shared.events.RulePayload -> com.vaultflow.shared.rules.UserRuleFold.fieldValue(database, targetEvent.entityId.value, field) // owner rules
                     is PlanDraftStatusPayload, is PlanDraftProposedPayload, is PlanDraftWithdrawnPayload ->
                         projector.getPlanDraftStatus(targetEvent.entityId.value)?.let(::JsonPrimitive)
                     else -> projector.getItemFieldValue(targetEvent.entityId.value, field)

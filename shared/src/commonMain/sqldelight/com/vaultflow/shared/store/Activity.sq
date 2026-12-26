@@ -1,0 +1,59 @@
+-- Owner rules + Activity log (owner decision 2026-12-26, docs/plans/rules-and-activity.md).
+-- NO tables and NO migration: owner rules are an in-memory fold of `rule.*` events (UserRuleFold); the Activity
+-- log is a read-only view over `events` plus the existing device-local tables (rule firings, incidents, night runs,
+-- sync peers). The only write here is a rule-firing record into the existing device-local `local_rule_nudges`.
+
+selectRuleEvents:
+SELECT id, hlc, type, entity_id, payload, caps, actor, undo_of FROM events
+WHERE entity = 'rule'
+ORDER BY hlc ASC, id ASC;
+
+selectRuleEventsFor:
+SELECT id, hlc, type, entity_id, payload, caps, actor, undo_of FROM events
+WHERE entity = 'rule' AND entity_id = ?
+ORDER BY hlc ASC, id ASC;
+
+-- Activity log: newest first. Hot-tier signals, raw captures and (removed) money events never show.
+selectLogEventsSince:
+SELECT id, hlc, node, type, entity, entity_id, payload, actor, caps, undo_of, saga_id FROM events
+WHERE hlc >= ? AND type NOT IN ('signal.recorded', 'capture.received', 'ledger.recorded', 'ledger.categorized', 'money.setting.set', 'agent.run_recorded')
+ORDER BY hlc DESC, id DESC
+LIMIT ?;
+
+selectUndoneTargetsSince:
+SELECT undo_of FROM events WHERE undo_of IS NOT NULL AND hlc >= ?;
+
+selectItemTitleCaps:
+SELECT kind, title, caps FROM items WHERE id = ?;
+
+selectHabitTitleCaps:
+SELECT title, caps FROM habits WHERE id = ?;
+
+selectGoalTitleCaps:
+SELECT title, caps FROM goals WHERE id = ?;
+
+-- Rule firings (device-local): open suggestion cards AND closed firing records share local_rule_nudges.
+countRuleFiresSince:
+SELECT rule_id, COUNT(*) AS n FROM local_rule_nudges WHERE at >= ? GROUP BY rule_id;
+
+selectRuleFiresSince:
+SELECT * FROM local_rule_nudges WHERE at >= ? ORDER BY at DESC, id DESC LIMIT ?;
+
+insertRuleFiringRecord:
+INSERT OR IGNORE INTO local_rule_nudges(id, rule_id, title, body, at, dismissed_at) VALUES (?, ?, ?, ?, ?, ?);
+
+selectIncidentsForLog:
+SELECT * FROM local_incidents WHERE opened >= ? OR closed IS NULL ORDER BY opened DESC, id DESC LIMIT 50;
+
+selectNightRunsForLog:
+SELECT * FROM local_night_runs WHERE started_at >= ? ORDER BY started_at DESC, id DESC LIMIT 20;
+
+selectSyncPeersForLog:
+SELECT * FROM local_sync_peers ORDER BY last_seen DESC;
+
+-- Rule signals (read-model facts a rule condition may use; computed by RulesEngine, never by Expr).
+countOverdueTasks:
+SELECT COUNT(*) FROM items WHERE kind = 'task' AND deleted = 0 AND status NOT IN ('done', 'archived', 'cancelled') AND due_at IS NOT NULL AND due_at < ?;
+
+selectLatestStartedBlock:
+SELECT * FROM plan_block_progress WHERE status = 'started' AND started_at IS NOT NULL AND started_at >= ? ORDER BY started_at DESC LIMIT 1;

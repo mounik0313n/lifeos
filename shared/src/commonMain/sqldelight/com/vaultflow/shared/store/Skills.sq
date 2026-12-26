@@ -2,5 +2,13 @@
 -- skill.* events (SkillFold), so this file adds read queries over `events` only (no migration needed).
 selectSkillEvents:
 SELECT id, hlc, type, entity, entity_id, payload, caps, actor FROM events
-WHERE entity IN ('skill', 'skill_practice', 'skill_target', 'skill_plan')
+WHERE entity IN ('skill', 'skill_practice', 'skill_target', 'skill_plan', 'skill_hidden')
 ORDER BY hlc ASC, id ASC;
+
+-- Dynamic skill map (skill-map-dynamic): task rows the SkillSignals engine reads (titles + areas + status; the
+-- service keeps only USER-provenance rows). Read-only.
+selectSkillSourceTasks:
+SELECT id, title, area, project_id, status, estimate_min, created_at, updated_at, caps FROM items
+WHERE kind = 'task' AND deleted = 0
+ORDER BY updated_at DESC, id ASC
+LIMIT 2000;

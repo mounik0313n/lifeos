@@ -82,6 +82,18 @@ class EventCodecTest {
         com.vaultflow.shared.events.SkillPlanProposedPayload("2027-01-04", listOf(com.vaultflow.shared.events.SkillPlanBlock("Synthetic Kotlin", "2027-01-04", 1260, 30, "practice"))),
         com.vaultflow.shared.events.SkillPlanWithdrawnPayload("2027-01-04", listOf(com.vaultflow.shared.events.SkillPlanBlock("Synthetic Kotlin", "2027-01-04", 1260, 30, "practice"))),
         com.vaultflow.shared.events.SkillPlanStatusPayload("draft", "accepted"),
+        com.vaultflow.shared.events.SkillSuggestionHiddenPayload("synthetic-skill", "Synthetic skill"),
+        com.vaultflow.shared.events.SkillSuggestionRestoredPayload("synthetic-skill", "Synthetic skill"),
+        // Owner rules (2026-12-26, synthetic)
+        com.vaultflow.shared.events.RuleCreatedPayload(com.vaultflow.shared.events.RuleSpec("Synthetic walk", "time", atMin = 1110, action = "remind", text = "Walk")),
+        com.vaultflow.shared.events.RuleDeletedPayload(com.vaultflow.shared.events.RuleSpec("Synthetic walk", "time", action = "remind", text = "Walk")),
+        com.vaultflow.shared.events.RuleUpdatedPayload(
+            com.vaultflow.shared.events.RuleSpec("Synthetic walk", "time", action = "remind", text = "Walk"),
+            com.vaultflow.shared.events.RuleSpec("Synthetic walk", "task_overdue", threshold = 2, days = listOf(1, 2), fromMin = 540, toMin = 1080, action = "nudge", text = "Sweep", cooldownMin = 60, runsOn = "desk"),
+        ),
+        com.vaultflow.shared.events.RuleEnabledSetPayload(true, false),
+        // Day review (night-day-review, synthetic numbers only)
+        com.vaultflow.shared.events.DayReviewedPayload("2026-12-25", tasksPlanned = 8, tasksDone = 5, completionPct = 62, carried = listOf("synthetic-task")),
         // Wave 2: food + ideal-week templates
         com.vaultflow.shared.events.FoodLoggedPayload(com.vaultflow.shared.events.FoodLogSnapshot("lunch", "roti", 2.0, 200, 6.0, 1_798_000_000_000L)),
         com.vaultflow.shared.events.FoodRemovedPayload(com.vaultflow.shared.events.FoodLogSnapshot("", "water", 2.0, 0, 0.0, 1_798_000_000_000L)),

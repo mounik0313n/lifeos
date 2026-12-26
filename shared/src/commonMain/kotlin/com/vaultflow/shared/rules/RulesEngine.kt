@@ -29,6 +29,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.LocalTime
+import kotlinx.datetime.DateTimeUnit
+import kotlinx.datetime.minus
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -43,7 +45,35 @@ data class RuleFiring(
     val actionId: String? = null,
 )
 
-data class RuleView(val id: String, val title: String, val muted: Boolean, val lastFiredAt: Long?, val fires: Long)
+data class RuleView(
+    val id: String,
+    val title: String,
+    val muted: Boolean,
+    val lastFiredAt: Long?,
+    val fires: Long,
+    /** Owner rules (2026-12-26): made on the Rules screen (false = shipped default / coach rule). */
+    val isUser: Boolean = false,
+    val enabled: Boolean = true,
+    val spec: com.vaultflow.shared.events.RuleSpec? = null,
+    /** Firings on this device in the last 7 days. */
+    val firesThisWeek: Long = 0,
+    /** False when [spec] runs on the other device (it is evaluated there, not here). */
+    val runsHere: Boolean = true,
+)
+
+/** What a rule would do right now (Rules → "Test"): reads only, writes nothing. */
+data class RuleDryRun(
+    val conditionMet: Boolean,
+    /** (context key, current value or null when there is no data yet), in the rule's order. */
+    val facts: List<Pair<String, String?>>,
+    val title: String,
+    val text: String,
+    val action: String,
+    /** Why it would NOT act now: disabled, other_device, muted, cooldown, quiet_hours, budget_full, not_matching. */
+    val blockers: List<String>,
+) {
+    val wouldAct: Boolean get() = blockers.isEmpty()
+}
 
 /**
  * ARCHITECTURE §10 rules engine (Slice 10). Rules are "just another actor" (`rule:<id>`):
@@ -63,19 +93,32 @@ class RulesEngine(
     private val sink: NudgeSink,
     val rules: List<Rule> = DefaultRules.ALL,
     private val policy: NudgePolicy = NudgePolicy(),
-    deviceAffinity: String = "phone",
+    private val deviceAffinity: String = "phone",
     private val onStateChanged: suspend () -> Unit = {},
+    /** Platform facts a condition may use (Desk: live focus minutes); merged over [derivedContext]. */
+    private val extraContext: () -> Map<String, RuleValue> = { emptyMap() },
+    /** Owner rules from `rule.*` events (owner decision 2026-12-26); false only in tests of the shipped set. */
+    private val includeUserRules: Boolean = true,
 ) {
     private val vf = database.vaultFlowQueries
     private val work = database.workQueries
     private val conn = database.connectorsQueries
     private val goals = database.goalsQueries
+    private val activity = database.activityQueries
     private val builder = ToolCommandBuilder(vf, deviceAffinity)
     private val mutex = Mutex()
 
+    /** Owner rules folded from the log (all devices), newest state. */
+    fun userRules(): List<UserRule> = if (includeUserRules) runCatching { UserRuleFold.read(database) }.getOrDefault(emptyList()) else emptyList()
+
+    /** Shipped rules + this device's enabled owner rules (re-read each pass, so a new or edited rule applies at once). */
+    fun activeRules(): List<Rule> = rules + userRules()
+        .filter { it.enabled && it.spec.runsOn == deviceAffinity }
+        .mapNotNull { UserRuleCompiler.compile(it) }
+
     suspend fun onSignal(rs: RecordedSignal): List<RuleFiring> = mutex.withLock {
         val now = clockNowMs()
-        val matching = rules.filter { (it.trigger as? RuleTrigger.OnSignal)?.kind == rs.signal.kind }
+        val matching = activeRules().filter { (it.trigger as? RuleTrigger.OnSignal)?.kind == rs.signal.kind }
         if (matching.isEmpty()) return@withLock emptyList()
         val ctx = signalContext(rs).with(derivedContext(now))
         matching.map { fire(it, ctx, rs.caps, now) }
@@ -87,19 +130,26 @@ class RulesEngine(
         val minute = t.hour * 60 + t.minute
         val today = t.date.toString()
         val out = mutableListOf<RuleFiring>()
-        for (r in rules) {
-            val trig = r.trigger as? RuleTrigger.AtTime ?: continue
-            if (minute < trig.minuteOfDayIst || minute > trig.minuteOfDayIst + trig.graceMin) continue
-            val last = conn.selectRuleState(r.id).executeAsOneOrNull()?.last_fired_at
-            if (last != null && IstTime.toLocalDateTime(last).date.toString() == today) continue
-            out += fire(r, RuleContext(derivedContext(now)), listOf(CapSource.USER), now)
+        val ctx by lazy { RuleContext(derivedContext(now)) }
+        for (r in activeRules()) {
+            when (val trig = r.trigger) {
+                is RuleTrigger.AtTime -> {
+                    if (minute < trig.minuteOfDayIst || minute > trig.minuteOfDayIst + trig.graceMin) continue
+                    val last = conn.selectRuleState(r.id).executeAsOneOrNull()?.last_fired_at
+                    if (last != null && IstTime.toLocalDateTime(last).date.toString() == today) continue
+                    out += fire(r, ctx, listOf(CapSource.USER), now)
+                }
+                // Owner rules over read-model facts: the condition decides, cooldown limits how often.
+                RuleTrigger.OnTick -> out += fire(r, ctx, listOf(CapSource.USER), now)
+                else -> Unit
+            }
         }
         out
     }.also { if (it.any { f -> f.eventIds.isNotEmpty() || f.actionId != null }) onStateChanged() }
 
     /** Place triggers have no producer yet (no location connector in Slice 10); kept for the §10 contract. */
     suspend fun onPlace(placeId: String, now: Long = clockNowMs()): List<RuleFiring> = mutex.withLock {
-        rules.filter { (it.trigger as? RuleTrigger.AtPlace)?.placeId == placeId }
+        activeRules().filter { (it.trigger as? RuleTrigger.AtPlace)?.placeId == placeId }
             .map { fire(it, RuleContext(derivedContext(now)), listOf(CapSource.USER), now) }
     }
 
@@ -111,12 +161,73 @@ class RulesEngine(
 
     fun nudgesToday(now: Long = clockNowMs()): Int = work.countNudgesForDay(DayPlanService.istDay(now)).executeAsOne().toInt()
 
-    fun views(): List<RuleView> {
+    fun views(now: Long = clockNowMs()): List<RuleView> {
         val muted = work.selectNudgeMutes().executeAsList().map { it.nudge_key }.toSet()
-        return rules.map { r ->
+        val week = activity.countRuleFiresSince(now - WEEK_MS).executeAsList().associate { it.rule_id to it.n }
+        val builtIn = rules.map { r ->
             val st = conn.selectRuleState(r.id).executeAsOneOrNull()
-            RuleView(r.id, r.title, muteKey(r.id) in muted, st?.last_fired_at, st?.fires ?: 0)
+            RuleView(r.id, r.title, muteKey(r.id) in muted, st?.last_fired_at, st?.fires ?: 0, firesThisWeek = week[r.id] ?: 0)
         }
+        val owner = userRules().sortedByDescending { it.createdAt }.map { u ->
+            val st = conn.selectRuleState(u.id).executeAsOneOrNull()
+            RuleView(
+                u.id, u.spec.title, muteKey(u.id) in muted, st?.last_fired_at, st?.fires ?: 0,
+                isUser = true, enabled = u.enabled, spec = u.spec, firesThisWeek = week[u.id] ?: 0, runsHere = u.spec.runsOn == deviceAffinity,
+            )
+        }
+        return owner + builtIn
+    }
+
+    /**
+     * Rules → "Test": what [ruleId] would do right now with the current data. Reads only (no event, no nudge, no
+     * cooldown change), so it can be pressed any number of times.
+     */
+    fun dryRun(ruleId: String, now: Long = clockNowMs()): RuleDryRun? {
+        val user = userRules().firstOrNull { it.id == ruleId }
+        val rule = user?.let { UserRuleCompiler.compile(it) } ?: rules.firstOrNull { it.id == ruleId } ?: return null
+        return dryRunOf(rule, user, now)
+    }
+
+    /** Builder "Test" before saving: the unsaved [spec] against today's data (nothing is written). */
+    fun dryRunSpec(spec: com.vaultflow.shared.events.RuleSpec, now: Long = clockNowMs()): RuleDryRun? {
+        val draft = UserRule(DRAFT_ID, UserRuleService.normalize(spec), enabled = true, createdAt = now, updatedAt = now, userOnly = true)
+        val rule = UserRuleCompiler.compile(draft) ?: return null
+        return dryRunOf(rule, draft, now)
+    }
+
+    private fun dryRunOf(rule: Rule, user: UserRule?, now: Long): RuleDryRun {
+        val ruleId = rule.id
+        val ctx = RuleContext(derivedContext(now))
+        val keys = conditionKeys(rule.condition).distinct()
+        val met = Expr.eval(rule.condition, ctx)
+        val blockers = mutableListOf<String>()
+        if (user != null && !user.enabled) blockers += "disabled"
+        if (user != null && user.spec.runsOn != deviceAffinity) blockers += "other_device"
+        if (isMuted(rule.id)) blockers += "muted"
+        val st = if (ruleId == DRAFT_ID) null else conn.selectRuleState(rule.id).executeAsOneOrNull()
+        if (st != null && now - st.last_fired_at < rule.cooldownMs) blockers += "cooldown"
+        val spec = rule.action.nudge
+        if (spec != null && !spec.quiet && rule.action.tool == null) {
+            if (isQuietHours(now)) blockers += "quiet_hours"
+            if (nudgesToday(now) >= policy.maxPerDay) blockers += "budget_full"
+        }
+        if (!met) blockers += "not_matching"
+        return RuleDryRun(
+            conditionMet = met,
+            facts = keys.filter { it != UserRuleCompiler.KEY_WEEKDAY && it != UserRuleCompiler.KEY_MINUTE }.map { it to ctx.display(it) },
+            title = spec?.let { render(it.title, ctx) } ?: rule.title,
+            text = spec?.let { render(it.text, ctx) } ?: "",
+            action = user?.spec?.action ?: if (rule.action.tool != null) RuleActions.TASK else RuleActions.REMIND,
+            blockers = blockers,
+        )
+    }
+
+    private fun conditionKeys(e: Expr): List<String> = when (e) {
+        Expr.Always -> emptyList()
+        is Expr.Cmp -> listOf(e.key)
+        is Expr.AllOf -> e.of.flatMap { conditionKeys(it) }
+        is Expr.AnyOf -> e.of.flatMap { conditionKeys(it) }
+        is Expr.Not -> conditionKeys(e.e)
     }
 
     /** Today's (IST) undismissed nudge cards, newest first. */
@@ -172,10 +283,21 @@ class RulesEngine(
         }
         val acted = nudgeId != null || eventIds.isNotEmpty() || actionId != null
         if (acted) conn.upsertRuleState(rule.id, now, (state?.fires ?: 0) + 1)
+        // Activity log + "fired 3× this week": a tool-only (or budget-suppressed) firing still leaves a closed record.
+        if (acted && nudgeId == null) {
+            val title = rule.action.nudge?.let { render(it.title, ctx) } ?: rule.title
+            val body = rule.action.nudge?.let { render(it.text, ctx) } ?: ""
+            activity.insertRuleFiringRecord(Id.uuidv7(now).value, rule.id, title, body, now, now)
+        }
         return RuleFiring(rule.id, parts.joinToString("+").ifEmpty { "noop" }, nudgeId, eventIds, actionId)
     }
 
     private fun tryNudge(rule: Rule, spec: NudgeSpec, ctx: RuleContext, now: Long): Pair<String, String?> {
+        if (spec.quiet) { // owner rules: a card on Rules / Activity, no notification, outside the budget
+            val id = Id.uuidv7(now).value
+            conn.insertRuleNudge(id, rule.id, render(spec.title, ctx), render(spec.text, ctx), now)
+            return "card" to id
+        }
         if (isQuietHours(now)) return "suppressed:quiet" to null
         if (nudgesToday(now) >= policy.maxPerDay) return "suppressed:budget" to null
         val id = Id.uuidv7(now).value
@@ -200,7 +322,7 @@ class RulesEngine(
         val merged = tagged.values.flatMap { it.caps }.toSet().ifEmpty { setOf(CapSource.USER) }.sorted()
         val plain = tagged.mapValues { it.value.value }
         val build = builder.build(call.tool, plain, merged, now)
-        val decision = CapabilityPolicy.evaluate(spec, tagged)
+        val decision = if (call.askFirst) PolicyDecision.Ask("owner rule: suggest, then ask") else CapabilityPolicy.evaluate(spec, tagged)
         val actor = Actor.rule(rule.id)
         // Same gate order as the Interpreter: EXTERNAL-local Deny wins before any lookup; otherwise schema/semantic
         // reject first (except "no executor", which still meets the policy).
@@ -264,15 +386,55 @@ class RulesEngine(
             b.start_at >= now && (b.kind == DayPlanService.KIND_TASK || b.kind == DayPlanService.KIND_HABIT) &&
                 (goals.selectBlockProgress(b.id).executeAsOneOrNull()?.status ?: GoalsProjector.STATUS_PLANNED) == GoalsProjector.STATUS_PLANNED
         }
+        ownerRuleFacts(now, t, m)
         if (next != null) {
             m["plan.next_block_in_min"] = RuleValue.Num(((next.start_at - now) / 60_000L).toDouble())
             val s = IstTime.toLocalDateTime(next.start_at)
             m["plan.next_block_start"] = RuleValue.Text("${s.hour.toString().padStart(2, '0')}:${s.minute.toString().padStart(2, '0')}")
         }
+        m.putAll(runCatching { extraContext() }.getOrDefault(emptyMap()))
         return m
     }
 
+    /** Owner rule signals (docs/plans/rules-and-activity.md): counts and numbers only, from read models. */
+    private fun ownerRuleFacts(now: Long, t: LocalDateTime, m: MutableMap<String, RuleValue>) {
+        m[UserRuleCompiler.KEY_WEEKDAY] = RuleValue.Num(t.dayOfWeek.ordinal + 1.0) // ISO: Monday = 1
+        runCatching { m[RuleSignal.TASK_OVERDUE.key] = RuleValue.Num(activity.countOverdueTasks(now).executeAsOne().toDouble()) }
+        runCatching {
+            val yesterday = t.date.minus(1, DateTimeUnit.DAY)
+            val done = goals.selectHabitIdsDoneOnDay(yesterday.toString()).executeAsList().toSet()
+            val missed = goals.selectVisibleHabits().executeAsList().count { h ->
+                h.status == "active" && h.id !in done && com.vaultflow.shared.engines.HabitSchedule.matches(h.schedule, yesterday) &&
+                    h.created_at < IstTime.toEpochMs(LocalDateTime(yesterday, LocalTime(23, 59)))
+            }
+            m[RuleSignal.HABIT_MISSED.key] = RuleValue.Num(missed.toDouble())
+        }
+        runCatching {
+            val dayStart = IstTime.toEpochMs(LocalDateTime(t.date, LocalTime(0, 0)))
+            activity.selectLatestStartedBlock(dayStart).executeAsOneOrNull()?.started_at?.let { started ->
+                if (started <= now) m.getOrPut(RuleSignal.FOCUS_LONG.key) { RuleValue.Num(((now - started) / 60_000L).toDouble()) }
+            }
+        }
+        runCatching {
+            com.vaultflow.shared.connectors.HealthDailyReader(database).day(t.date, now)?.sleepMin?.takeIf { it > 0 }?.let { min ->
+                m[RuleSignal.SLEEP_SHORT.key] = RuleValue.Num(kotlin.math.round(min / 6.0) / 10.0) // hours, 1 decimal
+            }
+        }
+        runCatching {
+            vf.selectLatestCheckinBetween(com.vaultflow.shared.events.CheckinRecordedPayload.KIND_ENERGY, now - 3 * 3_600_000L, now + 1).executeAsOneOrNull()?.let {
+                m[RuleSignal.LOW_ENERGY.key] = RuleValue.Num(it.value_.toDouble())
+            }
+        }
+        runCatching {
+            val usage = com.vaultflow.shared.connectors.UsageDailyReader(database).today(now)
+            if (usage.totalMin > 0) m[RuleSignal.SCREEN_TIME.key] = RuleValue.Num(usage.totalMin.toDouble())
+        }
+    }
+
     companion object {
+        const val WEEK_MS = 7L * 86_400_000L
+        private const val DRAFT_ID = "draft"
+
         const val KIND_RULE = "rule"
         const val APPROVAL_EXPIRY_MS = 48L * 3_600_000L
         private val PLACEHOLDER = Regex("""\{([A-Za-z0-9_.]+)\}""")

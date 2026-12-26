@@ -77,3 +77,6 @@ call:src/main/kotlin/com/vaultflow/core/PairActivity.kt:startActivityForResult(L
 # the text as an untrusted (SHARE caps) Inbox task through the capture path and starts nothing:
 exported-component:com.vaultflow.core.ShareReceiverActivity
 inbound-share:com.vaultflow.core.ShareReceiverActivity
+
+# Debug-only sleep tracking harness hook (SLEEP_ESTIMATE / SLEEP_DUMP; android.permission.DUMP; logs numbers only; never in release):
+exported-component:com.vaultflow.core.DebugSleepReceiver

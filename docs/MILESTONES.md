@@ -681,3 +681,14 @@ Plan: `docs/plans/brain-quality-fix.md`. Status: **PARTIAL** — measurable impr
 ## Personal patterns + call-log / mail metadata — 2026-12-26 (staged, not committed)
 - Scope table: `docs/plans/personal-patterns.md`. Shared engine + E2E DONE (`PatternsEngineTest` 14, `PatternsFlowE2ETest` 5); Desk `--phase patterns` (117) PASS; Android call-log + mail listener DEVICE-PENDING.
 - `READ_CALL_LOG` moved from `AuditChecks.ALWAYS_FORBIDDEN` to `permission-allowlist.txt` (owner decision 2026-12-26); `READ_SMS` stays forbidden.
+
+## Night: review the day, draft tomorrow — 2026-12-26 (staged, not committed)
+| Bullet | Files | Tests | Status |
+|---|---|---|---|
+| DayReview engine: completion, blocks, slipped + carry-overs, habits, focus, sleep (interface), alignment (interface), energy, 7-day trend, capacity | `night/DayReview.kt`, `night/DayReviewService.kt` | `DayReviewEngineTest` (9) | DONE |
+| `day.reviewed` (Irreversible) → `day_reviews` (migration 19) | `events/DayReviewEventPayload.kt`, `store/DayReviewCommands.kt`, `DayReview.sq`, `19.sqm`, Projector/EventStore | `DayReviewE2ETest`, `DesktopDbMigrationTest` | DONE |
+| Next-day draft with the real scheduler: carry-overs first, learned capacity, existing Accept/Reject | `DayPlanService.computeProposal(taskSelector)`, `DayReviewService.draftNextDay` | `DayReviewE2ETest` (Accept → blocks) | DONE |
+| Triggers: Night Mind E0, phone Goodnight, catch-up after 04:00 | `NightMindRunner.kt`, `VaultFlowRuntime.kt` | `NightMindE2ETest` (14 jobs, E0 DONE), `DayReviewE2ETest.catchUp…` | DONE (phone WorkManager trigger DEVICE-PENDING) |
+| Morning briefing = review + plan | `MorningPack.kt` (YESTERDAY_REVIEW first, draft preview) | `NightMindE2ETest` | DONE |
+| Night screen redesign (Desk + phone), Backups → Settings behind Reveal | `ui/NightTab.kt`, `ui/DayReviewState.kt`, `SettingsScreen.kt`, `VfStrings` `REV_*`/`BK_*` | UI selftest `night` desk/phone dark+light, `night-320-font13` | DONE (looked at, ~8/10) |
+- Plan: `docs/plans/night-day-review.md`; ARCHITECTURE §11 owner-decision line.

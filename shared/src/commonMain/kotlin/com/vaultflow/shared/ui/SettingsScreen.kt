@@ -96,13 +96,14 @@ internal fun SettingsScreen(
         }
         ConnectorsSection(state.connectors, onIntent, platform.connectorRows) // Connectors (hidden when the platform has none)
         DataToolsSection(state.dataTools, onIntent) // Data: starter pack + remove test data (DataToolsSection.kt)
+        if (state.night.backupAvailable) BackupsSection(state.night, onIntent) // Backups + recovery key (moved from Night)
         if (platform.syncRows.isNotEmpty()) {
             SectionHeader("Sync", caption = "Phone and laptop, privately, on your own network.")
             PlatformRowsCard(platform.syncRows)
         }
         SectionHeader(tr(S.SET_GROUP_LABS))
         VfCard {
-            SettingRow(VfIcons.Sparkle, tr(S.SET_GROUP_LABS), tr(S.SET_LABS_BODY) + if (Vf.compact) " Skill map." else " Local MCP, Skill map, Takeout import, Scripts.") {
+            SettingRow(VfIcons.Sparkle, tr(S.SET_GROUP_LABS), tr(S.SET_LABS_BODY) + if (Vf.compact) "" else " Local MCP, Takeout import, Scripts.") {
                 Segmented(listOf(false to "Off", true to "On"), labs, onLabs, description = tr(S.SET_GROUP_LABS))
             }
             // Technical status (Desk only, where the night tooling is wired): collapsed so day-to-day Settings stay plain.

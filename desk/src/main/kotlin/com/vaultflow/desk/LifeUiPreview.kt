@@ -68,6 +68,44 @@ internal object LifeUiPreview {
         food = FoodTodayUi(kcal = 1450, proteinG = 48, water = 5, kcalTarget = 2200, proteinTarget = 90, waterTarget = 8,
             items = listOf(FoodItemUi("breakfast", "idli", "3", 210, 6, "08:30"), FoodItemUi("lunch", "roti", "2", 240, 8, "13:10"))),
         templates = listOf(SlotTemplateUi("s1", "Gym", "fitness", "Mon Wed Fri", "07:00–08:00")),
+        bento = bento(),
+    )
+
+    /** 14 synthetic days (oldest first) fed through the REAL goal-progress engine. */
+    fun goalDays(): List<com.vaultflow.shared.goals.GoalDay> = (0 until 14).map { i ->
+        com.vaultflow.shared.goals.GoalDay(
+            sleepMin = listOf(380, 395, 360, 410, 372, 420, 390, 400, 430, 385, 440, 395, 450, 420)[i],
+            focusMin = listOf(90, 120, 60, 150, 30, 0, 110, 140, 160, 120, 180, 40, 0, 150)[i],
+            skillMin = listOf(0, 20, 30, 0, 45, 30, 0, 30, 20, 0, 40, 60, 45, 30)[i],
+            skillMinBySkill = mapOf("kotlin" to listOf(0, 20, 30, 0, 45, 30, 0, 30, 20, 0, 40, 60, 45, 30)[i]),
+            workoutMin = listOf(45, 0, 60, 0, 30, 0, 0, 45, 0, 60, 45, 90, 30, 45)[i],
+            steps = listOf(5200, 6100, 4300, 7000, 8200, 3000, 6400, 6200, 8400, 4300, 9100, 12000, 3000, 7400)[i],
+            water = listOf(5, 6, 4, 7, 6, 5, 6, 6, 7, 8, 6, 5, 7, 5)[i],
+        )
+    }
+
+    private fun goal(id: String, title: String, area: String, metric: String = "", target: String = "", done: Int = 0, total: Int = 0) =
+        com.vaultflow.shared.life.BentoGoal(id, title, area, com.vaultflow.shared.goals.GoalProgressEngine.compute(
+            com.vaultflow.shared.goals.GoalInput(title, area, metric, target, "", done, total), goalDays()))
+
+    fun bento(): com.vaultflow.shared.life.LifeBentoModel = com.vaultflow.shared.life.LifeBentoModel(
+        goals = listOf(
+            goal("g1", "Sleep 7 hours", "health"),
+            goal("g2", "Ship the Saathi beta", "work", done = 6, total = 10),
+            goal("g3", "Deep work 2h a day", "work"),
+            goal("g4", "Practice Kotlin 30 min", "skills"),
+        ),
+        goalCount = 5,
+        habits = listOf(
+            com.vaultflow.shared.life.BentoHabit("h1", "Morning run", 12, true, listOf(2, 0, 2, 0, 2, 0, 0), 4),
+            com.vaultflow.shared.life.BentoHabit("h2", "Read 20 pages", 4, false, listOf(2, 2, 2, 2, 1, 1, 1), 4),
+            com.vaultflow.shared.life.BentoHabit("h3", "Weekly review", 7, false, listOf(0, 0, 0, 0, 0, 0, 1), 4),
+        ),
+        habitsDoneToday = 1, habitsDueToday = 2,
+        health = com.vaultflow.shared.life.BentoHealth(steps = 7400, stepsTarget = 8000, water = 5, waterTarget = 8, dosesTaken = 1, dosesScheduled = 2),
+        sleep = com.vaultflow.shared.life.BentoSleep(420, 419, listOf(400, 430, 385, 440, 395, 450, 420)),
+        skills = com.vaultflow.shared.life.BentoSkills(225, listOf("Kotlin" to 150, "DSA" to 75), listOf(30, 20, 0, 40, 60, 45, 30)),
+        work = com.vaultflow.shared.life.BentoWork(150, 5, 8, 72, listOf(240, 200, 260, 180, 30, 0, 150)),
     )
 
     fun lifeDestination(id: String, group: String?): ExtraDestination = ExtraDestination(

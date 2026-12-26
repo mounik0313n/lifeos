@@ -330,6 +330,8 @@ No other tools exist. Mail is a possible future optional connector and is not pa
 
 **Owner decision (2026-12-26): local MCP server on Desk (stdio only) exposing the existing tool registry; MCP clients are an untrusted actor `mcp:<client>`; every effect goes through the same Gates and needs approval; read tools return USER-provenance data only; skill map engine.** (Details: `docs/mcp.md`. The skill map is a deterministic engine over `skill.*` events: skills, target profile, gap analysis, weekly practice-plan DRAFT the owner accepts.)
 
+**Owner decision (2026-12-26): dynamic skill map.** A deterministic `SkillSignals` engine (no LLM) maps the owner's USER-provenance tasks, goals, projects, habits, skill quick logs and Desk work samples (app, repo, non-private title words) to skills via a small synonym table + per-skill keywords + learned repo/project co-occurrence; it suggests skills (Add = `skill.created`, Hide = undoable `skill.suggestion.hidden`), derives the target from goals/practice plus an optional typed target, and gaps/weekly DRAFT use max(own rating, evidence level). Plan: `docs/plans/skill-map-dynamic.md`.
+
 ---
 
 ## 6. Flow C: approval, sagas and undo
@@ -478,6 +480,8 @@ data class Signal(val id: Id, val source: String, val kind: String,
 | Call log (owner decision 2026-12-26) | Hourly | Direction, start, duration + contact key = SHA-256(device salt, normalised number); **no number, no name**; caps `CALLLOG` |
 | Mail notifications (owner decision 2026-12-26) | Real-time listener | `email.received{hour_bucket, app, count}` from package + time only; **title/text never read** |
 
+**Owner decision (2026-12-26): sleep from phone inactivity.** The phone estimates each night from screen on/off/unlock moments (UsageEvents, no app names) with a pure deterministic `SleepEstimator` (longest screen-off block overlapping 20:00–12:00 IST, short wakes < 10 min merged, ≥ 3 h; a Health Connect sleep session wins) and records it once per night as `health.record.added` (`health_records` kind `sleep`, id `sleep:<date>`, caps `SENSOR:*`, never planner context); owner "Fix times" is an undoable `health.record.updated`. Read interface `SleepRepository.lastNights(n)`. Plan: `docs/plans/sleep-inactivity.md`.
+
 **SignalBus:** `SharedFlow<Signal>` → Rules engine (real time) + `signals` table (hot tier, TTL 7–30 days) → Night Mind.
 
 ### Rules engine
@@ -490,6 +494,8 @@ Nudge budget: global max 3 proactive notifications/day; each has "stop suggestin
 **Owner decision (2026-12-25):** life areas (health/fitness, medications, job/work, skills/learning) + deterministic Coach; reuse goals/habits/reminders/checkins; coach nudges go through the rules engine and nudge budget. Medication reminders are user-scheduled Flow D reminders (exempt from the budget); Done/Skip on one occurrence records the dose and never cancels the series. Plan: `docs/plans/life-areas-coach.md`.
 
 **Owner decision (2026-12-26): personal patterns + call-log / mail metadata.** Patterns stay on device: a pure, deterministic `PatternsEngine` (no LLM) over daily feature rows from read models and hot-tier signals runs a fixed set of two-group tests (≥ 14 data days, ≥ 5 days per group, effect size ≥ 0.5 plus a practical floor) and shows ≤ 3 template sentences (EN/TE/HI) on the Dashboard; accepting a suggestion creates a habit or ideal-week slot through the existing commands; "Hide" is the existing card dismiss. CORE reads the call log (`READ_CALL_LOG`, metadata only; moved from the forbidden list to the reviewed allowlist). Email uses notification metadata only (no Gmail API); subject/body never reach storage or any planner context. `READ_SMS` stays forbidden. Plan: `docs/plans/personal-patterns.md`.
+
+**Owner decision (2026-12-26): owner rules + Activity log.** The owner builds his own rules in plain words (WHEN a time / weekday or one of a fixed set of signals: task overdue, habit missed, focus ≥ N min, sleep < N h, low-energy check-in, laptop drift, phone screen time ≥ N; optional weekday and time window; THEN remind me / create a task / suggest a habit / quiet nudge; at most once per cooldown; runs on phone OR laptop). Rules are USER `rule.created/updated/enabled.set/deleted` events (Undoable, folded in memory, no table), compiled into the existing `Rule` and evaluated by the same `RulesEngine` as actor `rule:<id>`: tasks through the capability gates, habit suggestions always to approval, notifications through the nudge budget and quiet hours, Test = dry run that writes nothing. The Activity screen is a read-only, day-grouped, plain-language view of the event log + device-local rule firings, Guardian incidents and night runs; titles only for USER-provenance rows; Undo = `Command.Undo`. Plan: `docs/plans/rules-and-activity.md`.
 
 ---
 
@@ -530,6 +536,8 @@ NIGHT_START ────┼─ A2 phone delta sync          ─┐
            K night report → Guardian
 ```
 **Fallback:** if Desk isn't reachable by 01:00, the phone runs A2 → B(lite) → C → J(lite) alone.
+
+**Owner decision (2026-12-26): day review + next-day draft.** New step E0 (soft deps A1–A3, B) runs the deterministic `DayReviewEngine` (no LLM) over the day's read models (planned vs done tasks, blocks done / skipped / moved, carry-overs, habits, focus minutes, sleep, plan alignment, energy, 7-day trend, learned capacity) and appends an Irreversible `day.reviewed` (numbers + ids only, USER caps) projected into `day_reviews` (per-day LWW by HLC); step E then drafts tomorrow with the real day planner as `plan.draft` `nightdraft:<day>` (carry-overs first, capacity from the last 7 days) that the owner accepts through the existing draft flow. The phone runs the same review + draft on Goodnight and as a catch-up at first open after 04:00. Plan: `docs/plans/night-day-review.md`.
 
 ---
 
@@ -649,6 +657,7 @@ aggregate 5-min buckets → Signal(work.activity{app, titleHash|title, repo, min
 classify bucket → project (Reflex head 'project' + repo mapping) → work timeline
 drift detection: plan says Project P, actual = distraction category for ≥ 10 min → nudge (budgeted)
 ```
+**Owner decision (2026-12-26): work-plan sync is learned, not rule-based.** A deterministic `AlignmentModel` (no LLM) matches each 5-min bucket (app, repo, title words or private-title hash, hour) to a task/project from the owner's own behaviour: buckets during blocks later marked done are evidence, "This was for X" / "Not work" answers on the Work screen are strong labels (Irreversible `signal.recorded` kind `work.label`, actor + caps USER, synced; a newer answer or `clear` supersedes), IDF token overlap with task/project titles is the cold-start fallback; learned weights are derived and rebuildable (in memory). Drift nudges use it (unrelated / not-work app during a task block ≥ threshold) instead of fixed site lists; the §10 budget, quiet hours, cooldown and mutes are unchanged. `DayAlignmentSource.forDay(day)` is the read-only contract for the overnight review. Plan: `docs/plans/work-plan-sync.md`.
 
 ---
 
@@ -667,6 +676,8 @@ UI event ─▶ Intent ─▶ Reducer/UseCase ─▶ Command ─▶ EventStore �
 - **Owner decision (2026-12-26): no "AI" wording** in any UI string (EN/TE/HI); log tags and identifiers may keep it.
 - **Owner decision (2026-12-26): Money removed from the UI** of both apps (screen, Dashboard tile, export option, phone Life segment, Desk selftest phase). Ledger events, projector and the OTP-drop safety code stay so old events replay; nothing money-related is user-visible.
 - **Owner decision (2026-12-26): no sample data in production paths**, except the opt-in, one-tap-removable Settings → Data **starter pack** (ids `starter-*`, caps `STARTER`, never USER provenance; Patterns pause while it is live) and **Remove test data** (provenance first, then exact harness strings; tombstones in one undoable saga). Synthetic fixtures otherwise live only in tests and selftests. Screens fit 320–480 dp phones (font scale 1.3) and 1024–2560 px Desk windows; the Desk sidebar collapses to an icon rail under ~1100 px.
+- **Owner decision (2026-12-26): visual revamp of Goals & habits, Life hub, Vault and More:** Life hub is a bento of real read models (goals, habits week grid, health rings, sleep, skills, work); every goal shows real progress from a pure, deterministic `GoalProgressEngine` (sleep / focus / practice / workout / steps / water / tasks / linked habits, 7-day value + week-over-week delta, display-only, no LLM); dense goal rows with projects folded, habits tap-to-check, search-first Vault with filter chips, tile-grid hubs. Plan: `docs/plans/visual-revamp-rest.md`.
+- **Owner decision (2026-12-26): laptop bug fixes.** A failed vault open is logged (`VF_APP vault_open_failed code=<class>`), retried once after 1.5 s, then shown full-screen ("Couldn't open your data · Retry"); the app never renders an empty vault or the setup flow before the vault is open. "Not today" lists only still-plannable items (a delete / done since the last proposal re-plans with trigger `items_changed`). The test-data detector covers every harness literal (scripts, selftests, older harness strings). Plan: `docs/plans/laptop-bugfixes.md`.
 
 ---
 

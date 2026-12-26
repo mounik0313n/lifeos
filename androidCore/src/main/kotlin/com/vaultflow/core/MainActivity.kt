@@ -32,14 +32,13 @@ class MainActivity : ComponentActivity() {
     private var pendingTapStartNs: Long? = null
     private var pendingTapSource: String = "launcher"
     private var pendingTapMode: String = "cold"
-
     @Volatile private var composition: PhoneComposition? = null // life read live: set inside start(); Life/Dashboard poll
     private val life get() = composition?.life
     private val navRequests = MutableSharedFlow<String>(extraBufferCapacity = 1) // setup → My health
     private val backPresses = MutableSharedFlow<Unit>(extraBufferCapacity = 1) // system Back → VaultFlowApp
     @Volatile private var workLife: com.vaultflow.shared.guide.WorkLifeScoreSource? = null // Dashboard work-life tile
-    private val health by lazy { HealthController(runtime, lifecycleScope, { System.currentTimeMillis() }, "phone") } // Health profile
-
+    private val sleepPlatform = PhoneSleepPlatform({ app }) { connectorPermissions.handle(com.vaultflow.shared.ui.ConnectorsIntent.Grant(com.vaultflow.shared.connectors.ConnectorIds.USAGE)) } // sleep card
+    private val health by lazy { HealthController(runtime, lifecycleScope, { System.currentTimeMillis() }, "phone", sleepPlatform) } // Health profile + sleep
     private val intentHandler by lazy {
         VaultFlowIntentHandler(
             runtime = runtime,
@@ -66,6 +65,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         connectorPermissions.onResume() // Connectors: re-check grants after Settings / Health Connect
+        lifecycleScope.launch { sleepPlatform.onResume { health.refresh() } } // sleep: first pass right after usage access
         if (onboarding.state.value.visible) onboarding.refreshDevice() // Onboarding: ticks after a Settings screen
         settingsHost.refresh() // notification access may have changed in system Settings
     }
@@ -88,9 +88,10 @@ class MainActivity : ComponentActivity() {
             val skills = androidx.compose.runtime.remember(runtime) {
                 com.vaultflow.shared.ui.SkillsController(lifecycleScope, runtime::awaitReady, System::currentTimeMillis, onChanged = { runtime.refreshState() })
             }
+            val more = androidx.compose.runtime.remember(runtime) { PhoneMoreScreens.destinations(app, lifecycleScope) { composition } } // More → Work · Rules · Activity
             VaultFlowApp(
                 state = state,
-                extraDestinations = listOf(dashboardDestination(PHONE_DASH_ID, null, PHONE_LIFE_ID, feeds = { life?.let { com.vaultflow.shared.life.CompanionDashboardFeeds.all(it) { workLife } }.orEmpty() }) { life }, lifeDestination(PHONE_LIFE_ID, null) { life }, com.vaultflow.shared.ui.skillsDestination(skills), healthDestination { HealthPanel(health) }), // Life tabs: Areas, 7 days, Health, Skills, Money
+                extraDestinations = listOf(dashboardDestination(PHONE_DASH_ID, null, PHONE_LIFE_ID, feeds = { life?.let { com.vaultflow.shared.life.CompanionDashboardFeeds.all(it) { workLife } }.orEmpty() }) { life }, lifeDestination(PHONE_LIFE_ID, null) { life }, com.vaultflow.shared.ui.skillsDestination(skills), healthDestination { HealthPanel(health) }) + more, // Life tabs: Areas, 7 days, Health, Skills, Money
                 bottomNav = PhoneNav.layout, // 5 places: Now · Plan · Inbox · Life · More
                 clockNowMs = System::currentTimeMillis, todaySummary = com.vaultflow.shared.ui.rememberTodaySummary(state, System::currentTimeMillis) { life }, // home bento: greeting, timeline, health
                 onIntent = { uiIntent -> intentHandler.handle(uiIntent) },

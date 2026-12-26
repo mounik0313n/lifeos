@@ -65,6 +65,13 @@ fun LifeTab(model: LifeScreenModel?, message: String?, actions: LifeActions, mod
     val c = Vf.colors
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         var log by remember { mutableStateOf("") }
+        val go = LocalVfNavigate.current
+        // Phone Life landing (visual revamp 2026-12-26): the bento first; Desk shows the bento on its Life hub page instead.
+        val bento = model?.bento?.takeIf { Vf.compact }
+        if (bento != null) {
+            LifeBentoView(bento, workId = PHONE_DASH_ID)
+            Gap(VfSpace.l)
+        }
         VfTextField(
             value = log, onValueChange = { log = it }, placeholder = "took my BP tablet · gym 45 min · Kotlin chadivanu 30 min · lunch 2 roti dal",
             label = "Quick log", onSubmit = { if (log.isNotBlank()) { actions.quickLog(log); log = "" } },
@@ -74,9 +81,10 @@ fun LifeTab(model: LifeScreenModel?, message: String?, actions: LifeActions, mod
             Text(if (loadError != null) "Couldn't load Life ($loadError). Retrying…" else "Loading…", style = Vf.type.body, color = if (loadError != null) c.warning else c.textMuted)
             return@Column
         }
-        Gap(VfSpace.l)
-        val go = LocalVfNavigate.current
-        AreaGrid(model.rows, Period.DAY) { area -> if (area == com.vaultflow.shared.life.LifeAreas.HEALTH) go(com.vaultflow.shared.health.HEALTH_DESTINATION_ID) }
+        if (bento == null) {
+            Gap(VfSpace.l)
+            AreaGrid(model.rows, Period.DAY) { area -> if (area == com.vaultflow.shared.life.LifeAreas.HEALTH) go(com.vaultflow.shared.health.HEALTH_DESTINATION_ID) }
+        }
         Gap(VfSpace.s)
         if (model.dueDoses.isNotEmpty()) {
             SectionHeader("Doses to mark", count = model.dueDoses.size)

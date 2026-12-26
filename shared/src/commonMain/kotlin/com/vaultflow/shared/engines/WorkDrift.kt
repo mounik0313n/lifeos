@@ -75,9 +75,15 @@ object DriftRule {
         lastNudgeAtMs: Long?,
         config: DriftConfig,
         bucketMs: Long,
+        /**
+         * Work-plan-sync (owner decision 2026-12-26): learned, block-aware off-plan check (returns the app key) used
+         * instead of the fixed [DistractionClassifier] lists. With it, any task block counts (no project needed).
+         */
+        classify: ((WorkActivity) -> String?)? = null,
     ): DriftDecision {
         if (block == null) return DriftDecision(false, REASON_NO_BLOCK, nudgesUsedToday = nudgesUsedToday)
-        if (block.projectId == null && !focusActiveOnBlock) {
+        val needsProject = if (classify != null) block.itemId == null else block.projectId == null
+        if (needsProject && !focusActiveOnBlock) {
             return DriftDecision(false, REASON_NO_PROJECT, nudgesUsedToday = nudgesUsedToday, block = block)
         }
         if (isQuietHours(nowMs, config)) return DriftDecision(false, REASON_QUIET, nudgesUsedToday = nudgesUsedToday, block = block)
@@ -87,7 +93,7 @@ object DriftRule {
         val windowStart = maxOf(block.startAtMs, nowMs - config.windowMin * 60_000L, lastNudgeAtMs ?: Long.MIN_VALUE)
         val byKey = mutableMapOf<String, Int>()
         for (a in activities) {
-            val key = DistractionClassifier.match(a, config) ?: continue
+            val key = (if (classify != null) classify(a) else DistractionClassifier.match(a, config)) ?: continue
             if (key in mutedKeys) continue
             // Not clipped at `now`: a sample taken at t stands for the interval it closes.
             val overlapMs = (a.bucketStartMs + bucketMs) - maxOf(a.bucketStartMs, windowStart)
@@ -140,6 +146,13 @@ class DriftNudgeEngine(
     private val database: VaultFlowDatabase,
     private val clockNowMs: () -> Long,
 ) {
+    /** Work-plan-sync: learned off-plan check ([WorkAlignmentService]); null = the legacy fixed lists. */
+    private var classifier: DriftClassifier? = null
+
+    constructor(database: VaultFlowDatabase, clockNowMs: () -> Long, classifier: DriftClassifier?) : this(database, clockNowMs) {
+        this.classifier = classifier
+    }
+
     private val queries = database.vaultFlowQueries
     private val work = database.workQueries
     private val reader = WorkSignalReader(database)
@@ -186,6 +199,7 @@ class DriftNudgeEngine(
             lastNudgeAtMs = work.selectLastNudge().executeAsOneOrNull()?.at,
             config = config.copy(maxNudgesPerDay = Int.MAX_VALUE, quietStartMin = 0, quietEndMin = 0),
             bucketMs = bucketMs,
+            classify = classifyFor(block),
         )
     }
 
@@ -210,6 +224,7 @@ class DriftNudgeEngine(
             lastNudgeAtMs = work.selectLastNudge().executeAsOneOrNull()?.at,
             config = config,
             bucketMs = bucketMs,
+            classify = classifyFor(block),
         )
         if (decision.shouldNudge) {
             work.insertNudge(
@@ -223,6 +238,12 @@ class DriftNudgeEngine(
             return decision.copy(nudgesUsedToday = decision.nudgesUsedToday + 1)
         }
         return decision
+    }
+
+    private fun classifyFor(block: CurrentBlock?): ((WorkActivity) -> String?)? {
+        val c = classifier ?: return null
+        val b = block ?: return null
+        return { a -> c.offPlanKey(a, b) }
     }
 
     companion object {

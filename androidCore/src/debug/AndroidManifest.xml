@@ -63,6 +63,17 @@
             </intent-filter>
         </receiver>
 
+        <!-- Sleep tracking harness hook (debug only, DUMP-protected; logs numbers only, never content). -->
+        <receiver
+            android:name=".DebugSleepReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="com.vaultflow.core.debug.SLEEP_ESTIMATE" />
+                <action android:name="com.vaultflow.core.debug.SLEEP_DUMP" />
+            </intent-filter>
+        </receiver>
+
         <!-- Widget render check (debug only, DUMP-protected; logs field names and counts, never content). -->
         <receiver
             android:name=".DebugWidgetReceiver"

@@ -38,7 +38,6 @@ import com.vaultflow.shared.ui.PHONE_HUB_MORE_ID
 import com.vaultflow.shared.ui.PHONE_LIFE_ID
 import com.vaultflow.shared.ui.PhoneNav
 import com.vaultflow.shared.ui.SKILLS_DESTINATION_ID
-import com.vaultflow.shared.ui.skillsDestination
 import com.vaultflow.desk.mcp.DESK_MCP_ID
 import com.vaultflow.shared.ui.onboarding.OnboardingScreen
 import com.vaultflow.shared.ui.onboarding.OnboardingStep
@@ -146,6 +145,8 @@ internal object UiSelfTest {
         Shot("night", VaultFlowTab.NIGHT),
         Shot("health", VaultFlowTab.HEALTH),
         Shot("work", VaultFlowTab.NOW, extraId = DESK_WORK_ID),
+        Shot("work-1024", VaultFlowTab.NOW, extraId = DESK_WORK_ID, w = 1024, h = 640), // work-plan-sync: narrow Desk
+        Shot("work-1920", VaultFlowTab.NOW, extraId = DESK_WORK_ID, w = 1920, h = 1080),
         Shot("settings", VaultFlowTab.NOW, extraId = "settings"),
         Shot("scripts", VaultFlowTab.NOW, extraId = DESK_SCRIPTS_ID),
         Shot("sync", VaultFlowTab.NOW, extraId = DESK_SYNC_ID),
@@ -159,8 +160,16 @@ internal object UiSelfTest {
         Shot("life-hub", VaultFlowTab.NOW, extraId = DESK_HUB_LIFE_ID), // short sidebar: Life hub
         Shot("more-hub", VaultFlowTab.NOW, extraId = DESK_HUB_MORE_ID), // short sidebar: More hub
         Shot("life", VaultFlowTab.NOW, extraId = DESK_LIFE_ID), // Life hub → Life (areas + coach; no DB here = its empty state)
-        Shot("skills", VaultFlowTab.NOW, extraId = SKILLS_DESTINATION_ID), // Life hub → Skills (no DB here)
+        Shot("skills", VaultFlowTab.NOW, extraId = SKILLS_DESTINATION_ID), // Life hub → Skills (synthetic inputs, real engine)
+        Shot("skills-empty", VaultFlowTab.NOW, extraId = SkillsUiPreview.EMPTY_ID), // fresh profile: how skills appear
+        Shot("skills-1920", VaultFlowTab.NOW, extraId = SKILLS_DESTINATION_ID, w = 1920, h = 1080),
+        Shot("skills-1024", VaultFlowTab.NOW, extraId = SKILLS_DESTINATION_ID, w = 1024, h = 640),
         Shot("mcp", VaultFlowTab.NOW, extraId = DESK_MCP_ID), // More hub → Local MCP
+        // Owner rules + Activity log (2026-12-26): synthetic states, real formatter.
+        Shot("rules", VaultFlowTab.NOW, extraId = DESK_RULES_ID),
+        Shot("rules-builder", VaultFlowTab.NOW, extraId = RulesActivityPreview.RULES_BUILDER_ID),
+        Shot("activity", VaultFlowTab.NOW, extraId = com.vaultflow.shared.ui.ACTIVITY_DESTINATION_ID),
+        Shot("activity-1024", VaultFlowTab.NOW, extraId = com.vaultflow.shared.ui.ACTIVITY_DESTINATION_ID, w = 1024, h = 640),
         // P0-6 first-run setup: 4 steps, Desk size + phone size, English + Telugu + Hindi.
         Shot("onboarding-welcome", VaultFlowTab.NOW, onboarding = OnboardingStep.WELCOME),
         Shot("onboarding-day", VaultFlowTab.NOW, onboarding = OnboardingStep.DAY),
@@ -202,7 +211,9 @@ internal object UiSelfTest {
         val deskScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob())
         val mcpDir = java.nio.file.Files.createTempDirectory("vf-ui-mcp").toFile().also { it.deleteOnExit() }
         val deskExtras = previewExtras(deskScope, mcpDir)
-        for (shot in shots.filter { onlySet == null || onlySet.any { o -> it.name == o || (o.endsWith("*") && it.name.startsWith(o.dropLast(1))) } }) {
+        // --only takes one name, a prefix ending in *, or a comma list of those (e.g. "goals,life-hub,vault").
+        fun picked(name: String): Boolean = onlySet == null || onlySet.any { o -> name == o || (o.endsWith("*") && name.startsWith(o.dropLast(1))) }
+        for (shot in shots.filter { picked(it.name) }) {
             for (mode in listOf(ThemeMode.LIGHT, ThemeMode.DARK)) {
                 val label = "${shot.name}-${mode.name.lowercase()}"
                 val result = runCatching {
@@ -245,10 +256,11 @@ internal object UiSelfTest {
         }
         // Phone-size renders of the SAME shared UI with the phone's 5-place layout (PhoneNav), 412×915 dp at 2×.
         val phoneOut = out?.let { File(it.parentFile, "phone").also { d -> d.mkdirs() } }
+        failures += vaultGateShots(only, out, phoneOut) // laptop-bugfixes: "Opening your data…" / "Couldn't open your data · Retry"
         failures += phoneLayoutChecks()
         val previewScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob())
         val phoneExtras = phoneExtras(previewScope)
-        for (shot in phoneShots.filter { onlySet == null || "phone" in onlySet || it.name in onlySet }) {
+        for (shot in phoneShots.filter { onlySet == null || "phone" in onlySet || picked(it.name) }) {
             for (mode in listOf(ThemeMode.DARK, ThemeMode.LIGHT)) {
                 if (mode == ThemeMode.LIGHT && shot.name !in PHONE_LIGHT) continue
                 val label = "${shot.name}-${mode.name.lowercase()}"
@@ -278,7 +290,7 @@ internal object UiSelfTest {
         }
         previewScope.cancel()
         // Telugu / Devanagari rendering on Desk (system font fallback, e.g. Nirmala UI on Windows).
-        for (lang in listOf("lang-te", "lang-hi").filter { onlySet == null || it in onlySet }) {
+        for (lang in listOf("lang-te", "lang-hi").filter { picked(it) }) {
             val result = runCatching {
                 val state = SyntheticUi.lang(lang, SyntheticUi.state(VaultFlowTab.NOW))
                 renderPng(WIDTH, HEIGHT) {
@@ -303,10 +315,10 @@ internal object UiSelfTest {
     }
 
     /** Desk extras with synthetic content (the live app wires the real controller in [DeskApp]). */
-    private fun previewExtras(scope: kotlinx.coroutines.CoroutineScope, mcpDir: File): List<ExtraDestination> = previewScreens(scope, mcpDir).let { it + DeskNav.hubs(it.map { d -> d.nav.id }.toSet() + DeskNav.alwaysPresent) }
+    private fun previewExtras(scope: kotlinx.coroutines.CoroutineScope, mcpDir: File): List<ExtraDestination> = previewScreens(scope, mcpDir).let { it + DeskNav.hubs(it.map { d -> d.nav.id }.toSet() + DeskNav.alwaysPresent) { com.vaultflow.shared.ui.LifeBentoView(LifeUiPreview.bento(), workId = DESK_WORK_ID) } }
 
     private fun previewScreens(scope: kotlinx.coroutines.CoroutineScope, mcpDir: File): List<ExtraDestination> = listOf(
-        workDestination { WorkScreen(SyntheticWork.state(SyntheticUi.NOW_MS), SyntheticUi.NOW_MS, onMute = {}, onUnmute = {}, onReload = {}) },
+        workDestination { WorkScreen(SyntheticWork.state(SyntheticUi.NOW_MS), SyntheticUi.NOW_MS, onMute = {}, onUnmute = {}, onReload = {}, initialOpenKey = SyntheticWork.openKey(SyntheticUi.NOW_MS)) },
         scriptsDestination {
             ScriptsScreen(
                 scripts = listOf(
@@ -321,15 +333,24 @@ internal object UiSelfTest {
         LifeUiPreview.destination(LifeUiPreview.DESK_DASH_ID, "Desk"),
         healthPreview(),
         healthWeekPreview(),
-        // Life renders a synthetic model; Skills has no DB here (its empty state, as on a fresh profile).
+        // Life renders a synthetic model; Skills = the real engine over synthetic inputs (+ its empty state).
         LifeUiPreview.lifeDestination(DESK_LIFE_ID, "Desk"),
-        skillsDestination(com.vaultflow.shared.ui.SkillsController(scope, { kotlinx.coroutines.awaitCancellation() }, { SyntheticUi.NOW_MS })),
+    ) + SkillsUiPreview.destinations(SyntheticUi.NOW_MS) + listOf(
         com.vaultflow.desk.mcp.mcpDestination { com.vaultflow.desk.mcp.McpPanel(mcpDir) },
+        RulesActivityPreview.rules(DESK_RULES_ID, DESK_AFFINITY),
+        RulesActivityPreview.rules(RulesActivityPreview.RULES_BUILDER_ID, DESK_AFFINITY, builder = true),
+        RulesActivityPreview.activity(DESK_AFFINITY),
     )
 
     private val healthState by lazy { SyntheticHealth.state(SyntheticUi.NOW_MS) }
 
     private fun healthPreview(): ExtraDestination = healthDestination { HealthScreen(healthState, onAction = {}) }
+
+    private const val HEALTH_SLEEP_ALLOW_ID = "my-health-sleep-allow"
+
+    /** Health screen on a phone without usage access yet (sleep card asks for it). */
+    private fun healthSleepAllowPreview(): ExtraDestination = healthDestination { HealthScreen(SyntheticHealth.needsAccess(healthState), onAction = {}) }
+        .let { it.copy(nav = it.nav.copy(id = HEALTH_SLEEP_ALLOW_ID)) }
 
     private const val HEALTH_WEEK_ID = "my-health-week"
 
@@ -361,7 +382,7 @@ internal object UiSelfTest {
     const val PHONE_W = 412
     const val PHONE_H = 915
     const val PHONE_SCALE = 2
-    private val PHONE_LIGHT = setOf("now", "now-360", "now-full", "plan", "inbox", "task-edit", "ask", "life-week", "more")
+    private val PHONE_LIGHT = setOf("now", "now-360", "now-full", "plan", "inbox", "task-edit", "ask", "life-week", "more", "life-skills", "life-skills-empty", "work", "goals", "life-areas", "vault", "settings", "my-health", "night", "rules", "rules-builder", "activity")
     private val phoneShots = listOf(
         Shot("now", VaultFlowTab.NOW),
         Shot("now-guide", VaultFlowTab.NOW, guide = true), // Guide card: Start + 2 secondary + "⋯"
@@ -372,13 +393,20 @@ internal object UiSelfTest {
         Shot("life-areas", VaultFlowTab.NOW, extraId = PHONE_LIFE_ID), // Life · Areas
         Shot("life-week", VaultFlowTab.NOW, extraId = PHONE_DASH_ID), // Life · 7 days (Dashboard)
         Shot("my-health", VaultFlowTab.NOW, extraId = HEALTH_DESTINATION_ID), // Life · Health
-        Shot("life-skills", VaultFlowTab.NOW, extraId = SKILLS_DESTINATION_ID), // Life · Skills
+        Shot("life-skills", VaultFlowTab.NOW, extraId = SKILLS_DESTINATION_ID), // Life · Skills (real engine, synthetic inputs)
+        Shot("life-skills-empty", VaultFlowTab.NOW, extraId = SkillsUiPreview.EMPTY_ID), // Life · Skills on a fresh profile
+        Shot("life-skills-320-font13", VaultFlowTab.NOW, extraId = SKILLS_DESTINATION_ID, fontScale = 1.3f, w = 320, h = 720),
+        Shot("my-health-sleep-allow", VaultFlowTab.NOW, extraId = HEALTH_SLEEP_ALLOW_ID), // Life · Health, sleep card asks for usage access
+        Shot("my-health-320-font13", VaultFlowTab.NOW, extraId = HEALTH_DESTINATION_ID, fontScale = 1.3f, w = 320, h = 720), // sleep card at its smallest
         Shot("more", VaultFlowTab.NOW, extraId = PHONE_HUB_MORE_ID), // More: Today · Search vault · Ask · Settings · System
+        Shot("work", VaultFlowTab.NOW, extraId = com.vaultflow.shared.ui.WORK_SYNC_PHONE_ID), // More → Work (laptop vs plan, via sync)
         Shot("today", VaultFlowTab.TODAY, guide = true), // More → Today
         Shot("vault", VaultFlowTab.VAULT), // More → Search vault (clarify questions moved to Inbox)
         Shot("ask", VaultFlowTab.ASK), // More → Ask (approvals link to Inbox)
         Shot("settings", VaultFlowTab.NOW, extraId = "settings"), // More → Settings
         Shot("system", VaultFlowTab.HEALTH, banners = true), // More → System (shows every banner)
+        Shot("night", VaultFlowTab.NIGHT), // More → Night: day review + today's draft (night-day-review)
+        Shot("night-320-font13", VaultFlowTab.NIGHT, fontScale = 1.3f, w = 320, h = 720),
         Shot("banners", VaultFlowTab.NOW, banners = true), // one banner (most severe) + "+2 more"
         Shot("now-font13", VaultFlowTab.NOW, guide = true, fontScale = 1.3f),
         Shot("inbox-font13", VaultFlowTab.INBOX, fontScale = 1.3f),
@@ -398,6 +426,12 @@ internal object UiSelfTest {
         Shot("now-full", VaultFlowTab.NOW, h = 2200),
         Shot("now-320-font13-full", VaultFlowTab.NOW, fontScale = 1.3f, w = 320, h = 2600),
         Shot("now-empty", VaultFlowTab.NOW, empty = true, h = 1600),
+        // Owner rules + Activity log (2026-12-26): More → Rules / Activity.
+        Shot("rules", VaultFlowTab.NOW, extraId = com.vaultflow.shared.ui.RULES_DESTINATION_ID),
+        Shot("rules-builder", VaultFlowTab.NOW, extraId = RulesActivityPreview.RULES_BUILDER_ID),
+        Shot("activity", VaultFlowTab.NOW, extraId = com.vaultflow.shared.ui.ACTIVITY_DESTINATION_ID),
+        Shot("activity-320-font13", VaultFlowTab.NOW, extraId = com.vaultflow.shared.ui.ACTIVITY_DESTINATION_ID, fontScale = 1.3f, w = 320, h = 720),
+        Shot("lang-te-rules", VaultFlowTab.NOW, extraId = com.vaultflow.shared.ui.RULES_DESTINATION_ID),
     )
 
     /** Pure phone layout checks: 5 places, every old destination reachable within 2 taps, nothing in two places. */
@@ -412,16 +446,51 @@ internal object UiSelfTest {
 
     /** Phone extras: the Life tabs (synthetic Dashboard + Health; Areas / Skills with no DB). */
     private fun phoneExtras(scope: kotlinx.coroutines.CoroutineScope): List<ExtraDestination> {
-        val skills = com.vaultflow.shared.ui.SkillsController(scope, { kotlinx.coroutines.awaitCancellation() }, { SyntheticUi.NOW_MS })
         return listOf(
             LifeUiPreview.destination(PHONE_DASH_ID, null),
             LifeUiPreview.lifeDestination(PHONE_LIFE_ID, null),
             healthPreview(),
-            skillsDestination(skills, group = null),
-        )
+            // work-plan-sync: More → Work with synthetic synced laptop data.
+            ExtraDestination(NavItem(com.vaultflow.shared.ui.WORK_SYNC_PHONE_ID, "Work", com.vaultflow.shared.ui.theme.VfIcons.Activity), "Work", "Laptop time next to today's plan") {
+                com.vaultflow.shared.ui.WorkSyncScreen(SyntheticWork.alignment(SyntheticUi.NOW_MS), SyntheticUi.NOW_MS, onLabel = { _, _, _ -> })
+            },
+            healthSleepAllowPreview(),
+            RulesActivityPreview.rules(com.vaultflow.shared.ui.RULES_DESTINATION_ID, com.vaultflow.shared.rules.RuleDevices.PHONE, group = null),
+            RulesActivityPreview.rules(RulesActivityPreview.RULES_BUILDER_ID, com.vaultflow.shared.rules.RuleDevices.PHONE, builder = true, group = null),
+            RulesActivityPreview.activity(com.vaultflow.shared.rules.RuleDevices.PHONE, group = null),
+        ) + SkillsUiPreview.destinations(SyntheticUi.NOW_MS, group = null)
     }
 
     /** Renders [content] for ~1 s of frames (animations settle) and returns PNG bytes. */
+    /** The vault gate through the real VaultFlowApp (Desk + phone, dark + light): `--only vault-*`. */
+    private fun vaultGateShots(only: String?, out: File?, phoneOut: File?): Int {
+        var failures = 0
+        val base = SyntheticUi.state(VaultFlowTab.NOW)
+        val gates = listOf(
+            "vault-failed" to base.copy(dbReady = false, vaultError = "IllegalStateException"),
+            "vault-opening" to base.copy(dbReady = false, vaultOpening = true),
+        )
+        for ((name, state) in gates) for (phone in listOf(false, true)) for (mode in listOf(ThemeMode.DARK, ThemeMode.LIGHT)) {
+            val shotName = if (phone) "phone-$name" else name
+            if (only != null && only != shotName && !(only.endsWith("*") && (shotName.startsWith(only.dropLast(1)) || name.startsWith(only.dropLast(1))))) continue
+            val label = "$shotName-${mode.name.lowercase()}"
+            val result = runCatching {
+                if (phone) renderPng(PHONE_W * PHONE_SCALE, PHONE_H * PHONE_SCALE, PHONE_SCALE.toFloat()) {
+                    VaultFlowApp(state = state, onIntent = {}, themeMode = mode, clockNowMs = { SyntheticUi.NOW_MS }, bottomNav = PhoneNav.layout)
+                } else renderPng(WIDTH, HEIGHT) {
+                    VaultFlowApp(state = state, onIntent = {}, themeMode = mode, clockNowMs = { SyntheticUi.NOW_MS }, sidebar = DeskNav.layout)
+                }
+            }
+            val png = result.getOrNull()
+            val ok = png != null && distinctColours(png) >= 2
+            if (!ok) failures++
+            val dir = if (phone) phoneOut else out
+            if (png != null && dir != null) File(dir, "$label.png").writeBytes(png)
+            println("UI_SELFTEST $label=${if (ok) "PASS" else "FAIL"}${result.exceptionOrNull()?.let { " error=${it::class.simpleName}" } ?: ""}")
+        }
+        return failures
+    }
+
     fun renderPng(width: Int, height: Int, density: Float = 1f, fontScale: Float = 1f, content: @Composable () -> Unit): ByteArray {
         val scene = ImageComposeScene(width, height, Density(density, fontScale), content = content)
         try {
@@ -584,10 +653,13 @@ internal object SyntheticUi {
     )
 
     private val goals = GoalsUiState(
+        // Progress comes from the REAL engine over 14 synthetic days (sleep / focus / tasks), as the live app does.
         goals = listOf(
-            GoalUiModel("g1", "Ship the Saathi beta", "work", "beta users", "25", "Q1 2027", false),
-            GoalUiModel("g2", "Finish the kitchen", "home", "", "", "Q1 2027", false),
-            GoalUiModel("g3", "Run a half marathon", "health", "km per week", "30", "2027", false),
+            synthGoal("g4", "Sleep 7 hours", "health", "", "", "", 0, 0),
+            synthGoal("g1", "Ship the Saathi beta", "work", "beta users", "25", "Q1 2027", 6, 10),
+            synthGoal("g5", "Deep work 2h a day", "work", "", "", "", 0, 0),
+            synthGoal("g2", "Finish the kitchen", "home", "", "", "Q1 2027", 0, 2),
+            synthGoal("g3", "Run a half marathon", "health", "km per week", "30", "2027", 9, 9),
         ),
         projects = projects + ProjectUiModel("p4", "Learn Kannada basics", null, "learning", false, null, 3, doneTasks = 1),
         habits = listOf(
@@ -597,6 +669,10 @@ internal object SyntheticUi {
             HabitUiModel("h3", "Weekly review", "sun", "", 30, false, false, false, 7, week = synthWeek(setOf(6), emptySet())),
         ),
     )
+
+    private fun synthGoal(id: String, title: String, area: String, metric: String, target: String, period: String, done: Int, total: Int) =
+        GoalUiModel(id, title, area, metric, target, period, false, com.vaultflow.shared.goals.GoalProgressEngine.compute(
+            com.vaultflow.shared.goals.GoalInput(title, area, metric, target, period, done, total), LifeUiPreview.goalDays()))
 
     private fun vaultRow(i: ItemUiModel, reasons: List<String>, project: String? = null, trusted: Boolean = true, via: String? = null) =
         VaultResultUiModel(i, i.area, project, reasons, via, trusted)
@@ -627,6 +703,34 @@ internal object SyntheticUi {
     )
 
     private val night = NightUiState(
+        // Day review (night-day-review): yesterday's numbers, 7-day bars, what slipped, today's draft.
+        review = com.vaultflow.shared.ui.DayReviewUiModel(
+            day = "2026-12-24", completionPct = 62, tasksPlanned = 8, tasksDone = 5, unplannedDone = 1,
+            focusMin = 127, workMin = 310, habitsDue = 4, habitsDone = 3, sleepMin = 430, alignmentPct = 71,
+            energyAvg10 = 34, blocksSkipped = 1, blocksMoved = 2, carried = 2, capacityNext = 6,
+            slipped = listOf(
+                com.vaultflow.shared.ui.SlippedUiModel("s1", "Book train tickets", "skipped", listOf("USER")),
+                com.vaultflow.shared.ui.SlippedUiModel("s2", "Draft the quarterly review", "started", listOf("USER")),
+                com.vaultflow.shared.ui.SlippedUiModel("s3", "Renew library card", "overdue", listOf("USER")),
+            ),
+        ),
+        reviewWeek = listOf(
+            com.vaultflow.shared.ui.ReviewDayBar("2026-12-18", 80), com.vaultflow.shared.ui.ReviewDayBar("2026-12-19", 57),
+            com.vaultflow.shared.ui.ReviewDayBar("2026-12-20", null), com.vaultflow.shared.ui.ReviewDayBar("2026-12-21", 75),
+            com.vaultflow.shared.ui.ReviewDayBar("2026-12-22", 100), com.vaultflow.shared.ui.ReviewDayBar("2026-12-23", 44),
+            com.vaultflow.shared.ui.ReviewDayBar("2026-12-24", 62),
+        ),
+        tomorrow = com.vaultflow.shared.ui.TomorrowDraftUiModel(
+            draftId = "nightdraft:2026-12-25", day = "2026-12-25", status = "draft", tasks = 6, carriedIn = 2, leftForLater = 3,
+            blocks = listOf(
+                com.vaultflow.shared.ui.TomorrowBlockUiModel("Book train tickets", at(9, 30, 25), at(10, 0, 25), "task", carried = true),
+                com.vaultflow.shared.ui.TomorrowBlockUiModel("Draft the quarterly review", at(10, 0, 25), at(11, 30, 25), "task", carried = true),
+                com.vaultflow.shared.ui.TomorrowBlockUiModel("Fix flaky sync test", at(11, 45, 25), at(12, 45, 25), "task", carried = false),
+                com.vaultflow.shared.ui.TomorrowBlockUiModel("Walk", at(13, 15, 25), at(13, 35, 25), "habit", carried = false),
+                com.vaultflow.shared.ui.TomorrowBlockUiModel("Reply to design notes", at(15, 0, 25), at(15, 30, 25), "task", carried = false),
+                com.vaultflow.shared.ui.TomorrowBlockUiModel("Plan next sprint", at(16, 0, 25), at(17, 0, 25), "task", carried = false),
+            ),
+        ),
         available = true,
         lastRun = NightRunView(
             "n42", "2026-12-25", "auto", "done", at(1, 2), at(1, 14),

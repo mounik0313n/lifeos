@@ -220,13 +220,15 @@ fun VaultFlowApp(
      val baseType = com.vaultflow.shared.ui.theme.LocalVfType.current
      val langType = if (lang == UiLang.EN) baseType else baseType.copy(overline = baseType.overline.copy(letterSpacing = 0.sp, fontSize = 12.sp, lineHeight = 16.sp))
      CompositionLocalProvider(LocalUiLang provides lang, com.vaultflow.shared.ui.theme.LocalVfType provides langType, LocalOpenTaskRequest provides OpenTaskRequest(state.openTaskId, state.openTaskNonce)) {
+      val gate = vaultGate(state) // laptop-bugfixes: never an empty vault / setup while the data is not open
+      if (gate != null) VaultGateScreen(gate) { onIntent(VaultFlowIntent.RetryVaultOpen) } else
       if (onboardingState?.visible == true) com.vaultflow.shared.ui.onboarding.OnboardingScreen(onboardingState, onboarding) else
       BoxWithConstraints(Modifier.fillMaxSize()) {
       val compact = maxWidth < COMPACT_MAX_WIDTH
       androidx.compose.runtime.SideEffect { deskShell = !compact }
       val phoneNav = bottomNav?.takeIf { compact }
-      // Phone: Night only where its capability is wired (Desk); System only where Guardian runs (navItems).
-      val baseItems = navItems(state, lang).filter { phoneNav == null || it.id != VaultFlowTab.NIGHT.name || state.night.available } +
+      // Day review (night-day-review): Night (review + tomorrow) shows on every device; only the overnight run is Desk-only.
+      val baseItems = navItems(state, lang) +
           extras.filter { it.nav.id != SETTINGS_ID && Labs.visible(it.nav.id, labsOn) }.map { it.nav }
       val presentIds = baseItems.map { it.id } + SETTINGS_ID
       val present = presentIds.toSet()
@@ -457,7 +459,7 @@ private fun tabSubtitle(state: VaultFlowUiState, nowMs: Long?, lang: UiLang): St
     VaultFlowTab.ASK -> S.SUB_ASK.of(lang)
     VaultFlowTab.GOALS -> "${state.goals.goals.count { !it.archived }} goals · ${state.goals.habits.count { !it.archived }} habits"
     VaultFlowTab.VAULT -> "Everything you've captured, searchable on this device"
-    VaultFlowTab.NIGHT -> "Overnight prep, morning briefing, backups and what Saathi remembers"
+    VaultFlowTab.NIGHT -> S.MORE_NIGHT_CAP.of(lang) // Day review (night-day-review)
     VaultFlowTab.HEALTH -> if (state.guardian.safeMode) "Safe mode · core features only until repaired" else "Checks, problems and repairs"
     VaultFlowTab.TODAY -> (nowMs?.let { HumanFormat.longDate(it, lang) + " · " } ?: "") + S.SUB_TODAY.of(lang)
 }
@@ -472,9 +474,17 @@ internal fun localizedExtra(e: ExtraDestination, lang: UiLang): ExtraDestination
         "Life" -> S.NAV_LIFE
         "More" -> S.NAV_MORE
         "Settings" -> S.NAV_SETTINGS
+        "Rules" -> S.NAV_RULES // owner rules (2026-12-26)
+        "Activity" -> S.NAV_ACTIVITY // activity log (2026-12-26)
         else -> return e
     }
-    return e.copy(nav = e.nav.copy(label = key.of(lang)), title = if (e.title == e.nav.label) key.of(lang) else e.title)
+    // Owner rules / Activity (2026-12-26): their subtitles are translated too.
+    val sub = when (key) {
+        S.NAV_RULES -> S.RULE_SUB.of(lang)
+        S.NAV_ACTIVITY -> S.ACT_SUB.of(lang)
+        else -> e.subtitle
+    }
+    return e.copy(nav = e.nav.copy(label = key.of(lang)), title = if (e.title == e.nav.label) key.of(lang) else e.title, subtitle = sub)
 }
 
 internal fun humanize(code: String): String = code.replace('_', ' ').replace('-', ' ').trim().replaceFirstChar { it.uppercase() }
@@ -576,24 +586,23 @@ private fun ShellBanner(slot: BannerSlot, state: VaultFlowUiState, onIntent: (Va
     }
 }
 
-/** Phone More page: one short list; every row opens its destination (Today, Search vault, Ask, Settings, System, …). */
+/** Phone More page (visual revamp 2026-12-26): a 2-column grid of tiles, each with a one-line description. */
 @Composable
 private fun MorePage(layout: BottomNavLayout, ids: List<String>, items: List<NavItem>, lang: UiLang, navigate: (String) -> Unit, captions: Map<String, String?> = emptyMap()) {
-    val c = com.vaultflow.shared.ui.theme.Vf.colors
     Column(
-        Modifier.fillMaxWidth().verticalScroll(androidx.compose.foundation.rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(VfSpace.s),
+        Modifier.fillMaxWidth().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(bottom = VfSpace.xxl),
     ) {
-        for (id in ids) {
+        com.vaultflow.shared.ui.kit.TileGrid(ids, columns = 2) { id, m ->
             val row = layout.moreRows.firstOrNull { it.id == id }
             val item = items.firstOrNull { it.id == id }
-            com.vaultflow.shared.ui.kit.ListRow(
+            com.vaultflow.shared.ui.kit.HubTile(
                 title = row?.label?.of(lang) ?: item?.label ?: id,
-                // Every row gets a one-line description (screens audit 2026-12-26): configured caption, else the screen's subtitle.
-                subtitle = row?.caption?.of(lang) ?: captions[id],
-                leading = { androidx.compose.material3.Icon(item?.icon ?: VfIcons.Command, contentDescription = null, tint = c.textMuted, modifier = Modifier.size(VfSize.iconL)) },
-                trailing = { androidx.compose.material3.Icon(VfIcons.ChevronRight, contentDescription = null, tint = c.textFaint, modifier = Modifier.size(VfSize.iconL)) },
+                // Every tile gets a one-line description (screens audit 2026-12-26): configured caption, else the screen's subtitle.
+                caption = row?.caption?.of(lang) ?: captions[id],
+                icon = item?.icon ?: VfIcons.Command,
                 onClick = { navigate(id) },
+                modifier = m,
+                badge = item?.count,
             )
         }
     }

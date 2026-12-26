@@ -11,6 +11,8 @@ import com.vaultflow.shared.connectors.Connector
 import com.vaultflow.shared.connectors.ConnectorIds
 import com.vaultflow.shared.connectors.ConnectorService
 import com.vaultflow.shared.connectors.ConnectorState
+import com.vaultflow.shared.sleep.SleepService
+import com.vaultflow.shared.sleep.SleepTracker
 import com.vaultflow.shared.store.DayPlanService
 import com.vaultflow.shared.ui.ConnectorRowUi
 import com.vaultflow.shared.ui.ConnectorsUiState
@@ -34,6 +36,7 @@ class ConnectorHub(private val app: VaultFlowApplication, private val scope: Cor
     private val all: List<Connector> = listOf(calendar, health, usage, calls)
     private val prefs = app.getSharedPreferences("vaultflow_connectors", Context.MODE_PRIVATE)
     private val service = CompletableDeferred<ConnectorService>()
+    private val sleep = CompletableDeferred<SleepTracker>() // sleep from screen-off time (docs/plans/sleep-inactivity.md)
     private var observerJob: Job? = null
 
     fun start() {
@@ -46,6 +49,7 @@ class ConnectorHub(private val app: VaultFlowApplication, private val scope: Cor
                     recordPayments = false, // Money removed (owner decision 2026-12-26)
                 ),
             )
+            sleep.complete(SleepTracker(SleepService(ready.database, ready.eventStore) { System.currentTimeMillis() }, AndroidSleepSensor(app, usage, health)) { System.currentTimeMillis() })
             ConnectorWorker.schedule(app)
             pull(all.map { it.id })
         }
@@ -68,9 +72,16 @@ class ConnectorHub(private val app: VaultFlowApplication, private val scope: Cor
             out[c.id] = if (r == null) "error" else "recorded=${r.recorded.size} fixed_created=${r.fixedCreated} fixed_removed=${r.fixedRemoved}"
             Log.i(TAG, "PULL ${c.id} ${out[c.id]}")
         }
+        if (ConnectorIds.USAGE in ids && isEnabled(ConnectorIds.USAGE)) out["sleep"] = runSleep() // app start + hourly worker
         refreshUi()
         app.runtime.refreshStateAwait()
         return out
+    }
+
+    /** One automatic sleep pass (idempotent: a night is recorded once). Content-free result for logs / harness. */
+    suspend fun runSleep(nowMs: Long = System.currentTimeMillis()): String {
+        val r = runCatching { sleep.await().run(nowMs) }.getOrNull() ?: return "error"
+        return "recorded=${r.recorded.size} upgraded=${r.upgraded.size} skipped=${r.skipped.values.joinToString("|")}".also { Log.i(TAG, "SLEEP $it") }
     }
 
     suspend fun refreshUi() {

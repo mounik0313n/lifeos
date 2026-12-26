@@ -48,13 +48,42 @@ internal object SyntheticHealth {
         }
         clock = nowMs - 90 * 60_000L
         life.logWorkout("walk", 20)
+        // Tracked sleep through the real SleepService: synthetic screen on/off moments for 6 of the last 7 nights.
+        val sleep = com.vaultflow.shared.sleep.SleepService(db, store) { clock }
+        val today = com.vaultflow.shared.sleep.SleepEstimator.istDay(nowMs)
+        val bedShift = listOf(10, 45, -20, 70, 5, 30, 40)
+        val asleep = listOf(430, 395, 455, 372, 470, 0, 432)
+        for (back in 6 downTo 0) {
+            if (asleep[back] == 0) continue // one night with the phone elsewhere: an empty bar
+            val day = today - back
+            val bed = com.vaultflow.shared.sleep.SleepEstimator.istDayStartMs(day) - 60 * 60_000L + bedShift[back] * 60_000L
+            val wake = bed + asleep[back] * 60_000L + (if (back % 3 == 0) 3 else 0) * 60_000L
+            val ev = mutableListOf(
+                com.vaultflow.shared.sleep.ScreenEvent(bed - 3 * 3_600_000L, com.vaultflow.shared.sleep.ScreenEvent.Kind.UNLOCK),
+                com.vaultflow.shared.sleep.ScreenEvent(bed, com.vaultflow.shared.sleep.ScreenEvent.Kind.OFF),
+                com.vaultflow.shared.sleep.ScreenEvent(wake, com.vaultflow.shared.sleep.ScreenEvent.Kind.UNLOCK),
+                com.vaultflow.shared.sleep.ScreenEvent(wake + 40 * 60_000L, com.vaultflow.shared.sleep.ScreenEvent.Kind.OFF),
+            )
+            if (back % 3 == 0) { // checked the time once
+                ev += com.vaultflow.shared.sleep.ScreenEvent(bed + 3 * 3_600_000L, com.vaultflow.shared.sleep.ScreenEvent.Kind.UNLOCK)
+                ev += com.vaultflow.shared.sleep.ScreenEvent(bed + 3 * 3_600_000L + 3 * 60_000L, com.vaultflow.shared.sleep.ScreenEvent.Kind.OFF)
+            }
+            clock = wake + 2 * 3_600_000L
+            sleep.recordFromDevice(ev, emptyList(), clock - 30 * 3_600_000L, clock)
+        }
         clock = nowMs
         val out = svc.quickLog("sugar 104 fasting")
         val view = svc.view(nowMs)
         // Synthetic Health Connect numbers (selftest only): 30 days of steps / sleep / resting HR.
         val days = view.dash.days.mapIndexed { i, d ->
-            d.copy(steps = 5200L + (i * 1373L) % 6100, sleepMin = 380L + (i * 37L) % 110, restingHr = 60L + i % 5, activeMin = 25L + (i * 11L) % 40)
+            d.copy(steps = 5200L + (i * 1373L) % 6100, sleepMin = d.sleepMin ?: (380L + (i * 37L) % 110), restingHr = 60L + i % 5, activeMin = 25L + (i * 11L) % 40)
         }
-        HealthUiState(view = view.copy(dash = view.dash.copy(days = days, hasSensor = true, stepGoal = 8000, sleepGoalH = 7.5, waterGoal = 8)), message = out.message, undo = out.eventIds)
+        HealthUiState(view = view.copy(dash = view.dash.copy(days = days, hasSensor = true, stepGoal = 8000, sleepGoalH = 7.5, waterGoal = 8), sleep = view.sleep?.copy(tracksHere = true)), message = out.message, undo = out.eventIds)
     }
+
+    /** Phone before usage access is granted: the calm "Allow usage access" card, no nights. */
+    fun needsAccess(state: HealthUiState): HealthUiState = state.copy(
+        view = state.view?.let { v -> v.copy(sleep = v.sleep?.let { s -> s.copy(lastNight = null, bars = s.bars.map { b -> b.copy(asleepMin = null, metGoal = false) }, avgMin = null, nightsMet = 0, nightsTracked = 0, bedtimeSpreadMin = null, needsUsageAccess = true, tracksHere = true) }) },
+        message = null,
+    )
 }

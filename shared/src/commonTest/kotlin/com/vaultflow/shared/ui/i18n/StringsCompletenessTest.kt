@@ -39,7 +39,7 @@ class StringsCompletenessTest {
 
     @Test
     fun theTableCoversTheCoreScreens() {
-        assertTrue(S.entries.size in 90..600, "about 90-600 strings (core screens + patterns), got ${S.entries.size}")
+        assertTrue(S.entries.size in 90..1200, "about 90-1200 strings (core screens + patterns), got ${S.entries.size}")
         val names = S.entries.map { it.name }
         for (prefix in listOf("NAV_", "NOW_", "G_", "PLAN_", "INBOX_", "ASK_", "REM_", "SET_", "OB_", "DAY_", "CAPTURE_", "C_UNDO")) {
             assertTrue(names.any { it.startsWith(prefix) }, "no strings for $prefix")

@@ -9,6 +9,7 @@ import androidx.health.connect.client.records.RestingHeartRateRecord
 import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.request.AggregateRequest
+import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
 import com.vaultflow.shared.connectors.Connector
 import com.vaultflow.shared.connectors.ConnectorIds
@@ -17,6 +18,7 @@ import com.vaultflow.shared.connectors.ConnectorStatus
 import com.vaultflow.shared.connectors.DeviceSignals
 import com.vaultflow.shared.connectors.HealthDailyReader
 import com.vaultflow.shared.connectors.Signal
+import com.vaultflow.shared.sleep.SleepSession
 import java.time.Instant
 
 /**
@@ -65,6 +67,13 @@ class HealthConnectConnector(private val context: Context) : Connector {
             if (steps == null && hr == null && active == null && sleep == null) null
             else DeviceSignals.healthDaily(day, steps, sleep, hr, nowMs, active)
         }
+    }
+
+    /** Sleep sessions (start / end only; no stages, notes or titles) overlapping [fromMs, toMs], for the sleep card. */
+    suspend fun sleepSessions(fromMs: Long, toMs: Long): List<SleepSession> {
+        if (!available() || READ_SLEEP !in granted()) return emptyList()
+        val res = HealthConnectClient.getOrCreate(context).readRecords(ReadRecordsRequest(SleepSessionRecord::class, range(fromMs, toMs)))
+        return res.records.map { SleepSession(it.startTime.toEpochMilli(), it.endTime.toEpochMilli()) }
     }
 
     private fun range(fromMs: Long, toMs: Long) = TimeRangeFilter.between(Instant.ofEpochMilli(fromMs), Instant.ofEpochMilli(toMs))

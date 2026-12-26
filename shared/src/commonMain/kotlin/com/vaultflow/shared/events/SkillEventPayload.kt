@@ -150,3 +150,29 @@ data class SkillPlanStatusPayload(val before: String, val after: String) : Skill
         const val REJECTED = "rejected"
     }
 }
+
+/**
+ * Dynamic skill map (skill-map-dynamic, 2026-12-26): the owner tapped "Hide" on a skill suggested from their own
+ * work. [key] = the lower-case skill key; [name] is kept for display / undo. `inverse()` restores the suggestion.
+ */
+@Serializable
+@SerialName("skill.suggestion.hidden")
+data class SkillSuggestionHiddenPayload(val key: String, val name: String) : SkillPayload {
+    override val typeName: String get() = TYPE_NAME
+    override fun inverse(): UndoablePayload = SkillSuggestionRestoredPayload(key, name)
+
+    companion object {
+        const val TYPE_NAME = "skill.suggestion.hidden"
+    }
+}
+
+@Serializable
+@SerialName("skill.suggestion.restored")
+data class SkillSuggestionRestoredPayload(val key: String, val name: String) : SkillPayload {
+    override val typeName: String get() = TYPE_NAME
+    override fun inverse(): UndoablePayload = SkillSuggestionHiddenPayload(key, name)
+
+    companion object {
+        const val TYPE_NAME = "skill.suggestion.restored"
+    }
+}

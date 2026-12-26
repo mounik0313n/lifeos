@@ -14,13 +14,15 @@ data class SkillEvidence(
     val loggedMinutes: Int = 0,
     val workMinutes: Int = 0,
     val habitMinutes: Int = 0,
+    /** Done tasks naming the skill (estimate or 30 min each; skill-map-dynamic). */
+    val taskMinutes: Int = 0,
     val minutes28d: Int = 0,
     val repos: List<String> = emptyList(),
     val goals: List<String> = emptyList(),
     val habitCheckins: Int = 0,
     val lastPracticeAt: Long? = null,
 ) {
-    val totalMinutes: Int get() = loggedMinutes + workMinutes + habitMinutes
+    val totalMinutes: Int get() = loggedMinutes + workMinutes + habitMinutes + taskMinutes
 }
 
 data class SkillGap(
@@ -36,6 +38,11 @@ data class SkillGap(
 )
 
 data class SkillProgressWeek(val weekStart: String, val minutes: Int)
+
+/** One "next step" (structured so the UI can say it in the owner's language; [SkillEngine.stepText] = English). */
+data class SkillStep(val kind: Kind, val skill: String = "", val a: Int = 0) {
+    enum class Kind { REVIEW_DRAFT, PRACTICE, PRACTICE_STALE, ADD_TARGET_SKILL, ADD_SUGGESTED, SET_TARGET, PLAN_WEEK, FIRST_SKILL, ALL_MET }
+}
 
 /**
  * Deterministic skill-map engine (owner decision 2026-12-26): gap analysis against the owner's target profile,
@@ -62,8 +69,8 @@ object SkillEngine {
     fun key(name: String): String = name.trim().lowercase()
 
     /**
-     * Gap per target entry: `gap = max(0, target − current)`, `current` = the owner's own rating (0 when the skill
-     * is not in the map yet). `priority = gap × (1.5 when no practice for [STALE_DAYS] days, else 1)`; sorted by
+     * Gap per target entry: `gap = max(0, target − current)`, `current` = max(the owner's own rating, the level the
+     * evidence shows) (skill-map-dynamic; a target skill not in the map yet uses evidence keyed `key:<name>`). `priority = gap × (1.5 when no practice for [STALE_DAYS] days, else 1)`; sorted by
      * priority, then target, then name.
      */
     fun gaps(state: SkillState, evidence: Map<String, SkillEvidence>, nowMs: Long): List<SkillGap> {
@@ -71,8 +78,8 @@ object SkillEngine {
         val byName = state.skills.associateBy { key(it.name) }
         return target.targets.map { t ->
             val row = byName[key(t.skill)]
-            val ev = row?.let { evidence[it.id] } ?: SkillEvidence()
-            val current = row?.level ?: 0
+            val ev = row?.let { evidence[it.id] } ?: evidence[EVIDENCE_KEY_PREFIX + key(t.skill)] ?: SkillEvidence()
+            val current = maxOf(row?.level ?: 0, evidenceLevel(ev.totalMinutes))
             val tgt = t.level.coerceIn(0, SkillFold.MAX_LEVEL)
             val gap = (tgt - current).coerceAtLeast(0)
             val stale = ev.lastPracticeAt == null || nowMs - ev.lastPracticeAt > STALE_DAYS * DAY_MS
@@ -176,27 +183,46 @@ object SkillEngine {
         }
     }
 
-    /** "Next 3 actions": deterministic, from the gaps, the draft and the evidence (USER names + numbers only). */
-    fun nextActions(state: SkillState, gaps: List<SkillGap>): List<String> {
-        val out = mutableListOf<String>()
-        if (state.target == null) out += "Pick a target profile (for example ${PRESETS.first().name}) to see your gaps"
-        state.latestDraft?.let { out += "Review this week's practice plan (${it.blocks.size} blocks) and accept it" }
+    /**
+     * "Next 3 steps": deterministic, from the draft, the gaps and the suggestions (USER names + numbers only).
+     * Order: review a waiting draft → the top open gaps → the strongest suggestion → pick a target → fallback.
+     */
+    fun nextSteps(state: SkillState, gaps: List<SkillGap>, hasTarget: Boolean = state.target != null, suggestions: List<SkillSuggestion> = emptyList()): List<SkillStep> {
+        val out = mutableListOf<SkillStep>()
+        state.latestDraft?.let { out += SkillStep(SkillStep.Kind.REVIEW_DRAFT, a = it.blocks.size) }
         val byName = state.skills.associateBy { key(it.name) }
         for (g in gaps.filter { it.gap > 0 }) {
-            if (out.size >= 3) break
-            out += if (g.skillId == null && key(g.skill) !in byName) {
-                "Add ${g.skill} to your skills and rate yourself (target ${g.target})"
-            } else {
-                "Practice ${g.skill} for $BLOCK_MIN min: ${actionFor(g.skill, g.current)}" + if (g.stale) " (not practised for $STALE_DAYS+ days)" else ""
+            if (out.size >= 2) break
+            out += when {
+                g.skillId == null && key(g.skill) !in byName -> SkillStep(SkillStep.Kind.ADD_TARGET_SKILL, g.skill, g.target)
+                g.stale -> SkillStep(SkillStep.Kind.PRACTICE_STALE, g.skill, BLOCK_MIN)
+                else -> SkillStep(SkillStep.Kind.PRACTICE, g.skill, BLOCK_MIN)
             }
         }
-        for (g in gaps) {
-            if (out.size >= 3) break
-            if (g.evidenceLevel > g.current) out += "Your practice suggests ${g.skill} is level ${g.evidenceLevel}: update your rating"
-        }
-        if (out.isEmpty()) out += if (state.skills.isEmpty()) "Add your first skill and rate it 0-5" else "All targets met: raise a target or pick a new profile"
+        suggestions.firstOrNull()?.let { if (out.size < 3) out += SkillStep(SkillStep.Kind.ADD_SUGGESTED, it.name, it.minutes30d) }
+        if (out.size < 3 && !hasTarget) out += SkillStep(SkillStep.Kind.SET_TARGET)
+        if (out.size < 3 && hasTarget && state.latestDraft == null && gaps.any { it.gap > 0 }) out += SkillStep(SkillStep.Kind.PLAN_WEEK)
+        if (out.isEmpty()) out += SkillStep(if (state.skills.isEmpty()) SkillStep.Kind.FIRST_SKILL else SkillStep.Kind.ALL_MET)
         return out.take(3)
     }
+
+    /** English text of a step (tests, MCP, logs of USER names + numbers). The UI uses its own strings. */
+    fun stepText(s: SkillStep): String = when (s.kind) {
+        SkillStep.Kind.REVIEW_DRAFT -> "Review this week's practice plan (${s.a} blocks) and accept it"
+        SkillStep.Kind.PRACTICE -> "Practice ${s.skill} for ${s.a} min: ${actionFor(s.skill, 2)}"
+        SkillStep.Kind.PRACTICE_STALE -> "Practice ${s.skill} for ${s.a} min (not practised for $STALE_DAYS+ days)"
+        SkillStep.Kind.ADD_TARGET_SKILL -> "Add ${s.skill} to your skills (target ${s.a})"
+        SkillStep.Kind.ADD_SUGGESTED -> "Add ${s.skill}: ${s.a} min from your own work in 30 days"
+        SkillStep.Kind.SET_TARGET -> "Type a target or add a goal like 'Practice Kotlin 20 minutes a day'"
+        SkillStep.Kind.PLAN_WEEK -> "Plan this week's practice"
+        SkillStep.Kind.FIRST_SKILL -> "Add your first skill and rate it 0-5"
+        SkillStep.Kind.ALL_MET -> "All targets met: raise a target"
+    }
+
+    /** Back-compat: the steps as English sentences. */
+    fun nextActions(state: SkillState, gaps: List<SkillGap>): List<String> = nextSteps(state, gaps).map(::stepText)
+
+    const val EVIDENCE_KEY_PREFIX = "key:"
 
     /** Built-in target profiles the owner can pick (then edit). */
     val PRESETS: List<SkillTargetProfile> = listOf(

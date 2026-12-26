@@ -439,9 +439,12 @@ class CoachEngine(
         val rows = work.selectSignalsBetween(SignalKinds.HEALTH_DAILY, from - DAY_MS, to + DAY_MS, now).executeAsList()
             .filter { com.vaultflow.shared.datatools.StarterGate.visible(it.source, hideStarter) }
         val o = rows.mapNotNull { runCatching { EventCodec.json.parseToJsonElement(it.data_) as JsonObject }.getOrNull() }
-            .lastOrNull { (it["day"] as? JsonPrimitive)?.content == day } ?: return null
-        fun n(k: String) = (o[k] as? JsonPrimitive)?.longOrNull?.toInt()
-        return Triple(n("sleep_min"), n("steps"), n("resting_hr"))
+            .lastOrNull { (it["day"] as? JsonPrimitive)?.content == day }
+        fun n(k: String) = (o?.get(k) as? JsonPrimitive)?.longOrNull?.toInt()
+        // Tracked nights (phone screen-off time / Health Connect session / owner fix) fill or refine sleep.
+        val sleep = runCatching { com.vaultflow.shared.sleep.SleepReadModel(database).preferredMinutes(day, n("sleep_min")?.toLong()) }.getOrNull()?.toInt()
+        if (o == null && sleep == null) return null
+        return Triple(sleep, n("steps"), n("resting_hr"))
     }
 
     /**

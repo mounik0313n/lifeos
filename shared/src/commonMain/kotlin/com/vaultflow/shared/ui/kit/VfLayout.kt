@@ -35,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -348,10 +349,13 @@ fun SectionHeader(
     // Inside a VfCard the card padding already spaces the header; the full top gap would double it.
     val top = if (LocalInVfCard.current) VfSpace.xs else VfSpace.l
     Row(modifier.fillMaxWidth().padding(top = top, bottom = VfSpace.s), verticalAlignment = Alignment.CenterVertically) {
-        Text(title.uppercase(), style = Vf.type.overline, color = c.textMuted)
+        // Visual revamp 2026-12-26: readable title-case headers (owner: "tiny grey uppercase headers"), count in a quiet pill.
+        Text(title, style = Vf.type.title.copy(fontSize = 15.sp, lineHeight = 20.sp), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (count != null) {
             Spacer(Modifier.width(VfSpace.s))
-            Text(count.toString(), style = Vf.type.caption, color = c.textFaint)
+            Box(Modifier.clip(VfRadius.pill).background(c.sunken).padding(horizontal = VfSpace.s - VfSpace.xxs, vertical = VfSpace.xxs / 2)) {
+                Text(count.toString(), style = Vf.type.label, color = c.textMuted)
+            }
         }
         if (caption != null) {
             Spacer(Modifier.width(VfSpace.s))

@@ -19,7 +19,11 @@ data class SkillCommand(
         const val ENTITY_PRACTICE = "skill_practice"
         const val ENTITY_TARGET = "skill_target"
         const val ENTITY_PLAN = "skill_plan"
-        val ENTITIES = listOf(ENTITY_SKILL, ENTITY_PRACTICE, ENTITY_TARGET, ENTITY_PLAN)
+        /** Hidden suggestions (skill-map-dynamic): entity id = `skill-hidden:<key>`. */
+        const val ENTITY_HIDDEN = "skill_hidden"
+        val ENTITIES = listOf(ENTITY_SKILL, ENTITY_PRACTICE, ENTITY_TARGET, ENTITY_PLAN, ENTITY_HIDDEN)
+
+        fun hiddenId(key: String): Id = Id("skill-hidden:$key")
 
         /** The single target profile has a fixed entity id (one profile per vault). */
         val TARGET_ID = Id("skill-target-profile")

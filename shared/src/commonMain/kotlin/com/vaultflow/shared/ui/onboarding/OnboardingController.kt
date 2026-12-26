@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** One row of the phone permissions checklist (content-free: names and a live granted flag only). */
@@ -101,6 +102,9 @@ class OnboardingController(
 
     /** Loads the stored profile once the vault is open; shows setup only when it was never completed or skipped. */
     fun start(): Job = scope.launch {
+        // laptop-bugfixes: only once the vault really opened (a failed open + Retry included). An unopened vault reads
+        // as "never onboarded", so setup must never be decided before this.
+        runtime.dbState.first { it is com.vaultflow.shared.store.DbState.Ready }
         val svc = service()
         val p = svc.profile()
         _state.update { it.copy(loaded = true, visible = !p.onboarded, draft = if (p.onboarded) OnboardingAnswers.from(p) else firstRunDraft(svc, p)) }

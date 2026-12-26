@@ -32,6 +32,8 @@ data class GoalView(
     val target: String,
     val period: String,
     val status: String,
+    /** Real progress from the owner's data (sleep, focus, skill practice, tasks, habits…); null = not computed. */
+    val progress: com.vaultflow.shared.goals.GoalProgress? = null,
 )
 
 data class ProjectView(
@@ -90,6 +92,9 @@ class GoalsService(
 ) {
     private val queries = database.vaultFlowQueries
     private val q = database.goalsQueries
+
+    /** Goal progress (visual-revamp-rest): read-only, computed from life read models + habit check-ins. */
+    private val progressReader = com.vaultflow.shared.goals.GoalProgressReader(database, com.vaultflow.shared.life.CoachEngine(database, eventStore, clockNowMs))
 
     // ---- goals ----
     suspend fun createGoal(s: GoalSnapshot): PlanEditResult {
@@ -268,11 +273,22 @@ class GoalsService(
         val openTasksByProject = queries.selectPlannableTasks().executeAsList().mapNotNull { it.project_id }.groupingBy { it }.eachCount()
         val doneTasksByProject = q.countDoneTasksByProject().executeAsList().associate { r -> r.project_id to r.n.toInt() }
         val monday = today.minus(DatePeriod(days = today.dayOfWeek.ordinal))
+        val projects = q.selectVisibleProjects().executeAsList().map {
+            ProjectView(it.id, it.title, it.goal_id, it.area, it.status, it.deadline, openTasksByProject[it.id] ?: 0, doneTasksByProject[it.id] ?: 0)
+        }
+        val goalRows = q.selectVisibleGoals().executeAsList()
+        val progress = runCatching {
+            progressReader.progress(
+                goalRows.filter { it.status == STATUS_ACTIVE }.map { g ->
+                    val mine = projects.filter { it.goalId == g.id && it.status == STATUS_ACTIVE }
+                    g.id to com.vaultflow.shared.goals.GoalInput(g.title, g.area, g.metric, g.target, g.period, mine.sumOf { it.doneTasks }, mine.sumOf { it.doneTasks + it.openTasks })
+                },
+                nowMs,
+            )
+        }.getOrElse { emptyMap() } // progress is display-only: a read failure never hides the goals themselves
         return GoalsView(
-            goals = q.selectVisibleGoals().executeAsList().map { GoalView(it.id, it.title, it.area, it.metric, it.target, it.period, it.status) },
-            projects = q.selectVisibleProjects().executeAsList().map {
-                ProjectView(it.id, it.title, it.goal_id, it.area, it.status, it.deadline, openTasksByProject[it.id] ?: 0, doneTasksByProject[it.id] ?: 0)
-            },
+            goals = goalRows.map { GoalView(it.id, it.title, it.area, it.metric, it.target, it.period, it.status, progress[it.id]) },
+            projects = projects,
             habits = q.selectVisibleHabits().executeAsList().map { h ->
                 val doneDays = q.selectDoneHabitDays(h.id).executeAsList().mapNotNull { runCatching { LocalDate.parse(it) }.getOrNull() }.toSet()
                 HabitView(

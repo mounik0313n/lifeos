@@ -190,4 +190,41 @@ object VfIcons {
         moveTo(12f, 10f); lineTo(12f, 14f); moveTo(12f, 17f); lineTo(12f, 17.1f)
     }
     val Dot: ImageVector = filled("dot") { moveTo(8f, 12f); arcToRelative(4f, 4f, 0f, true, true, 8f, 0f); arcToRelative(4f, 4f, 0f, true, true, -8f, 0f); close() }
+
+    // Visual revamp (2026-12-26): bento + vault type icons.
+    val Heart: ImageVector = icon("heart") {
+        moveTo(12f, 19.5f); lineTo(5f, 12.5f); arcTo(4f, 4f, 0f, false, true, 12f, 7f); arcTo(4f, 4f, 0f, false, true, 19f, 12.5f); close()
+    }
+    val Drop: ImageVector = icon("drop") {
+        moveTo(12f, 3.5f); lineTo(17.2f, 11.5f); arcTo(6f, 6f, 0f, true, true, 6.8f, 11.5f); close()
+    }
+    val Book: ImageVector = icon("book") {
+        moveTo(12f, 6.5f); arcTo(8f, 3f, 0f, false, false, 4f, 5.5f); lineTo(4f, 18.5f); arcTo(8f, 3f, 0f, false, true, 12f, 19.5f)
+        arcTo(8f, 3f, 0f, false, true, 20f, 18.5f); lineTo(20f, 5.5f); arcTo(8f, 3f, 0f, false, false, 12f, 6.5f); lineTo(12f, 19.5f)
+    }
+    val Note: ImageVector = icon("note") {
+        roundRect(5f, 3.5f, 19f, 20.5f, 2.5f)
+        moveTo(8.5f, 9f); lineTo(15.5f, 9f); moveTo(8.5f, 12.5f); lineTo(15.5f, 12.5f); moveTo(8.5f, 16f); lineTo(12.5f, 16f)
+    }
+    val User: ImageVector = icon("user") {
+        circle(12f, 8.5f, 3.5f)
+        moveTo(5f, 20f); arcTo(7f, 6f, 0f, false, true, 19f, 20f)
+    }
+    val Folder: ImageVector = icon("folder") {
+        moveTo(3.5f, 7f); lineTo(3.5f, 18.5f); lineTo(20.5f, 18.5f); lineTo(20.5f, 8.5f); lineTo(12f, 8.5f); lineTo(10f, 5.5f); lineTo(3.5f, 5.5f); close()
+    }
+    val Flame: ImageVector = icon("flame") {
+        moveTo(12f, 21f); arcTo(6f, 6f, 0f, false, true, 6f, 15f); curveTo(6f, 11f, 10f, 9f, 10f, 4f); curveTo(13f, 6f, 15f, 8.5f, 15f, 11f)
+        curveTo(16f, 10.5f, 16.5f, 9.5f, 16.5f, 8.5f); curveTo(17.5f, 10f, 18f, 12.5f, 18f, 15f); arcTo(6f, 6f, 0f, false, true, 12f, 21f)
+    }
+    val Briefcase: ImageVector = icon("briefcase") {
+        roundRect(3.5f, 7.5f, 20.5f, 19.5f, 2.5f)
+        moveTo(9f, 7.5f); lineTo(9f, 5f); lineTo(15f, 5f); lineTo(15f, 7.5f); moveTo(3.5f, 12.5f); lineTo(20.5f, 12.5f)
+    }
+    val More: ImageVector = filled("more") {
+        circle(6f, 12f, 1.6f); circle(12f, 12f, 1.6f); circle(18f, 12f, 1.6f)
+    }
+    val Grid: ImageVector = icon("grid") {
+        roundRect(4f, 4f, 10.5f, 10.5f, 2f); roundRect(13.5f, 4f, 20f, 10.5f, 2f); roundRect(4f, 13.5f, 10.5f, 20f, 2f); roundRect(13.5f, 13.5f, 20f, 20f, 2f)
+    }
 }

@@ -128,7 +128,21 @@ internal fun ApplicationScope.DeskApp(
     val workLifeRef = remember { java.util.concurrent.atomic.AtomicReference<com.vaultflow.shared.guide.WorkLifeScoreSource?>(null) }
     LaunchedEffect(runtime) { workLifeRef.set(runCatching { runtime.workLifeSource() }.getOrNull()) }
     LaunchedEffect(Unit) { androidx.compose.runtime.withFrameNanos { }; println("VF_STARTUP first_frame_ms=${processUptimeMs()}") }
-    val extras = remember(controller, voice, sync, security, skills, health) {
+    val rulesUi = remember(runtime, controller, appScope) {
+        com.vaultflow.shared.ui.RulesController(appScope, runtime::awaitReady, { controller.rulesEngine }, { System.currentTimeMillis() }, DESK_AFFINITY) {
+            controller.refreshWork()
+            runtime.refreshState()
+        }
+    }
+    val activityUi = remember(runtime, controller, appScope) {
+        var service: com.vaultflow.shared.activity.ActivityService? = null
+        com.vaultflow.shared.ui.ActivityController(appScope, {
+            service ?: runtime.awaitReady().let { r ->
+                com.vaultflow.shared.activity.ActivityService(r.database, r.eventStore, { System.currentTimeMillis() }, DESK_AFFINITY) { controller.rulesEngine?.views().orEmpty() }
+            }.also { service = it }
+        }) { runtime.refreshState() }
+    }
+    val extras = remember(controller, voice, sync, security, skills, health, rulesUi, activityUi) {
         buildList {
             // Wave 2 dashboard (shared) + health / work-life tiles (final audit 2026-12-26: feeds were never passed).
             add(dashboardDestination(DESK_DASH_ID, "Desk", DESK_LIFE_ID, feeds = { controller.life?.let { CompanionDashboardFeeds.all(it) { workLifeRef.get() } }.orEmpty() }) { controller.life })
@@ -140,16 +154,9 @@ internal fun ApplicationScope.DeskApp(
             add(takeoutDestination(TakeoutDeskModel(runtime, appScope, java.io.File(controller.state.value.settingsPath).absoluteFile.parentFile, notices))) // Offline Google bridge
             add(com.vaultflow.shared.ui.skillsDestination(skills)) // Skill map + guide (2026-12-26)
             add(com.vaultflow.desk.mcp.mcpDestination { com.vaultflow.desk.mcp.McpPanel(profileDir) }) // Local MCP (2026-12-26)
-            add(
-                ExtraDestination(
-                    nav = NavItem(DESK_RULES_ID, "Rules", VfIcons.Flag, group = "Desk"),
-                    title = "Rules",
-                    subtitle = "Small suggestions when something happens, at most a few a day",
-                ) {
-                    LaunchedEffect(Unit) { controller.refreshWork() }
-                    RulesPanel(controller)
-                }, // Slice 10 rules engine
-            )
+            // Owner rules (2026-12-26): shared Rules screen (builder, list, test) over the Slice 10 engine.
+            add(com.vaultflow.shared.ui.rulesDestination(rulesUi, id = DESK_RULES_ID, group = "Desk"))
+            add(com.vaultflow.shared.ui.activityDestination(activityUi, group = "Desk")) // Activity log (2026-12-26)
             add(
                 ExtraDestination(
                     nav = NavItem(DESK_SECURITY_ID, "Security", VfIcons.Shield, group = "Desk"),
@@ -168,7 +175,7 @@ internal fun ApplicationScope.DeskApp(
                 )
             }
             // Short sidebar: Life + More hub pages list everything above (ids unchanged).
-            addAll(DeskNav.hubs(map { it.nav.id }.toSet() + DeskNav.alwaysPresent))
+            addAll(DeskNav.hubs(map { it.nav.id }.toSet() + DeskNav.alwaysPresent) { com.vaultflow.shared.ui.LifeBentoHost({ controller.life }, DESK_WORK_ID) }) // Life hub = bento
         }
     }
 

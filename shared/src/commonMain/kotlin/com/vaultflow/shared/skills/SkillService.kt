@@ -13,7 +13,10 @@ import com.vaultflow.shared.events.SkillPlanStatusPayload
 import com.vaultflow.shared.events.SkillPracticeLoggedPayload
 import com.vaultflow.shared.events.SkillSnapshot
 import com.vaultflow.shared.events.SkillTargetProfile
+import com.vaultflow.shared.events.SkillSuggestionHiddenPayload
+import com.vaultflow.shared.events.SkillTargetEntry
 import com.vaultflow.shared.events.SkillTargetSetPayload
+import com.vaultflow.shared.events.LIFE_LOG_SKILL
 import com.vaultflow.shared.events.SkillUpdatedPayload
 import com.vaultflow.shared.events.WorkActivityData
 import com.vaultflow.shared.model.Actor
@@ -34,6 +37,7 @@ import kotlinx.serialization.json.JsonPrimitive
 data class SkillsView(
     val skills: List<SkillRow> = emptyList(),
     val evidence: Map<String, SkillEvidence> = emptyMap(),
+    /** The EFFECTIVE target (dynamic: the owner's typed target + goals + current practice; skill-map-dynamic). */
     val target: SkillTargetProfile? = null,
     val targetUserOnly: Boolean = true,
     val gaps: List<SkillGap> = emptyList(),
@@ -43,7 +47,21 @@ data class SkillsView(
     val nextActions: List<String> = emptyList(),
     val draft: SkillPlanDraft? = null,
     val lastAccepted: SkillPlanDraft? = null,
-)
+    // ---- dynamic skill map (skill-map-dynamic, 2026-12-26) ----
+    /** Evidence per skill: tracked skills first, then skills seen in the owner's work (not yet added). */
+    val signals: List<SkillSignal> = emptyList(),
+    val suggestions: List<SkillSuggestion> = emptyList(),
+    val dynamicTarget: DynamicTarget? = null,
+    /** The owner's own typed target (null = fully derived). */
+    val customTarget: SkillTargetProfile? = null,
+    val steps: List<SkillStep> = emptyList(),
+    val minutes7d: Int = 0,
+    val activeSkills: Int = 0,
+    val streakDays: Int = 0,
+    val days7: List<Int> = emptyList(),
+) {
+    fun signalFor(skillId: String): SkillSignal? = signals.firstOrNull { it.skillId == skillId }
+}
 
 sealed interface SkillResult {
     data class Done(val eventIds: List<String>, val createdIds: List<String> = emptyList()) : SkillResult
@@ -65,21 +83,40 @@ class SkillService(
 
     fun view(nowMs: Long = clockNowMs()): SkillsView {
         val st = state()
-        val ev = evidence(st, nowMs)
-        val gaps = SkillEngine.gaps(st, ev, nowMs)
-        return SkillsView(
-            skills = st.skills,
-            evidence = ev,
-            target = st.target,
-            targetUserOnly = st.targetUserOnly,
-            gaps = gaps,
-            readinessPct = SkillEngine.readinessPct(gaps),
-            readiness4wAgoPct = SkillEngine.readinessAt(st, nowMs - 28L * DAY_MS),
-            weekly = SkillEngine.weeklyProgress(st.practice, nowMs),
-            nextActions = SkillEngine.nextActions(st, gaps),
-            draft = st.latestDraft,
-            lastAccepted = st.plans.lastOrNull { it.status == SkillPlanStatusPayload.ACCEPTED },
-        )
+        return assemble(st, signalInput(st, nowMs), nowMs)
+    }
+
+    /** Adds a skill the engine suggested (owner tap "Add"): ordinary `skill.created`, level = what the evidence shows. */
+    suspend fun addSuggested(key: String, nowMs: Long = clockNowMs()): SkillResult {
+        val sug = view(nowMs).suggestions.firstOrNull { it.key == key } ?: return SkillResult.Invalid("no such suggestion")
+        val entry = SkillCatalog.ENTRIES.firstOrNull { SkillEngine.key(it.name) == key }
+        val kw = (entry?.aliases?.filter { ' ' !in it && it.length >= 2 }.orEmpty() + SkillEngine.defaultKeywords(sug.name)).distinct().take(MAX_KEYWORDS)
+        return addSkill(sug.name, sug.area, sug.suggestedLevel, kw)
+    }
+
+    /** "Hide" on a suggestion: remembered as an undoable `skill.suggestion.hidden` event. */
+    suspend fun hideSuggestion(key: String, name: String): SkillResult {
+        val k = SkillEngine.key(key)
+        if (k.isEmpty()) return SkillResult.Invalid("missing key")
+        if (k in state().hidden) return SkillResult.Invalid("already hidden")
+        return append(SkillCommand(SkillCommand.ENTITY_HIDDEN, SkillCommand.hiddenId(k), SkillSuggestionHiddenPayload(k, name.trim().take(MAX_NAME))))
+    }
+
+    /**
+     * The owner types their own target ("Senior Android engineer"). Skills come from a matching template when one
+     * fits (optional), plus the skills they already track; blank = back to the fully derived target.
+     */
+    suspend fun setCustomTarget(name: String): SkillResult {
+        val n = name.trim().take(MAX_NAME)
+        if (n.isEmpty()) return setTarget(null)
+        val words = SkillSignals.terms(n)
+        val template = SkillEngine.PRESETS.maxByOrNull { p -> SkillSignals.terms(p.name).count { it in words && ' ' !in it } }
+            ?.takeIf { p -> SkillSignals.terms(p.name).any { it in words && ' ' !in it && it !in GENERIC_ROLE_WORDS } }
+        val st = state()
+        val own = st.skills.map { SkillTargetEntry(it.name, (it.level + 1).coerceAtMost(SkillFold.MAX_LEVEL)) }
+        val targets = (template?.targets.orEmpty() + own).distinctBy { SkillEngine.key(it.skill) }
+        val weekly = st.target?.weeklyMinutes ?: SkillSignals.DEFAULT_WEEKLY_MIN
+        return setTarget(SkillTargetProfile(n, targets, weekly))
     }
 
     suspend fun addSkill(name: String, area: String, level: Int, keywords: List<String> = emptyList()): SkillResult {
@@ -183,42 +220,28 @@ class SkillService(
         return n
     }
 
-    /**
-     * Evidence per skill id: logged practice, WorkSensor minutes whose REPO (owner-configured roots; never window
-     * titles) matches a keyword, USER habits whose title matches (done days × duration) and USER goal titles.
-     */
-    fun evidence(st: SkillState, nowMs: Long): Map<String, SkillEvidence> {
-        val since28 = nowMs - 28L * DAY_MS
+    /** Reads the engine inputs from the read models. Titles only from USER-provenance rows. */
+    fun signalInput(st: SkillState, nowMs: Long): SkillSignalInput {
         val work = database.workQueries.selectSignalsBetween(SignalRecordedPayload.KIND_WORK_ACTIVITY, 0L, nowMs + 1, nowMs).executeAsList()
-            .mapNotNull { row -> runCatching { row.at to EventCodec.json.decodeFromString(WorkActivityData.serializer(), row.data_) }.getOrNull() }
-        val goals = database.goalsQueries
-        val habits = goals.selectVisibleHabits().executeAsList()
-            .filter { it.status == STATUS_ACTIVE && CapSource.isTrustedOnly(EventCodec.decodeCaps(it.caps)) }
-        val goalRows = goals.selectVisibleGoals().executeAsList()
-            .filter { it.status == STATUS_ACTIVE && CapSource.isTrustedOnly(EventCodec.decodeCaps(it.caps)) }
-        return st.skills.associate { s ->
-            val kw = s.keywords.ifEmpty { SkillEngine.defaultKeywords(s.name) }
-            val logs = st.practice.filter { it.skillId == s.id }
-            val w = work.filter { (_, d) -> d.repo?.let { SkillEngine.matches(kw, it) } == true }
-            val habitDays = habits.filter { SkillEngine.matches(kw, it.title) }.map { h ->
-                val days = goals.selectDoneHabitDays(h.id).executeAsList()
-                Triple(h, days.size, days.firstOrNull())
+            .mapNotNull { row ->
+                runCatching { EventCodec.json.decodeFromString(WorkActivityData.serializer(), row.data_) }.getOrNull()?.let { d ->
+                    // Private-list apps arrive with title = null (hashed); only the app name / repo are read then.
+                    SignalWork(row.id, row.at, d.app, d.title, d.repo, if (d.minutes > 0.0) d.minutes else d.seconds / 60.0)
+                }
             }
-            val lastLog = logs.maxOfOrNull { it.at }
-            val lastWork = w.maxOfOrNull { it.first }
-            val lastHabit = habitDays.mapNotNull { it.third }.maxOrNull()?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-                ?.let { com.vaultflow.shared.model.IstTime.toEpochMs(LocalDateTime(it, LocalTime(12, 0))) }
-            s.id to SkillEvidence(
-                loggedMinutes = logs.sumOf { it.minutes },
-                workMinutes = (w.sumOf { it.second.seconds.toLong() } / 60).toInt(),
-                habitMinutes = habitDays.sumOf { (h, n, _) -> h.duration_min.toInt() * n },
-                minutes28d = logs.filter { it.at >= since28 }.sumOf { it.minutes } + (w.filter { it.first >= since28 }.sumOf { it.second.seconds.toLong() } / 60).toInt(),
-                repos = w.mapNotNull { it.second.repo }.distinct().sorted().take(5),
-                goals = goalRows.filter { SkillEngine.matches(kw, it.title) }.map { it.title }.take(5),
-                habitCheckins = habitDays.sumOf { it.second },
-                lastPracticeAt = listOfNotNull(lastLog, lastWork, lastHabit).maxOrNull(),
-            )
-        }
+        val goals = database.goalsQueries
+        val user: (String) -> Boolean = { CapSource.isTrustedOnly(EventCodec.decodeCaps(it)) }
+        val habits = goals.selectVisibleHabits().executeAsList().filter { it.status == STATUS_ACTIVE && user(it.caps) }
+            .map { h -> SignalHabit(h.id, h.title, h.duration_min.toInt(), goals.selectDoneHabitDays(h.id).executeAsList()) }
+        val goalRows = goals.selectVisibleGoals().executeAsList().filter { it.status == STATUS_ACTIVE && user(it.caps) }
+            .map { SignalTitle(it.id, it.title, it.area) }
+        val projects = goals.selectVisibleProjects().executeAsList().filter { it.status == STATUS_ACTIVE && user(it.caps) }
+            .map { SignalTitle(it.id, it.title, it.area) }
+        val tasks = database.skillsQueries.selectSkillSourceTasks().executeAsList().filter { user(it.caps) }
+            .map { SignalTask(it.id, it.title, it.area, it.project_id, it.status == "done", it.estimate_min?.toInt(), it.updated_at) }
+        val logs = database.lifeQueries.selectLiveLogsBetween(LIFE_LOG_SKILL, 0L, nowMs + 1).executeAsList()
+            .map { SignalLog(it.id, it.log_key, it.minutes.toInt(), it.at) }
+        return SkillSignalInput(st.skills, st.practice, st.hidden, tasks, work, logs, habits, goalRows, projects)
     }
 
     private fun readEvents(): List<SkillEventRecord> =
@@ -236,12 +259,66 @@ class SkillService(
     }
 
     companion object {
+        /** Pure: fold state + engine inputs → everything the screen shows (also used by the UI selftest preview). */
+        fun assemble(st: SkillState, input: SkillSignalInput, nowMs: Long): SkillsView {
+            val sig = SkillSignals.compute(input, nowMs)
+            val dyn = SkillSignals.dynamicTarget(st, sig, input.goals, input.projects)
+            val ev = evidence(st, sig)
+            val withTarget = st.copy(target = dyn?.profile)
+            val gaps = SkillEngine.gaps(withTarget, ev, nowMs)
+            val steps = SkillEngine.nextSteps(withTarget, gaps, hasTarget = dyn != null, suggestions = sig.suggestions)
+            return SkillsView(
+                skills = st.skills,
+                evidence = ev,
+                target = dyn?.profile,
+                targetUserOnly = st.targetUserOnly,
+                gaps = gaps,
+                readinessPct = SkillEngine.readinessPct(gaps),
+                readiness4wAgoPct = SkillEngine.readinessAt(withTarget, nowMs - 28L * DAY_MS),
+                weekly = SkillEngine.weeklyProgress(st.practice, nowMs),
+                nextActions = steps.map(SkillEngine::stepText),
+                draft = st.latestDraft,
+                lastAccepted = st.plans.lastOrNull { it.status == SkillPlanStatusPayload.ACCEPTED },
+                signals = sig.signals,
+                suggestions = sig.suggestions,
+                dynamicTarget = dyn,
+                customTarget = st.target,
+                steps = steps,
+                minutes7d = sig.minutes7d,
+                activeSkills = sig.activeSkills,
+                streakDays = sig.streakDays,
+                days7 = sig.days7,
+            )
+        }
+
         const val AREA_SKILLS = "skills"
         const val MAX_NAME = 60
         const val MAX_TITLE = 120
         const val MAX_KEYWORDS = 8
         const val MAX_TARGETS = 16
         const val MAX_PRACTICE_MIN = 600
+        private val GENERIC_ROLE_WORDS = setOf("senior", "engineer", "developer", "junior", "lead", "staff")
         private const val DAY_MS = 24L * 60L * 60L * 1000L
     }
+}
+
+/** Back-compat evidence per skill id (+ `key:<name>` for target skills not in the map yet), from the signals. */
+private fun evidence(st: SkillState, sig: SkillSignalsResult): Map<String, SkillEvidence> {
+    val out = LinkedHashMap<String, SkillEvidence>()
+    for (s in sig.signals) {
+        val src = s.bySource
+        val all = s.minutesAll
+        val logged = (src[SkillSource.PRACTICE] ?: 0) + (src[SkillSource.LOG] ?: 0)
+        val work = src[SkillSource.WORK] ?: 0
+        val habit = src[SkillSource.HABIT] ?: 0
+        // All-time minutes keep the 30-day split; anything older counts as logged practice.
+        val older = (all - logged - work - habit - (src[SkillSource.TASK] ?: 0)).coerceAtLeast(0)
+        val e = SkillEvidence(
+            loggedMinutes = logged + older, workMinutes = work, habitMinutes = habit, taskMinutes = src[SkillSource.TASK] ?: 0,
+            minutes28d = s.minutes30d, repos = s.contexts, goals = s.mentions, habitCheckins = 0, lastPracticeAt = s.lastAt,
+        )
+        out[s.skillId ?: (SkillEngine.EVIDENCE_KEY_PREFIX + s.key)] = e
+    }
+    for (r in st.skills) if (r.id !in out) out[r.id] = SkillEvidence()
+    return out
 }

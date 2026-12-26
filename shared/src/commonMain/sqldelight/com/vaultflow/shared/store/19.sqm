@@ -1,0 +1,10 @@
+-- Day review (schema v19 -> v20): synced `day_reviews` read model of `day.reviewed`. Additive only;
+-- mirrors DayReview.sq.
+CREATE TABLE IF NOT EXISTS day_reviews (
+    day TEXT PRIMARY KEY NOT NULL,
+    data TEXT NOT NULL,
+    completion_pct INTEGER,
+    reviewed_at INTEGER NOT NULL,
+    hlc TEXT NOT NULL,
+    caps TEXT NOT NULL DEFAULT '[]'
+);

@@ -44,6 +44,8 @@ sealed interface HealthAction {
     data object AddWater : HealthAction
     data class Dose(val medId: String, val slotAt: Long, val taken: Boolean) : HealthAction
     data class LogActivity(val type: String, val minutes: Int) : HealthAction
+    /** Sleep card: "Fix times" / add a night by hand, "Not sleep", and the usage-access prompt (phone). */
+    data class Sleep(val action: com.vaultflow.shared.sleep.SleepCardAction) : HealthAction
     data object Undo : HealthAction
     data object DismissMessage : HealthAction
     data object Refresh : HealthAction
@@ -59,6 +61,8 @@ class HealthController(
     private val scope: CoroutineScope,
     private val clockNowMs: () -> Long,
     private val deviceAffinity: String,
+    /** Phone only: tracks sleep from screen-off time (usage access); null on Desk (nights arrive by sync). */
+    private val sleepPlatform: com.vaultflow.shared.sleep.SleepPlatform? = null,
 ) {
     private val _state = MutableStateFlow(HealthUiState())
     val state: StateFlow<HealthUiState> = _state.asStateFlow()
@@ -103,6 +107,7 @@ class HealthController(
             HealthAction.AddWater -> { lifeAct("Logged 1 glass of water", true) { it.logFood(com.vaultflow.shared.life.FoodCaptureIntent.Water(1)) }; null }
             is HealthAction.Dose -> { lifeAct(if (action.taken) "Marked taken" else "Marked skipped", false) { it.recordDose(action.medId, action.slotAt, action.taken) }; null }
             is HealthAction.LogActivity -> { lifeAct("Logged ${action.minutes} min ${action.type}", true) { it.logWorkout(action.type, action.minutes) }; null }
+            is HealthAction.Sleep -> sleepAct(action.action)
             HealthAction.Undo -> {
                 val lu = _state.value.lifeUndo
                 if (lu.isNotEmpty()) {
@@ -125,7 +130,21 @@ class HealthController(
     fun refresh(): Job = handle(HealthAction.Refresh)
 
     private fun refreshNow(svc: HealthService) {
-        _state.update { it.copy(view = svc.view(clockNowMs())) }
+        val view = svc.view(clockNowMs())
+        val p = sleepPlatform
+        val sleep = view.sleep?.let { if (p == null) it else it.copy(tracksHere = true, needsUsageAccess = !p.hasUsageAccess()) }
+        _state.update { it.copy(view = view.copy(sleep = sleep)) }
+    }
+
+    private suspend fun sleepAct(a: com.vaultflow.shared.sleep.SleepCardAction): HealthOutcome? {
+        val ready = runtime.awaitReady()
+        val sleep = com.vaultflow.shared.sleep.SleepService(ready.database, ready.eventStore, clockNowMs)
+        val out = when (a) {
+            is com.vaultflow.shared.sleep.SleepCardAction.Fix -> sleep.fixTimes(a.day, a.bedMs, a.wakeMs)
+            is com.vaultflow.shared.sleep.SleepCardAction.Remove -> sleep.remove(a.day)
+            com.vaultflow.shared.sleep.SleepCardAction.AllowUsageAccess -> { sleepPlatform?.requestUsageAccess(); return null }
+        }
+        return HealthOutcome(out.eventIds, out.message, error = out.error)
     }
 
     /**

@@ -1,7 +1,9 @@
 package com.vaultflow.desk
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -10,6 +12,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
 import com.vaultflow.desk.mcp.DESK_MCP_ID
 import com.vaultflow.desk.sync.DESK_SYNC_ID
 import com.vaultflow.shared.health.HEALTH_DESTINATION_ID
@@ -21,7 +24,9 @@ import com.vaultflow.shared.ui.SETTINGS_ID
 import com.vaultflow.shared.ui.SKILLS_DESTINATION_ID
 import com.vaultflow.shared.ui.SidebarLayout
 import com.vaultflow.shared.ui.VaultFlowTab
-import com.vaultflow.shared.ui.kit.ListRow
+import com.vaultflow.shared.ui.kit.HubTile
+import com.vaultflow.shared.ui.kit.SectionHeader
+import com.vaultflow.shared.ui.kit.TileGrid
 import com.vaultflow.shared.ui.kit.NavItem
 import com.vaultflow.shared.ui.kit.readableWidth
 import com.vaultflow.shared.ui.theme.Vf
@@ -44,20 +49,21 @@ internal object DeskNav {
 
     val life = listOf(
         Entry(DESK_DASH_ID, "Dashboard", "Today across health, work and skills", VfIcons.Activity),
-        Entry(DESK_LIFE_ID, "Life", "Areas, routines and the coach", VfIcons.Target),
-        Entry(HEALTH_DESTINATION_ID, "My health", "Profile, vitals, medicines and check-ins", VfIcons.Activity),
+        Entry(DESK_LIFE_ID, "Areas & coach", "Meds, food, routines and the coach", VfIcons.Sun),
+        Entry(HEALTH_DESTINATION_ID, "My health", "Profile, vitals, medicines and check-ins", VfIcons.Heart),
         Entry(VaultFlowTab.GOALS.name, "Goals & habits", "What you are working towards", VfIcons.Target),
-        Entry(SKILLS_DESTINATION_ID, "Skills", "Skill map, gaps and this week's practice", VfIcons.Sparkle),
-        Entry(DESK_WORK_ID, "Work", "Where your laptop time went today", VfIcons.Clock),
+        Entry(SKILLS_DESTINATION_ID, "Skills", "Grows from your tasks, goals and laptop work", VfIcons.Sparkle),
+        Entry(DESK_WORK_ID, "Work", "Where your laptop time went today", VfIcons.Briefcase),
     )
 
     val more = listOf(
         Entry(VaultFlowTab.TODAY.name, "More for today", "Up next, other options and the morning briefing", VfIcons.Sun),
         Entry(VaultFlowTab.HEALTH.name, "System", "Checks, problems and repairs", VfIcons.System),
-        Entry(VaultFlowTab.NIGHT.name, "Night", "Overnight prep, morning briefing and backups", VfIcons.Moon),
+        Entry(VaultFlowTab.NIGHT.name, "Night", "Review the day, tomorrow's draft and overnight prep", VfIcons.Moon),
         Entry(DESK_CONNECTORS_ID, "Import", "Bring in Google Takeout files", VfIcons.Database),
         Entry(DESK_SYNC_ID, "Sync", "Keep your phone and this laptop in step", VfIcons.Link),
-        Entry(DESK_RULES_ID, "Rules", "Small suggestions when something happens", VfIcons.Flag),
+        Entry(DESK_RULES_ID, "Rules", "Your own rules: when this happens, remind me", VfIcons.Flag),
+        Entry(com.vaultflow.shared.ui.ACTIVITY_DESTINATION_ID, "Activity", "What happened, day by day", VfIcons.Activity),
         Entry(DESK_SCRIPTS_ID, "Scripts", "Laptop scripts Saathi may ask to run", VfIcons.Command),
         Entry(DESK_MCP_ID, "Local MCP", "Let other apps on this laptop use ${com.vaultflow.shared.AppBrand.NAME}", VfIcons.Command),
         Entry(DESK_VOICE_ID, "Voice", "Offline speech in and out", VfIcons.Mic),
@@ -75,39 +81,43 @@ internal object DeskNav {
         parentOf = life.associate { it.id to DESK_HUB_LIFE_ID } + more.filter { it.id != SETTINGS_ID }.associate { it.id to DESK_HUB_MORE_ID },
     )
 
-    /** The two hub pages; [present] = ids this build actually wires (Voice / Export are optional). */
-    fun hubs(present: Set<String>): List<ExtraDestination> = listOf(
-        hub(DESK_HUB_LIFE_ID, "Life", "Health, goals, skills and work", VfIcons.Sun, life, present),
-        hub(DESK_HUB_MORE_ID, "More", "Sync, backups, system checks and settings", VfIcons.Command, more, present),
+    /**
+     * The two hub pages; [present] = ids this build actually wires (Voice / Export are optional).
+     * [lifeTop] = the Life bento drawn above the Life tiles (visual revamp 2026-12-26); null = tiles only.
+     */
+    fun hubs(present: Set<String>, lifeTop: (@Composable () -> Unit)? = null): List<ExtraDestination> = listOf(
+        hub(DESK_HUB_LIFE_ID, "Life", "Goals, habits, health, sleep, skills and work at a glance", VfIcons.Sun, life, present, lifeTop),
+        hub(DESK_HUB_MORE_ID, "More", "Sync, backups, system checks and settings", VfIcons.Command, more, present, null),
     )
 
-    private fun hub(id: String, title: String, subtitle: String, icon: ImageVector, entries: List<Entry>, present: Set<String>) = ExtraDestination(
+    private fun hub(id: String, title: String, subtitle: String, icon: ImageVector, entries: List<Entry>, present: Set<String>, top: (@Composable () -> Unit)?) = ExtraDestination(
         nav = NavItem(id, title, icon),
         title = title,
         subtitle = subtitle,
-    ) { HubList(entries.filter { it.id in present }) }
+    ) { HubGrid(entries.filter { it.id in present }, top) }
 
     /** Ids of the core tabs plus Settings, which every build has. */
     val alwaysPresent: Set<String> = VaultFlowTab.entries.map { it.name }.toSet() + SETTINGS_ID
 }
 
+/** Hub page (visual revamp 2026-12-26): optional [top] content (Life bento), then a grid of tiles with one-line captions. */
 @Composable
-private fun HubList(entries: List<DeskNav.Entry>) {
+private fun HubGrid(entries: List<DeskNav.Entry>, top: (@Composable () -> Unit)?) {
     val navigate = LocalVfNavigate.current
     val labs = LocalVfLabs.current // Settings → Labs: early extras hidden from the hubs unless on
-    val c = Vf.colors
     Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).readableWidth(),
-        verticalArrangement = Arrangement.spacedBy(VfSpace.s),
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).readableWidth().padding(bottom = VfSpace.huge),
+        verticalArrangement = Arrangement.spacedBy(VfSpace.m),
     ) {
-        for (e in entries.filter { Labs.visible(it.id, labs) }) {
-            ListRow(
-                title = e.label,
-                subtitle = e.caption,
-                leading = { Icon(e.icon, contentDescription = null, tint = c.textMuted, modifier = Modifier.size(VfSize.iconL)) },
-                trailing = { Icon(VfIcons.ChevronRight, contentDescription = null, tint = c.textFaint, modifier = Modifier.size(VfSize.iconL)) },
-                onClick = { navigate(e.id) },
-            )
+        if (top != null) {
+            top()
+            SectionHeader("Open")
+        }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val cols = if (maxWidth >= 900.dp) 4 else 3
+            TileGrid(entries.filter { Labs.visible(it.id, labs) }, cols) { e, m ->
+                HubTile(e.label, e.caption, e.icon, onClick = { navigate(e.id) }, modifier = m)
+            }
         }
     }
 }

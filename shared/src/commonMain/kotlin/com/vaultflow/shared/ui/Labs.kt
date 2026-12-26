@@ -8,8 +8,11 @@ import androidx.compose.runtime.staticCompositionLocalOf
  * selftests); only the entry points are hidden.
  */
 object Labs {
-    /** Local MCP, Skill map, Takeout import (Desk Connectors), Scripts. */
-    val DESTINATION_IDS: Set<String> = setOf("desk_mcp", SKILLS_DESTINATION_ID, "desk-connectors", "desk-scripts")
+    /**
+     * Local MCP, Takeout import (Desk Connectors), Scripts. The skill map left Labs on 2026-12-26 (skill-map-dynamic:
+     * it now grows from real data and the owner asked for it in navigation).
+     */
+    val DESTINATION_IDS: Set<String> = setOf("desk_mcp", "desk-connectors", "desk-scripts")
 
     fun visible(id: String, labsOn: Boolean): Boolean = labsOn || id !in DESTINATION_IDS
 }

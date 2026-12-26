@@ -121,6 +121,10 @@ data class VaultFlowUiState(
     val selectedTab: VaultFlowTab = VaultFlowTab.NOW,
     val dbReady: Boolean = false,
     val dbError: String? = null,
+    /** laptop-bugfixes: the vault is still opening (runtime start); the app shows "Opening your data…", never an empty vault. */
+    val vaultOpening: Boolean = false,
+    /** laptop-bugfixes: the vault could not be opened after the automatic re-try (exception class only) → full-screen Retry. */
+    val vaultError: String? = null,
     val captureInput: String = "",
     val focusCaptureNonce: Int = 0,
     /** Ranked, capped Now list (NowRanking: overdue → due today → current/next block → high priority → recent). */
@@ -176,6 +180,8 @@ sealed interface VaultFlowIntent {
 
     // Plan tab (Slice 5b)
     data object RequestReplan : VaultFlowIntent
+    /** "Couldn't open your data · Retry" (laptop-bugfixes). */
+    data object RetryVaultOpen : VaultFlowIntent
     data class SetBlockLocked(val blockId: String, val locked: Boolean) : VaultFlowIntent
     data class MoveBlock(val blockId: String, val newStartMs: Long) : VaultFlowIntent
     data class NudgeBlock(val blockId: String, val deltaMin: Int) : VaultFlowIntent

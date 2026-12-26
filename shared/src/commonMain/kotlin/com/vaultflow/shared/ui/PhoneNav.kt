@@ -96,11 +96,14 @@ object PhoneNav {
         moreId = PHONE_HUB_MORE_ID,
         moreRows = listOf(
             HubRow(VaultFlowTab.TODAY.name, S.NAV_TODAY, S.SUB_TODAY),
+            HubRow(WORK_SYNC_PHONE_ID, S.WK_NAV, S.WK_SUB), // work-plan-sync: laptop time vs plan (via sync)
             HubRow(VaultFlowTab.VAULT.name, S.SEARCH_VAULT, S.MORE_SEARCH_CAP),
             HubRow(VaultFlowTab.ASK.name, S.NAV_ASK, S.MORE_ASK_CAP),
             HubRow(SETTINGS_ID, S.NAV_SETTINGS, S.SUB_SETTINGS),
             HubRow(VaultFlowTab.HEALTH.name, S.NAV_SYSTEM, S.MORE_SYSTEM_CAP),
             HubRow(VaultFlowTab.NIGHT.name, S.NAV_NIGHT, S.MORE_NIGHT_CAP),
+            HubRow(RULES_DESTINATION_ID, S.NAV_RULES, S.RULE_SUB), // owner rules (2026-12-26)
+            HubRow(ACTIVITY_DESTINATION_ID, S.NAV_ACTIVITY, S.ACT_SUB), // activity log (2026-12-26)
         ),
     )
 }

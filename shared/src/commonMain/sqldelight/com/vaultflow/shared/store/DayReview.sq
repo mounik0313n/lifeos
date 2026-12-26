@@ -1,0 +1,30 @@
+-- Day review (lane night-day-review, 2026-12-26). Synced, event-sourced read model of `day.reviewed`
+-- (Irreversible). One row per IST day; the review with the greatest HLC wins (Run again / a second device).
+-- Migration for existing devices: 19.sqm. Cleared by rebuildProjections() like every synced read model.
+CREATE TABLE day_reviews (
+    day TEXT PRIMARY KEY NOT NULL,
+    -- DayReviewedPayload JSON (numbers and item ids only, never titles)
+    data TEXT NOT NULL,
+    completion_pct INTEGER,
+    reviewed_at INTEGER NOT NULL,
+    hlc TEXT NOT NULL,
+    caps TEXT NOT NULL DEFAULT '[]'
+);
+
+upsertDayReview:
+INSERT INTO day_reviews(day, data, completion_pct, reviewed_at, hlc, caps) VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT(day) DO UPDATE SET data = excluded.data, completion_pct = excluded.completion_pct,
+    reviewed_at = excluded.reviewed_at, hlc = excluded.hlc, caps = excluded.caps
+WHERE excluded.hlc > day_reviews.hlc;
+
+selectDayReview:
+SELECT * FROM day_reviews WHERE day = ?;
+
+selectDayReviewsBetween:
+SELECT * FROM day_reviews WHERE day >= ? AND day <= ? ORDER BY day ASC;
+
+selectLatestDayReviewUpTo:
+SELECT * FROM day_reviews WHERE day <= ? ORDER BY day DESC LIMIT 1;
+
+deleteAllDayReviews:
+DELETE FROM day_reviews;

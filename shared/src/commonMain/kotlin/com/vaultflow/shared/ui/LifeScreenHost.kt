@@ -85,3 +85,25 @@ fun LifeScreenHost(hub: () -> LifeHub?) {
 
 /** Life / Dashboard refresh cadence: every 2 s until the first model is built (cold start), then every 60 s. */
 internal fun lifePollDelayMs(hasModel: Boolean): Long = if (hasModel) 60_000L else 2_000L
+
+/**
+ * Desk Life hub (visual revamp 2026-12-26): the bento built from [LifeHub.dashboard] (read models only), refreshed
+ * like the Life screen; a loading skeleton until the hub is ready. [workId] = the platform's Work screen.
+ */
+@Composable
+fun LifeBentoHost(hub: () -> LifeHub?, workId: String?, modifier: androidx.compose.ui.Modifier = androidx.compose.ui.Modifier) {
+    var model by remember { mutableStateOf<com.vaultflow.shared.life.LifeBentoModel?>(null) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            val h = hub()
+            if (h != null) {
+                withContext(Dispatchers.Default) { runCatching { h.dashboard.build() } }
+                    .onSuccess { model = it.bento }
+                    .onFailure { e -> println("VF_UI bento_load_failed reason=${e::class.simpleName}") } // class only
+            }
+            delay(lifePollDelayMs(model != null))
+        }
+    }
+    val m = model
+    if (m == null) com.vaultflow.shared.ui.kit.SkeletonRows(3, modifier) else LifeBentoView(m, modifier, workId)
+}
