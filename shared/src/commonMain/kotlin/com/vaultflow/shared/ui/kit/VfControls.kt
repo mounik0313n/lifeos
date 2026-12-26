@@ -36,7 +36,6 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
@@ -67,8 +66,9 @@ fun VfColors.tone(t: Tone): ToneColors = when (t) {
     Tone.SUCCESS -> ToneColors(success, successSoft)
     Tone.WARNING -> ToneColors(warning, warningSoft)
     Tone.DANGER -> ToneColors(danger, dangerSoft)
-    Tone.INFO -> ToneColors(info, infoSoft)
-    Tone.AI -> ToneColors(ai, aiSoft)
+    // INFO and AI are accent shades: one hue in the whole app.
+    Tone.INFO -> ToneColors(accent, accentSoft)
+    Tone.AI -> ToneColors(accent, accentSoft)
 }
 
 /** Visible 2 dp focus ring (keyboard focus on Desk). Put it before `clickable` / text fields. */
@@ -81,26 +81,16 @@ fun Modifier.vfFocusRing(shape: Shape = VfRadius.m): Modifier {
         .border(VfSize.focusRing, if (focused) ring else Color.Transparent, shape)
 }
 
-/**
- * Glass hairline: on dark a 1 px border whose top edge is brighter (the "inner highlight" that gives
- * elevation without drop shadows); on light a plain border.
- */
+/** Plain 1 dp hairline in the neutral border colour (the name is kept from the old glass look). */
 @Composable
-fun Modifier.glassBorder(shape: Shape = VfRadius.l): Modifier {
-    val c = Vf.colors
-    return if (c.isDark) {
-        border(VfSize.hairline, Brush.verticalGradient(0f to c.highlight, 0.35f to c.border, 1f to c.border), shape)
-    } else {
-        border(VfSize.hairline, c.border, shape)
-    }
-}
+fun Modifier.glassBorder(shape: Shape = VfRadius.l): Modifier = border(VfSize.hairline, Vf.colors.border, shape)
 
-/** Gradient hairline border (hero card, focused command input). */
+/** Accent hairline (hero card, "now" block). Solid: the name is kept from the old gradient border. */
 @Composable
 fun Modifier.gradientBorder(shape: Shape = VfRadius.l, width: Dp = VfSize.hairline): Modifier =
-    border(width, Vf.gradient, shape)
+    border(width, Vf.colors.accentFaint, shape)
 
-/** Glass surface (translucent fill + highlight hairline on dark). `raised` = slightly brighter fill. */
+/** Flat surface with a neutral hairline. `raised` = the slightly lighter raised fill. */
 @Composable
 fun VfSurface(
     modifier: Modifier = Modifier,
@@ -139,11 +129,12 @@ fun VfButton(
     val hovered by interaction.collectIsHoveredAsState()
     val pressed by interaction.collectIsPressedAsState()
     val (bg, fg, border) = when (kind) {
-        ButtonKind.PRIMARY -> Triple(Color.Transparent, c.onAccent, Color.Transparent)
+        ButtonKind.PRIMARY -> Triple(if (pressed || hovered) c.accentStrong else c.accent, c.onAccent, Color.Transparent)
         ButtonKind.SECONDARY -> Triple(c.surface, c.text, c.borderStrong)
         ButtonKind.GHOST -> Triple(Color.Transparent, c.textMuted, Color.Transparent)
         ButtonKind.DANGER -> Triple(c.dangerSoft, c.danger, c.dangerSoft)
-        ButtonKind.AI -> Triple(c.aiSoft, c.ai, c.aiSoft)
+        // Same accent as PRIMARY, but soft: tinted fill + accent hairline.
+        ButtonKind.AI -> Triple(c.accentSoft, c.accent, c.accentFaint)
     }
     val overlay = when {
         !enabled -> Color.Transparent
@@ -159,20 +150,13 @@ fun VfButton(
         else -> VfSize.control
     }
     val primary = kind == ButtonKind.PRIMARY && enabled
-    val glow = if (primary && (hovered || pressed) && c.isDark) {
-        Modifier.shadow(10.dp, shape, ambientColor = c.gradA, spotColor = c.gradA)
-    } else {
-        Modifier
-    }
     Row(
         modifier
             .heightIn(min = height)
-            .then(glow)
             .vfFocusRing(shape)
             .clip(shape)
-            .then(if (primary) Modifier.background(Vf.gradientH) else Modifier)
             .background(if (enabled) bg else c.sunken)
-            .background(animatedOverlay)
+            .then(if (primary) Modifier else Modifier.background(animatedOverlay))
             .border(VfSize.hairline, if (enabled) border else c.border, shape)
             .hoverable(interaction, enabled)
             .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
@@ -308,9 +292,8 @@ fun VfTextField(
                     Modifier
                         .heightIn(min = if (large) VfSize.touch else VfSize.control + VfSpace.xs)
                         .clip(shape)
-                        .then(if (focused && large && c.isDark) Modifier.background(c.accentSoft.copy(alpha = c.accentSoft.alpha * 0.4f)) else Modifier)
                         .background(if (large) c.raised else c.sunken)
-                        .then(if (focused) Modifier.border(VfSize.hairline + VfSize.hairline / 2, Vf.gradientH, shape) else Modifier.glassBorder(shape))
+                        .then(if (focused) Modifier.border(VfSize.hairline + VfSize.hairline / 2, c.accent, shape) else Modifier.glassBorder(shape))
                         .padding(horizontal = VfSpace.m),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(VfSpace.s + VfSpace.xxs),

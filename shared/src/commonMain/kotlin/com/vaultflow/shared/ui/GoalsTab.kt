@@ -129,7 +129,7 @@ private fun GoalCard(goal: GoalUiModel, projects: List<ProjectUiModel>, allGoals
             Column(Modifier.weight(1f)) {
                 Text(goal.title + if (goal.archived) " (archived)" else "", style = Vf.type.title, color = c.text)
                 Row(Modifier.padding(top = VfSpace.xs), horizontalArrangement = Arrangement.spacedBy(VfSpace.xs)) {
-                    if (goal.area.isNotEmpty()) VfChip(goal.area, tone = Tone.INFO)
+                    if (goal.area.isNotEmpty()) VfChip(goal.area, tone = Tone.NEUTRAL)
                     val metric = listOf(goal.target, goal.metric).filter { it.isNotEmpty() }.joinToString(" ")
                     if (metric.isNotEmpty()) VfChip(metric, icon = VfIcons.Target)
                     if (goal.period.isNotEmpty()) VfChip(goal.period, icon = VfIcons.Plan)

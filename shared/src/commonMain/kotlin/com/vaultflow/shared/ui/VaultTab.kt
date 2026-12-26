@@ -109,7 +109,7 @@ private fun SourceChips(r: VaultResultUiModel) {
 @Composable
 private fun ClarifyCardView(cl: ClarifyUiModel, onIntent: (VaultFlowIntent) -> Unit) {
     val c = Vf.colors
-    VfSurface(Modifier.fillMaxWidth(), borderColor = c.ai.copy(alpha = 0.3f)) {
+    VfSurface(Modifier.fillMaxWidth(), borderColor = c.accent.copy(alpha = 0.3f)) {
         Column(Modifier.fillMaxWidth().padding(VfSpace.l)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 VfChip("Reflex", tone = Tone.AI, icon = VfIcons.Sparkle)

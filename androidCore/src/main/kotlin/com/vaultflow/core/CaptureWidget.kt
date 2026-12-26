@@ -3,7 +3,6 @@ package com.vaultflow.core
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.ImageProvider
@@ -11,7 +10,6 @@ import androidx.glance.background
 import androidx.glance.layout.fillMaxWidth
 import androidx.glance.text.FontWeight
 import androidx.glance.text.TextStyle
-import androidx.glance.unit.ColorProvider
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.action.ActionParameters
@@ -51,7 +49,7 @@ class CaptureWidget : GlanceAppWidget() {
                 ) {
                     Text(
                         text = "+ Capture",
-                        style = TextStyle(color = ColorProvider(Color(0xFF07080C)), fontSize = 15.sp, fontWeight = FontWeight.Bold),
+                        style = TextStyle(color = ON_ACCENT, fontSize = 15.sp, fontWeight = FontWeight.Bold),
                     )
                 }
             }

@@ -21,8 +21,8 @@ import kotlinx.coroutines.delay
 private object VaultFlowTrayIcon : Painter() {
     override val intrinsicSize: Size = Size(32f, 32f)
     override fun DrawScope.onDraw() {
-        drawCircle(Color(0xFF3B5BDB))
-        drawCircle(Color.White, radius = size.minDimension / 5f)
+        drawCircle(com.vaultflow.shared.ui.theme.VfPalette.Dark.accent)
+        drawCircle(com.vaultflow.shared.ui.theme.VfPalette.Dark.onAccent, radius = size.minDimension / 5f)
     }
 }
 

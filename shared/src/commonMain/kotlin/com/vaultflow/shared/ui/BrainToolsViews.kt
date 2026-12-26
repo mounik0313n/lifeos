@@ -59,10 +59,10 @@ internal fun AskFacts(facts: List<AskFactUi>) {
 @Composable
 internal fun AskQuestionCard(q: AskQuestionUi, answer: String, running: Boolean, onIntent: (VaultFlowIntent) -> Unit) {
     val c = Vf.colors
-    VfSurface(Modifier.fillMaxWidth(), raised = true, borderColor = c.ai.copy(alpha = 0.35f)) {
+    VfSurface(Modifier.fillMaxWidth(), raised = true, borderColor = c.accent.copy(alpha = 0.35f)) {
         Column(Modifier.fillMaxWidth().padding(VfSpace.l), verticalArrangement = Arrangement.spacedBy(VfSpace.m)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(VfIcons.Sparkle, null, tint = c.ai, modifier = Modifier.size(VfSize.iconM))
+                Icon(VfIcons.Sparkle, null, tint = c.accent, modifier = Modifier.size(VfSize.iconM))
                 Spacer(Modifier.width(VfSpace.s))
                 Text(q.question, style = Vf.type.bodyStrong, color = c.text)
             }
@@ -89,7 +89,7 @@ internal fun AskQuestionCard(q: AskQuestionUi, answer: String, running: Boolean,
 @Composable
 internal fun PlanDraftCard(d: PlanDraftUi, onIntent: (VaultFlowIntent) -> Unit) {
     val c = Vf.colors
-    VfSurface(Modifier.fillMaxWidth(), raised = true, borderColor = c.ai.copy(alpha = 0.35f)) {
+    VfSurface(Modifier.fillMaxWidth(), raised = true, borderColor = c.accent.copy(alpha = 0.35f)) {
         Column(Modifier.fillMaxWidth().padding(VfSpace.l), verticalArrangement = Arrangement.spacedBy(VfSpace.xs)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 VfChip("Draft", tone = Tone.AI, icon = VfIcons.Sparkle)
@@ -110,7 +110,7 @@ internal fun PlanDraftCard(d: PlanDraftUi, onIntent: (VaultFlowIntent) -> Unit) 
                         color = c.textMuted,
                         modifier = Modifier.width(VfSpace.huge + VfSpace.xxl),
                     )
-                    Box(Modifier.width(VfSize.accentBar).height(VfSpace.l).clip(VfRadius.pill).background(c.ai))
+                    Box(Modifier.width(VfSize.accentBar).height(VfSpace.l).clip(VfRadius.pill).background(c.accent))
                     Spacer(Modifier.width(VfSpace.s))
                     Text(b.title.ifBlank { b.kind }, style = Vf.type.bodySmall, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }

@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -76,12 +77,13 @@ object Vf {
     val type: VfType
         @Composable get() = LocalVfType.current
 
-    /** The signature violet → cyan gradient (use sparingly). */
+    /** Solid accent brush. The name is kept from the old gradient so call sites compile; it is flat now. */
     val gradient: Brush
-        @Composable get() = LocalVfColors.current.let { Brush.linearGradient(listOf(it.gradA, it.gradB)) }
+        @Composable get() = SolidColor(LocalVfColors.current.accent)
 
+    /** Solid accent brush (see [gradient]). */
     val gradientH: Brush
-        @Composable get() = LocalVfColors.current.let { Brush.horizontalGradient(listOf(it.gradA, it.gradB)) }
+        @Composable get() = SolidColor(LocalVfColors.current.accent)
 }
 
 private fun materialScheme(c: VfColors): ColorScheme {
@@ -91,11 +93,12 @@ private fun materialScheme(c: VfColors): ColorScheme {
         onPrimary = c.onAccent,
         primaryContainer = c.accentSoft,
         onPrimaryContainer = c.text,
-        secondary = c.ai,
+        secondary = c.accent,
         onSecondary = c.onAccent,
-        secondaryContainer = c.aiSoft,
+        secondaryContainer = c.accentSoft,
         onSecondaryContainer = c.text,
-        tertiary = c.info,
+        tertiary = c.accent,
+        onTertiary = c.onAccent,
         background = c.bg,
         onBackground = c.text,
         surface = c.solid,

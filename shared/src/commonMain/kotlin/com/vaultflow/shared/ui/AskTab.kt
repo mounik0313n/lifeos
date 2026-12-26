@@ -26,11 +26,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -131,25 +126,8 @@ fun AskTab(state: AskUiState, onIntent: (VaultFlowIntent) -> Unit, updates: Brai
 @Composable
 private fun Composer(state: AskUiState, onIntent: (VaultFlowIntent) -> Unit) {
     val canSend = !state.running && state.input.isNotBlank()
-    val c = Vf.colors
-    val gA = c.gradA
-    val gB = c.gradB
-    // Floating command-palette composer: a soft violet/cyan glow pooled under the bar.
-    Box(
-        Modifier.fillMaxWidth().padding(top = VfSpace.m, bottom = VfSpace.l).drawBehind {
-            if (c.isDark) {
-                drawRect(
-                    Brush.radialGradient(
-                        listOf(gA.copy(alpha = 0.20f), gB.copy(alpha = 0.06f), Color.Transparent),
-                        center = Offset(size.width / 2, size.height),
-                        radius = size.width * 0.55f,
-                    ),
-                    topLeft = Offset(0f, -size.height),
-                    size = Size(size.width, size.height * 2.6f),
-                )
-            }
-        },
-    ) {
+    // Composer: a flat raised field (no glow).
+    Box(Modifier.fillMaxWidth().padding(top = VfSpace.m, bottom = VfSpace.l)) {
         VfTextField(
             value = state.input,
             onValueChange = { onIntent(AskIntent.InputChanged(it)) },
@@ -168,8 +146,8 @@ private fun Composer(state: AskUiState, onIntent: (VaultFlowIntent) -> Unit) {
 @Composable
 private fun Thinking() {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(VfSize.avatar).clip(VfRadius.pill).background(Vf.colors.aiSoft), contentAlignment = Alignment.Center) {
-            Icon(VfIcons.Sparkle, "Thinking", tint = Vf.colors.ai, modifier = Modifier.size(VfSize.iconS))
+        Box(Modifier.size(VfSize.avatar).clip(VfRadius.pill).background(Vf.colors.accentSoft), contentAlignment = Alignment.Center) {
+            Icon(VfIcons.Sparkle, "Thinking", tint = Vf.colors.accent, modifier = Modifier.size(VfSize.iconS))
         }
         Spacer(Modifier.width(VfSpace.s + VfSpace.xxs))
         Column(Modifier.width(VfSize.inspector), verticalArrangement = Arrangement.spacedBy(VfSpace.s)) {
@@ -190,7 +168,7 @@ private fun CompanionTurn(last: AskResultUi, onIntent: (VaultFlowIntent) -> Unit
         footer = {
             Column(Modifier.padding(top = VfSpace.m), verticalArrangement = Arrangement.spacedBy(VfSpace.xs)) {
                 AskFacts(last.facts) // Slice 8d
-                if (last.draftIds.isNotEmpty()) Text("Draft plan ready: accept it in the Plan tab.", style = Vf.type.bodySmall, color = Vf.colors.ai)
+                if (last.draftIds.isNotEmpty()) Text("Draft plan ready: accept it in the Plan tab.", style = Vf.type.bodySmall, color = Vf.colors.accent)
                 for (s in last.steps) StepLine(s)
                 Row(Modifier.padding(top = VfSpace.xs), verticalAlignment = Alignment.CenterVertically) {
                     if (last.canUndo) VfButton("Undo this run", { onIntent(AskIntent.UndoSaga(last.runId)) }, icon = VfIcons.Undo, compact = true)

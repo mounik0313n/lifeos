@@ -40,8 +40,6 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -315,28 +313,22 @@ private fun Timeline(
                 m += 60
             }
 
-            // Now-line under the blocks so it never strikes through block text; the gradient time pill\n            // and pulse dot stay visible in the gutter.
+            // Now-line under the blocks so it never strikes through block text; the accent time pill
+            // and pulse dot stay visible in the gutter.
             if (nowMin != null) {
                 Row(Modifier.offset(y = (nowMin * DP_PER_MIN).dp - VfSpace.s).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.width(gutter).padding(start = VfSpace.xs), contentAlignment = Alignment.CenterStart) {
                         Text(
                             IstFormatter.formatTime(plan.dayStartMs + nowMin * 60_000L),
                             style = Vf.type.time,
-                            color = Color.White,
-                            modifier = Modifier.clip(VfRadius.pill).background(Vf.gradientH).padding(horizontal = VfSpace.xs + VfSpace.xxs),
+                            color = c.onAccent,
+                            modifier = Modifier.clip(VfRadius.pill).background(c.accent).padding(horizontal = VfSpace.xs + VfSpace.xxs),
                         )
                     }
                     NowPulseDot()
-                    // Glowing now-line: a soft wide band under a crisp 1.5 dp gradient line.
+                    // Now-line: one crisp 1.5 dp solid accent line.
                     Box(Modifier.weight(1f).height(VfSpace.s), contentAlignment = Alignment.CenterStart) {
-                        val gA = c.gradA
-                        val gB = c.gradB
-                        Box(
-                            Modifier.fillMaxWidth().height(VfSpace.s).drawBehind {
-                                drawRect(Brush.verticalGradient(listOf(Color.Transparent, gA.copy(alpha = 0.22f), Color.Transparent)))
-                            },
-                        )
-                        Box(Modifier.fillMaxWidth().height(1.5.dp).background(Brush.horizontalGradient(listOf(gA, gB, gB.copy(alpha = 0.15f)))))
+                        Box(Modifier.fillMaxWidth().height(1.5.dp).background(c.accent))
                     }
                 }
             }
@@ -430,19 +422,19 @@ internal fun blockTags(b: PlanBlockUiModel): String = buildString {
 
 private const val NOT_TODAY_CAP = 10
 
-/** Now-line head: a solid gradient dot with a slow, soft halo pulse. */
+/** Now-line head: a solid accent dot with a slow, flat halo pulse. */
 @Composable
 private fun NowPulseDot() {
     val c = Vf.colors
     val pulse = rememberInfiniteTransition()
     val r by pulse.animateFloat(0.35f, 1f, infiniteRepeatable(tween(1600, easing = LinearEasing), RepeatMode.Reverse))
-    val gA = c.gradA
+    val a = c.accent
     Box(Modifier.size(VfSpace.l), contentAlignment = Alignment.Center) {
         Box(
             Modifier.size(VfSpace.l).drawBehind {
-                drawCircle(Brush.radialGradient(listOf(gA.copy(alpha = 0.55f * r), Color.Transparent)), radius = size.minDimension / 2)
+                drawCircle(a.copy(alpha = 0.22f * r), radius = size.minDimension / 2)
             },
         )
-        Box(Modifier.size(VfSpace.s).clip(VfRadius.pill).background(Vf.gradient))
+        Box(Modifier.size(VfSpace.s).clip(VfRadius.pill).background(a))
     }
 }

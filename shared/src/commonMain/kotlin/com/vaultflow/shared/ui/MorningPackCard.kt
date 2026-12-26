@@ -21,7 +21,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import com.vaultflow.shared.night.PackEntryKind
@@ -46,12 +45,12 @@ fun MorningPackCard(pack: MorningPackUiModel, onIntent: (VaultFlowIntent) -> Uni
     // Now shows the briefing collapsed (minimal); Night shows it open.
     var expanded by remember(pack.day) { mutableStateOf(!collapsible) }
     VfSurface(Modifier.fillMaxWidth(), shape = VfRadius.xl) {
-        Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(c.aiSoft, c.surface))).padding(VfSpace.l)) {
+        Column(Modifier.fillMaxWidth().padding(VfSpace.l)) {
             Row(
                 Modifier.then(if (collapsible) Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) { expanded = !expanded } else Modifier),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(VfIcons.Sun, null, tint = c.ai, modifier = Modifier.size(VfSize.iconM))
+                Icon(VfIcons.Sun, null, tint = c.accent, modifier = Modifier.size(VfSize.iconM))
                 Spacer(Modifier.width(VfSpace.s))
                 Column(Modifier.weight(1f)) {
                     Text("Morning briefing", style = Vf.type.title, color = c.text)

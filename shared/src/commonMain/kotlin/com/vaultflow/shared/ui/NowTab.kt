@@ -186,17 +186,16 @@ private fun TodayStrip(plan: PlanUiState, max: Int, onIntent: (VaultFlowIntent) 
 private fun HeroCard(item: ItemUiModel, projects: List<ProjectUiModel>, done: Int, total: Int, onIntent: (VaultFlowIntent) -> Unit) {
     val c = Vf.colors
     val shape = VfRadius.xl
-    // Signature card: gradient hairline, faint violet wash from the top-left, glass fill.
+    // Signature card: flat raised fill, accent hairline.
     Box(
         Modifier.fillMaxWidth()
             .clip(shape)
             .background(c.raised)
-            .background(Brush.linearGradient(listOf(c.gradA.copy(alpha = if (c.isDark) 0.16f else 0.07f), Color.Transparent, c.gradB.copy(alpha = if (c.isDark) 0.07f else 0.04f))))
             .gradientBorder(shape),
     ) {
         val compact = Vf.compact
         Column(Modifier.fillMaxWidth().padding(if (compact) VfSpace.l else VfSpace.xxl)) {
-            Text(tr(S.NOW_NEXT_ACTION), style = Vf.type.overline.copy(brush = Vf.gradientH), color = c.accent)
+            Text(tr(S.NOW_NEXT_ACTION), style = Vf.type.overline, color = c.accent)
             Spacer(Modifier.height(VfSpace.m))
             Text(item.title, style = Vf.type.headline.copy(fontSize = if (compact) 22.sp else 24.sp, lineHeight = if (compact) 28.sp else 30.sp), color = c.text, maxLines = 3, overflow = TextOverflow.Ellipsis)
             if (item.body.isNotBlank() && item.body != item.title) {
@@ -205,8 +204,8 @@ private fun HeroCard(item: ItemUiModel, projects: List<ProjectUiModel>, done: In
             // At most two chips: project (or area), priority.
             Row(Modifier.padding(top = VfSpace.m), horizontalArrangement = Arrangement.spacedBy(VfSpace.xs + VfSpace.xxs)) {
                 val project = item.projectId?.let { pid -> projects.firstOrNull { it.id == pid }?.title }
-                if (project != null) VfChip(project, icon = VfIcons.Target, tone = Tone.ACCENT) else item.area?.let { VfChip(it, tone = Tone.INFO) }
-                HumanFormat.priority(item.priority)?.let { VfChip(it, tone = Tone.WARNING, icon = VfIcons.Flag) }
+                if (project != null) VfChip(project, icon = VfIcons.Target, tone = Tone.ACCENT) else item.area?.let { VfChip(it, tone = Tone.NEUTRAL) }
+                HumanFormat.priority(item.priority)?.let { VfChip(it, tone = if (item.priority >= 3) Tone.WARNING else Tone.NEUTRAL, icon = VfIcons.Flag) }
             }
             HeroStats(item, done, total)
             // One primary action per screen.
@@ -265,7 +264,7 @@ internal fun countdown(ms: Long): String {
 internal fun blockTone(b: PlanBlockUiModel): Tone = when {
     b.status == "done" || b.status == "skipped" -> Tone.NEUTRAL
     b.overdue -> Tone.DANGER
-    b.kind == "habit" -> Tone.SUCCESS
+    b.kind == "habit" -> Tone.NEUTRAL
     b.status == "started" -> Tone.AI
     else -> Tone.ACCENT
 }

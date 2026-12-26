@@ -57,7 +57,7 @@ internal fun GuidePrimaryCard(g: GuideUiState, onIntent: (VaultFlowIntent) -> Un
     val c = Vf.colors
     val p = g.primary ?: return
     VfCard(raised = true) {
-        Text(tr(S.NOW_DO_THIS), style = Vf.type.overline.copy(brush = Vf.gradientH), color = c.accent)
+        Text(tr(S.NOW_DO_THIS), style = Vf.type.overline, color = c.accent)
         Spacer(Modifier.height(VfSpace.s))
         Text(p.label, style = Vf.type.headline, color = c.text, maxLines = 3, overflow = TextOverflow.Ellipsis)
         if (p.why.isNotBlank()) Text(p.why, style = Vf.type.body, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = VfSpace.xs))

@@ -173,7 +173,7 @@ internal fun CommandBarContent(
     val q = input.trim().lowercase()
     val hints = if (q.isEmpty()) COMMAND_HINTS else COMMAND_HINTS.filter { it.prefix.isNotEmpty() && it.prefix.trim().startsWith(q.substringBefore(' ')) }
     Column(
-        // Glass panel: opaque base (it is its own opaque, square window), static aurora, highlight hairline.
+        // Flat panel: opaque base (it is its own opaque, square window) and a neutral hairline.
         Modifier.fillMaxSize().background(c.solid).aurora().glassBorder(androidx.compose.ui.graphics.RectangleShape).padding(VfSpace.m),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -218,7 +218,7 @@ internal fun CommandBarContent(
                                 else -> VfIcons.Mic
                             },
                             contentDescription = null,
-                            tint = if (h.title == "Ask the companion") c.ai else c.textMuted,
+                            tint = if (h.title == "Ask the companion") c.accent else c.textMuted,
                             modifier = Modifier.size(VfSize.iconM),
                         )
                     },

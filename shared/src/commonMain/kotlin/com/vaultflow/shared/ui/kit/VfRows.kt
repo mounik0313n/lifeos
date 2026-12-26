@@ -42,7 +42,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -170,16 +169,15 @@ private fun Illustration(art: EmptyArt) {
         EmptyArt.TARGET -> VfIcons.Target
         EmptyArt.CHECK -> VfIcons.Check
     }
-    val gA = c.gradA
-    val gB = c.gradB
+    val arc = c.accent
     val ring = c.borderStrong
-    // Minimal line art: two thin concentric arcs in the signature gradient around a line glyph.
+    // Minimal line art: two thin concentric rings and one short solid accent arc around a line glyph.
     Box(Modifier.size(96.dp), contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(96.dp)) {
             val r = size.minDimension / 2
             drawCircle(ring, radius = r - 1f, style = Stroke(1f))
             drawArc(
-                Brush.sweepGradient(listOf(gA, gB, gA)),
+                arc,
                 startAngle = -70f,
                 sweepAngle = 140f,
                 useCenter = false,
@@ -190,23 +188,16 @@ private fun Illustration(art: EmptyArt) {
         Icon(icon, contentDescription = null, tint = c.textMuted, modifier = Modifier.size(VfSize.iconL + VfSpace.xs))
     }
 }
-/** Shimmering placeholder block. */
+/** Placeholder block: a flat fill that gently pulses (no gradient shimmer). */
 @Composable
 fun Skeleton(modifier: Modifier = Modifier, width: Dp? = null, height: Dp = 12.dp) {
     val c = Vf.colors
     val t = rememberInfiniteTransition()
-    // Shimmer: a soft highlight band sweeping left → right across the placeholder.
-    val x by t.animateFloat(-0.4f, 1.4f, infiniteRepeatable(tween(1400, easing = LinearEasing), RepeatMode.Restart))
+    val a by t.animateFloat(0.55f, 1f, infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Reverse))
     val base = if (c.isDark) c.raised else c.sunken
-    val hi = if (c.isDark) c.highlight else c.surface
     var m = modifier.height(height)
     m = if (width != null) m.width(width) else m.fillMaxWidth()
-    Box(
-        m.clip(VfRadius.s).background(base).drawBehind {
-            val w = size.width
-            drawRect(Brush.horizontalGradient(listOf(Color.Transparent, hi, Color.Transparent), startX = (x - 0.3f) * w, endX = (x + 0.3f) * w))
-        },
-    )
+    Box(m.clip(VfRadius.s).drawBehind { drawRect(base.copy(alpha = a)) })
 }
 
 /** Skeleton list rows while data loads. */
@@ -238,8 +229,6 @@ fun ProgressRing(
     val c = Vf.colors
     val fg = color ?: c.accent
     val p = progress.coerceIn(0f, 1f)
-    val gA = c.gradA
-    val gB = c.gradB
     Box(modifier.size(size).semantics { if (description.isNotEmpty()) contentDescription = description }, contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(size)) {
             val sw = stroke.toPx()
@@ -248,11 +237,7 @@ fun ProgressRing(
             drawArc(c.sunken, 0f, 360f, false, Offset(inset, inset), arcSize, style = Stroke(sw))
             drawArc(c.border, 0f, 360f, false, Offset(inset, inset), arcSize, style = Stroke(1f))
             if (p > 0f) {
-                if (color == null) {
-                    drawArc(Brush.linearGradient(listOf(gA, gB)), -90f, 360f * p, false, Offset(inset, inset), arcSize, style = Stroke(sw, cap = StrokeCap.Round))
-                } else {
-                    drawArc(fg, -90f, 360f * p, false, Offset(inset, inset), arcSize, style = Stroke(sw, cap = StrokeCap.Round))
-                }
+                drawArc(fg, -90f, 360f * p, false, Offset(inset, inset), arcSize, style = Stroke(sw, cap = StrokeCap.Round))
             }
         }
         if (label != null) Text(label, style = Vf.type.time, color = c.text)
@@ -280,8 +265,8 @@ fun TimelineBlock(
     val t = c.tone(if (fixed) Tone.NEUTRAL else tone)
     val shape = VfRadius.m
     val hatch = c.border
-    // Glass chip: surface fill, a faint wash of the block colour fading left → right, coloured left edge.
-    val wash = if (fixed || done) Brush.horizontalGradient(listOf(c.sunken, c.sunken)) else Brush.horizontalGradient(listOf(t.fg.copy(alpha = if (c.isDark) 0.16f else 0.10f), t.fg.copy(alpha = 0.03f)))
+    // Flat chip: surface fill, an even faint tint of the block colour, coloured left edge.
+    val wash = if (fixed || done) c.sunken else t.fg.copy(alpha = if (c.isDark) 0.10f else 0.06f)
     Row(
         modifier
             .clip(shape)
@@ -300,7 +285,7 @@ fun TimelineBlock(
             }
             .then(
                 if (selected) {
-                    Modifier.border(VfSize.focusRing, Brush.horizontalGradient(listOf(c.gradA, c.gradB)), shape)
+                    Modifier.border(VfSize.focusRing, c.accent, shape)
                 } else {
                     Modifier.border(VfSize.hairline, if (fixed) c.border else t.fg.copy(alpha = 0.22f), shape)
                 },

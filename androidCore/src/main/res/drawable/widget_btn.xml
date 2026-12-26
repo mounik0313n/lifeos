@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Primary action pill: the app's violet → cyan accent gradient. -->
+<!-- Primary action pill: solid accent (VfPalette.Dark.accent). -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-    <gradient android:angle="0" android:startColor="#FF8B5CF6" android:endColor="#FF22D3EE" />
+    <solid android:color="#FFA78BFA" />
     <corners android:radius="999dp" />
 </shape>

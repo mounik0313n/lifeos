@@ -146,9 +146,9 @@ fun ChatBubble(
     ) {
         if (fromCompanion) {
             Box(
-                Modifier.size(VfSize.avatar).clip(VfRadius.pill).background(c.aiSoft).border(VfSize.hairline, c.ai.copy(alpha = 0.3f), VfRadius.pill),
+                Modifier.size(VfSize.avatar).clip(VfRadius.pill).background(c.accentSoft).border(VfSize.hairline, c.accent.copy(alpha = 0.3f), VfRadius.pill),
                 contentAlignment = Alignment.Center,
-            ) { Icon(VfIcons.Sparkle, "Companion", tint = c.ai, modifier = Modifier.size(VfSize.iconS)) }
+            ) { Icon(VfIcons.Sparkle, "Companion", tint = c.accent, modifier = Modifier.size(VfSize.iconS)) }
             Spacer(Modifier.width(VfSpace.s + VfSpace.xxs))
         }
         val shape = VfRadius.l
@@ -159,7 +159,7 @@ fun ChatBubble(
                 .then(if (fromCompanion) Modifier.glassBorder(shape) else Modifier.border(VfSize.hairline, c.accent.copy(alpha = 0.25f), shape))
                 .padding(horizontal = VfSpace.l, vertical = VfSpace.m),
         ) {
-            if (meta != null) Text(meta, style = Vf.type.caption, color = if (fromCompanion) c.ai else c.textMuted, modifier = Modifier.padding(bottom = VfSpace.xs))
+            if (meta != null) Text(meta, style = Vf.type.caption, color = if (fromCompanion) c.accent else c.textMuted, modifier = Modifier.padding(bottom = VfSpace.xs))
             Text(text, style = Vf.type.body, color = c.text)
             if (footer != null) {
                 Spacer(Modifier.width(VfSpace.s))

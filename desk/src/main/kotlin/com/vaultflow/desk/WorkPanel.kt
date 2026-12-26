@@ -158,14 +158,14 @@ private fun Stat(label: String, value: String, tone: Tone, modifier: Modifier) {
     }
 }
 
-private val laneTones = listOf(Tone.ACCENT, Tone.INFO, Tone.AI, Tone.SUCCESS, Tone.WARNING)
-
 @Composable
 private fun spanColor(w: WorkSpan, all: List<WorkSpan>): Color {
     val c = Vf.colors
     if (w.distractionSeconds > w.seconds / 2) return c.danger
     val apps = all.map { it.repo ?: it.app }.distinct()
-    return c.tone(laneTones[apps.indexOf(w.repo ?: w.app).coerceAtLeast(0) % laneTones.size]).fg
+    // Lanes are accent shades and greys (SOLID theme); only distraction is red.
+    val lanes = listOf(c.accent, c.textMuted, c.accentStrong, c.textFaint, c.borderStrong)
+    return lanes[apps.indexOf(w.repo ?: w.app).coerceAtLeast(0) % lanes.size]
 }
 
 /** Horizontal day bar: every span placed on a [first start, now] track with an hour scale. */

@@ -40,7 +40,6 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
@@ -179,37 +178,27 @@ private fun Sidebar(
 }
 
 /**
- * Static aurora: two large, very low-alpha radial glows (violet top-right, cyan bottom-left) drawn
- * behind the content. No animation, so it costs one draw per frame of the parent only.
+ * Background treatment behind the content. The SOLID theme has none (the old aurora glows are gone);
+ * kept as a no-op so the screens that call it need no change.
  */
-@Composable
-fun Modifier.aurora(): Modifier {
-    val c = Vf.colors
-    val a = c.auroraA
-    val b = c.auroraB
-    return drawBehind {
-        val r = maxOf(size.width, size.height)
-        drawRect(Brush.radialGradient(listOf(a, Color.Transparent), center = Offset(size.width * 0.82f, -size.height * 0.08f), radius = r * 0.62f))
-        drawRect(Brush.radialGradient(listOf(b, Color.Transparent), center = Offset(size.width * 0.05f, size.height * 1.05f), radius = r * 0.55f))
-    }
-}
+fun Modifier.aurora(): Modifier = this
 
-/** Logo: gradient tile with the vault glyph. */
+/** Logo: solid accent tile with the vault glyph. */
 @Composable
 fun BrandMark(modifier: Modifier = Modifier) {
     val c = Vf.colors
     Box(
-        modifier.size(VfSize.avatar).clip(VfRadius.m).background(Brush.linearGradient(listOf(c.gradA, c.gradB))),
+        modifier.size(VfSize.avatar).clip(VfRadius.m).background(c.accent),
         contentAlignment = Alignment.Center,
-    ) { Icon(VfIcons.Vault, contentDescription = null, tint = Color.White, modifier = Modifier.size(VfSize.iconS)) }
+    ) { Icon(VfIcons.Vault, contentDescription = null, tint = c.onAccent, modifier = Modifier.size(VfSize.iconS)) }
 }
 
-/** Small status dot with a soft halo (live / health lights). */
+/** Small status dot with a flat soft ring (live / health lights). */
 @Composable
 fun GlowDot(color: Color, modifier: Modifier = Modifier, size: androidx.compose.ui.unit.Dp = VfSize.dot) {
     Box(
         modifier.size(size * 2.4f).drawBehind {
-            drawCircle(Brush.radialGradient(listOf(color.copy(alpha = 0.45f), Color.Transparent)), radius = this.size.minDimension / 2)
+            drawCircle(color.copy(alpha = 0.18f), radius = this.size.minDimension / 2)
         },
         contentAlignment = Alignment.Center,
     ) { Box(Modifier.size(size).clip(VfRadius.pill).background(color)) }
@@ -221,8 +210,7 @@ private fun SidebarRow(item: NavItem, selected: Boolean, hint: String?, onClick:
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
     val shape = VfRadius.m
-    val gA = c.gradA
-    val gB = c.gradB
+    val bar = c.accent
     Row(
         Modifier
             .fillMaxWidth()
@@ -231,18 +219,17 @@ private fun SidebarRow(item: NavItem, selected: Boolean, hint: String?, onClick:
             .clip(shape)
             .background(
                 when {
-                    selected -> c.raised
+                    selected -> c.accentSoft
                     hovered -> c.hover
                     else -> Color.Transparent
                 },
             )
-            .then(if (selected) Modifier.glassBorder(shape) else Modifier)
             .drawBehind {
-                // Active indicator: a short gradient pill on the left edge.
+                // Active indicator: a short solid accent pill on the left edge.
                 if (selected) {
                     val h = size.height * 0.5f
                     drawRoundRect(
-                        Brush.verticalGradient(listOf(gA, gB)),
+                        bar,
                         topLeft = Offset(0f, (size.height - h) / 2),
                         size = Size(3.dp.toPx(), h),
                         cornerRadius = CornerRadius(2.dp.toPx()),
@@ -452,13 +439,13 @@ private fun RowScope.BottomItem(label: String, icon: ImageVector, count: Int?, s
     ) {
         Box(
             Modifier.clip(VfRadius.pill)
-                .then(if (selected) Modifier.background(c.accentSoft).border(VfSize.hairline, Brush.horizontalGradient(listOf(c.gradA, c.gradB)), VfRadius.pill) else Modifier)
+                .then(if (selected) Modifier.background(c.accentSoft).border(VfSize.hairline, c.accentFaint, VfRadius.pill) else Modifier)
                 .padding(horizontal = VfSpace.l, vertical = VfSpace.xs),
             contentAlignment = Alignment.Center,
         ) {
             Icon(icon, null, tint = if (selected) c.text else c.textMuted, modifier = Modifier.size(VfSize.iconL))
             if (count != null && count > 0) {
-                Box(Modifier.align(Alignment.TopEnd).offset(x = VfSpace.s, y = -VfSpace.xxs).size(VfSpace.xs + VfSpace.xxs).clip(VfRadius.pill).background(Brush.linearGradient(listOf(c.gradA, c.gradB))))
+                Box(Modifier.align(Alignment.TopEnd).offset(x = VfSpace.s, y = -VfSpace.xxs).size(VfSpace.xs + VfSpace.xxs).clip(VfRadius.pill).background(c.accent))
             }
         }
         // Text starts with the label so phone harnesses find "Now", "Inbox", ... by prefix.

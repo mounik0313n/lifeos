@@ -135,7 +135,7 @@ internal fun VoiceStrip(voice: DeskVoice) {
         }
         is VoiceState.Running -> StripText(if (s.route == VoiceRoute.CAPTURE) "Saving…" else "Thinking (local model)…")
         is VoiceState.Speaking -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
-            Icon(VfIcons.Sparkle, null, tint = c.ai, modifier = Modifier.size(VfSize.iconS))
+            Icon(VfIcons.Sparkle, null, tint = c.accent, modifier = Modifier.size(VfSize.iconS))
             Text(s.message.take(200), style = Vf.type.body, color = c.text, modifier = Modifier.weight(1f, fill = false))
             VfButton("Stop voice", { voice.session.stopSpeaking() }, kind = ButtonKind.GHOST, compact = true)
         }

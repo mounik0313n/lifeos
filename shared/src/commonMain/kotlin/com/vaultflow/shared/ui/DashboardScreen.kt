@@ -89,7 +89,8 @@ fun DashboardScreen(model: DashboardModel?, lifeId: String, modifier: Modifier =
             Text("Loading…", style = Vf.type.body, color = c.textMuted)
             return@Column
         }
-        val areaColors = listOf(c.accent, c.success, c.info, c.warning, c.textFaint)
+        // Shades of the one accent plus greys (SOLID theme): no rainbow of area colours.
+        val areaColors = listOf(c.accent, c.accentStrong, c.textMuted, c.textFaint, c.borderStrong)
         val base: List<@Composable (Modifier) -> Unit> = listOf(
             { m -> WeekCard(model, areaColors, m) { go(lifeId) } },
             { m -> HealthCard(model, m) { go(lifeId) } },
@@ -182,9 +183,9 @@ private fun HealthCard(m: DashboardModel, modifier: Modifier, onClick: () -> Uni
             Empty("No Health Connect data yet. Grant it in Settings → Connectors on the phone.")
             return@DashCard
         }
-        TrendRow("Sleep", m.sleepMin, c.info) { "${it / 60}h${(it % 60).toString().padStart(2, '0')}" }
-        TrendRow("Steps", m.steps, c.success) { it.toString() }
-        TrendRow("Rest HR", m.restingHr, c.danger) { "$it bpm" }
+        TrendRow("Sleep", m.sleepMin, c.accent) { "${it / 60}h${(it % 60).toString().padStart(2, '0')}" }
+        TrendRow("Steps", m.steps, c.accent) { it.toString() }
+        TrendRow("Rest HR", m.restingHr, c.accent) { "$it bpm" }
     }
 }
 
@@ -305,7 +306,7 @@ private fun SkillsCard(m: DashboardModel, modifier: Modifier, onClick: () -> Uni
             Empty("Log practice like \"Kotlin 30 min\" or \"DSA chadivanu 20 min\".")
             return@DashCard
         }
-        if (m.skillsWeek.isNotEmpty()) MinuteBars(m.skillsWeek, Vf.colors.info)
+        if (m.skillsWeek.isNotEmpty()) MinuteBars(m.skillsWeek, Vf.colors.accent)
         if (m.streaks.isNotEmpty()) {
             Gap(VfSpace.xs)
             Row(horizontalArrangement = Arrangement.spacedBy(VfSpace.xs)) {
@@ -324,7 +325,7 @@ private fun FoodCard(m: DashboardModel, modifier: Modifier, onClick: () -> Unit)
             Empty("Log meals like \"lunch 2 roti dal\" or \"2 glasses water\" in the capture box.")
             return@DashCard
         }
-        Bars(m.kcalWeek, c.warning, m.kcalTarget)
+        Bars(m.kcalWeek, c.accent, m.kcalTarget)
         DayAxis(m.dayLabels)
         Gap(VfSpace.xs)
         Text(

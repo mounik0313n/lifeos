@@ -6,11 +6,10 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
-import android.graphics.SweepGradient
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.withRotation
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
@@ -43,6 +42,7 @@ import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
+import com.vaultflow.shared.ui.theme.VfPalette
 import com.vaultflow.shared.ui.widget.AgendaRow
 import com.vaultflow.shared.ui.widget.WidgetSnapshot
 import kotlinx.coroutines.CoroutineScope
@@ -54,14 +54,15 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-// Home-screen widgets (dark glass, violet → cyan accent). They render WidgetSnapshot (pure mapping in
-// shared/) and route every action to the runtime / ReminderEngine, which append events.
+// Home-screen widgets (the app's SOLID dark theme: flat surface, one violet accent). They render
+// WidgetSnapshot (pure mapping in shared/) and route every action to the runtime / ReminderEngine,
+// which append events. Colours come from the shared VfPalette.Dark so widgets match the app.
 
-private val TEXT = ColorProvider(Color(0xFFEDEEF3))
-private val MUTED = ColorProvider(Color(0xFFA3A8B7))
-private val ACCENT = ColorProvider(Color(0xFFA78BFA))
-private val DANGER = ColorProvider(Color(0xFFF87171))
-private val ON_ACCENT = ColorProvider(Color(0xFF07080C))
+private val TEXT = ColorProvider(VfPalette.Dark.text)
+private val MUTED = ColorProvider(VfPalette.Dark.textMuted)
+private val ACCENT = ColorProvider(VfPalette.Dark.accent)
+private val DANGER = ColorProvider(VfPalette.Dark.danger)
+internal val ON_ACCENT = ColorProvider(VfPalette.Dark.onAccent)
 private val ITEM_ID = ActionParameters.Key<String>("item_id")
 
 /** Loads the snapshot for a widget render; null while the device is locked (credential storage). */
@@ -200,7 +201,7 @@ internal fun freeLabel(min: Int): String = when {
     else -> "${min / 60}h ${(min % 60).toString().padStart(2, '0')}m free today"
 }
 
-/** Progress ring as a bitmap (Glance has no arc primitive): faint track + violet → cyan sweep. */
+/** Progress ring as a bitmap (Glance has no arc primitive): border-grey track + solid accent arc. */
 internal fun ringBitmap(progress: Float, sizePx: Int): Bitmap {
     val size = sizePx.coerceAtLeast(8)
     val bmp = createBitmap(size, size)
@@ -208,11 +209,11 @@ internal fun ringBitmap(progress: Float, sizePx: Int): Bitmap {
     val stroke = size * 0.1f
     val rect = RectF(stroke, stroke, size - stroke, size - stroke)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = stroke; strokeCap = Paint.Cap.ROUND }
-    paint.color = 0x26FFFFFF
+    paint.color = VfPalette.Dark.borderStrong.toArgb()
     canvas.drawArc(rect, 0f, 360f, false, paint)
     val sweep = 360f * progress.coerceIn(0f, 1f)
     if (sweep > 0f) {
-        paint.shader = SweepGradient(size / 2f, size / 2f, intArrayOf(0xFF8B5CF6.toInt(), 0xFF22D3EE.toInt(), 0xFF8B5CF6.toInt()), null)
+        paint.color = VfPalette.Dark.accent.toArgb()
         canvas.withRotation(-90f, size / 2f, size / 2f) { drawArc(rect, 0f, sweep, false, paint) }
     }
     return bmp

@@ -109,8 +109,9 @@ private fun ItemChips(item: ItemUiModel, projects: List<ProjectUiModel>) {
         if (item.isPending) add(Spec("Queued", Tone.WARNING, null))
         if (item.sensitivity != "normal") add(Spec(item.sensitivity.replaceFirstChar { it.uppercase() }, Tone.AI, VfIcons.Lock))
         if (item.kind != "task") add(Spec(item.kind.replaceFirstChar { it.uppercase() }, Tone.NEUTRAL, null))
-        item.area?.let { add(Spec(it, Tone.INFO, null)) }
-        HumanFormat.priority(item.priority)?.let { add(Spec(it, if (item.priority >= 3) Tone.DANGER else Tone.WARNING, VfIcons.Flag)) }
+        item.area?.let { add(Spec(it, Tone.NEUTRAL, null)) }
+        // Quiet chips: only high priority (P1) is coloured, and only with the warning tone.
+        HumanFormat.priority(item.priority)?.let { add(Spec(it, if (item.priority >= 3) Tone.WARNING else Tone.NEUTRAL, VfIcons.Flag)) }
         item.estimateMin?.let { add(Spec("${it}m", Tone.NEUTRAL, VfIcons.Clock)) }
             ?: item.projectId?.let { pid -> projects.firstOrNull { it.id == pid }?.let { add(Spec(it.title, Tone.ACCENT, VfIcons.Target)) } }
     }
