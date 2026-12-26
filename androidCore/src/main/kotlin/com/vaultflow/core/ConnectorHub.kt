@@ -43,6 +43,7 @@ class ConnectorHub(private val app: VaultFlowApplication, private val scope: Cor
                 ConnectorService(
                     ready.database, ready.eventStore, { System.currentTimeMillis() }, all,
                     onFixedEventsChanged = { app.runtime.replanToday(DayPlanService.TRIGGER_FIXED_ADDED) },
+                    recordPayments = false, // Money removed (owner decision 2026-12-26)
                 ),
             )
             ConnectorWorker.schedule(app)

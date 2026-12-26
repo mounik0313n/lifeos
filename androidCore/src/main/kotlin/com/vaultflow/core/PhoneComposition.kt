@@ -67,7 +67,7 @@ class PhoneComposition(
     suspend fun start() {
         val ready = runtime.awaitReady()
         engines.start("guardian") { runtime.attachGuardian(guardian, onLeaveSafeMode = { PhoneStartGuard(app).markCleanStart() }) }
-        connectors = engines.start("connectors") { ConnectorService(ready.database, ready.eventStore, clock, listOf(AndroidDeviceConnector(app)), bus) }
+        connectors = engines.start("connectors") { ConnectorService(ready.database, ready.eventStore, clock, listOf(AndroidDeviceConnector(app)), bus, recordPayments = false) }
         rules = engines.start("rules") {
             RulesEngine(ready.database, ready.eventStore, clock, AndroidNudgeSink(app), DefaultRules.ALL + CoachRules.ALL, deviceAffinity = "phone", onStateChanged = { runtime.refreshState() })
         }

@@ -720,7 +720,8 @@ if (-not $SkipPhoneCompletion) {
 
     # U1. Synthetic UPI debit (GPay package, synthetic text) -> ledger; U2. OTP dropped before storage.
     $u1 = Invoke-PhoneDebug "UPI_INJECT" "--es pkg com.google.android.apps.nbu.paisa.user --es title 'Payment successful' --es text 'You paid Rs.1234.00 to SYNTHETIC SHOP'" "VF_CONNECTOR" "UPI_INJECT"
-    Add-Result "Slice 10 UPI debit -> ledger" ($(if ($u1 -match "result=Transaction") { "PASS" } else { "FAIL" })) ($(if ($u1) { ($u1 -replace '.*UPI_INJECT ', '') } else { "no UPI_INJECT line" }))
+    # Money removed (owner decision 2026-12-26): a payment notification must NOT be stored.
+    Add-Result "Payment notification not stored" ($(if ($u1 -match "result=NotTransaction") { "PASS" } else { "FAIL" })) ($(if ($u1) { ($u1 -replace '.*UPI_INJECT ', '') } else { "no UPI_INJECT line" }))
     $u2 = Invoke-PhoneDebug "UPI_INJECT" "--es pkg com.google.android.apps.nbu.paisa.user --es title 'GPay' --es text '482913 is your OTP. Do not share it'" "VF_CONNECTOR" "UPI_INJECT"
     Add-Result "Slice 10 OTP dropped before storage" ($(if ($u2 -match "result=DroppedSensitive") { "PASS" } else { "FAIL" })) ($(if ($u2) { ($u2 -replace '.*UPI_INJECT ', '') } else { "no UPI_INJECT line" }))
     $u3 = Invoke-PhoneDebug "CONNECTOR_STATUS" "" "VF_CONNECTOR" "CONNECTOR_STATUS"

@@ -60,6 +60,12 @@ class ConnectorService(
     val connectors: List<Connector>,
     private val bus: SignalBus = SignalBus(),
     private val onFixedEventsChanged: suspend () -> Unit = {},
+    /**
+     * Owner decision (2026-12-26): Money is removed from the app. When false, a parsed payment
+     * notification is counted as `not_transaction` and nothing about it (amount, counterparty, app)
+     * is stored. OTP/PIN text is still dropped first by the parser. Tests keep the old behaviour.
+     */
+    private val recordPayments: Boolean = true,
 ) {
     private val conn = database.connectorsQueries
     private val night = database.nightQueries
@@ -82,6 +88,10 @@ class ConnectorService(
             UpiParseResult.NotTransaction -> bump(ConnectorIds.NOTIFICATIONS) { it.copy(notTransaction = it.notTransaction + 1) }
             UpiParseResult.MailCounted -> Unit
             is UpiParseResult.Transaction -> {
+                if (!recordPayments) {
+                    bump(ConnectorIds.NOTIFICATIONS) { it.copy(notTransaction = it.notTransaction + 1) }
+                    return UpiParseResult.NotTransaction
+                }
                 val signal = Signal(
                     id = SignalIds.of(SignalKinds.MONEY_UPI, "${n.pkg}|${n.key}|${n.postedAt}"),
                     source = ConnectorIds.NOTIFICATIONS,
