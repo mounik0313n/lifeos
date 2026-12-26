@@ -95,6 +95,7 @@ class AskRelayService(
             outcome = it.outcome,
             answeredAt = it.answered_at,
             fromThisDevice = it.node == localNode,
+            runId = it.run_id,
         )
     }
 

@@ -372,7 +372,7 @@ private fun TabContent(state: VaultFlowUiState, tab: VaultFlowTab, onIntent: (Va
         VaultFlowTab.NOW -> NowTab(state, onIntent)
         VaultFlowTab.INBOX -> InboxTab(state, onIntent)
         VaultFlowTab.PLAN -> PlanTab(state.plan, onIntent)
-        VaultFlowTab.ASK -> AskTab(state.ask, onIntent, state.brainUpdates) // Slice 9c: + Brain updates
+        VaultFlowTab.ASK -> AskTab(state.ask, onIntent) // assistant updates live in Settings → Labs, never in the thread
         VaultFlowTab.GOALS -> GoalsTab(state.goals, onIntent) // Slice 5a
         VaultFlowTab.VAULT -> VaultTab(state.vault, state.goals.projects, onIntent) // Slice 9a
         VaultFlowTab.NIGHT -> NightTab(state.night, onIntent, pack = state.morningPack) // Slice 9b

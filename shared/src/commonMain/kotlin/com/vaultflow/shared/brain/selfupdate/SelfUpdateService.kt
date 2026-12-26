@@ -21,6 +21,7 @@ import com.vaultflow.shared.events.EventCodec
 import com.vaultflow.shared.model.Actor
 import com.vaultflow.shared.model.CapSource
 import com.vaultflow.shared.model.Id
+import com.vaultflow.shared.night.NightWindow
 import com.vaultflow.shared.store.EventStore
 import com.vaultflow.shared.store.SelfUpdateCommand
 import com.vaultflow.shared.store.VaultFlowDatabase
@@ -201,23 +202,73 @@ class SelfUpdateService(
         report
     }
 
-    /** Proposes one trained head as a candidate (weights into local_brain_blobs) and runs its gates. */
-    suspend fun proposeReflexHead(h: ReflexTrainer.TrainedHead, reason: String): String? = lock.withLock {
+    /**
+     * Proposes one trained head as a candidate (weights into local_brain_blobs) and runs its gates.
+     * [explicit] = a deliberate one-off proposal (tests, tools): it may supersede an in-flight candidate.
+     * Automatic producers (Judge nudges, retrain) pass false and obey [automaticRefusal].
+     */
+    suspend fun proposeReflexHead(h: ReflexTrainer.TrainedHead, reason: String, explicit: Boolean = true): String? = lock.withLock {
         registerReflexBaselines()
-        val id = proposeReflexHeadLocked(h, reason) ?: return@withLock null
+        val id = proposeReflexHeadLocked(h, reason, automatic = !explicit) ?: return@withLock null
         gatesLocked(id)
         id
     }
 
-    private suspend fun proposeReflexHeadLocked(h: ReflexTrainer.TrainedHead, reason: String): String? {
+    private suspend fun proposeReflexHeadLocked(h: ReflexTrainer.TrainedHead, reason: String, automatic: Boolean = true): String? {
         val bytes = h.weightBytes
         val wHash = BrainArtifacts.sha256Hex(bytes)
-        sq.upsertBrainBlob(wHash, bytes, clockNowMs())
         val a = ReflexHeadArtifact(
             h.head, ReflexFeatures.HASH_SPACE, h.version, h.classes, wHash, h.temp, h.tauAuto, h.tauAsk,
             EventCodec.json.encodeToString(HeadMetrics.serializer(), h.metrics),
         )
-        return (proposeUnlocked(a, reason, Actor.SYSTEM) as? ProposeResult.Proposed)?.versionId
+        if (automatic && automaticRefusal(a) != null) return null
+        sq.upsertBrainBlob(wHash, bytes, clockNowMs())
+        return (proposeUnlocked(a, reason, Actor.SYSTEM, automatic = automatic) as? ProposeResult.Proposed)?.versionId
+    }
+
+    /**
+     * §15 churn guard for AUTOMATIC proposals (Night Mind F/G, Settings "Retrain", a new model file). Null = may
+     * propose. Otherwise the refusal code:
+     * - `same_artifact`: this node already proposed (or runs) the same content for this slot, at any stage. A
+     *   Reflex head's content is its weights + calibration (its version number is a counter, not content), so a
+     *   retrain over an unchanged log never becomes a "new" candidate;
+     * - `in_flight`: a candidate / shadow / canary for this slot is still being evaluated; superseding it
+     *   would reset its shadow / canary clock so it could never be promoted;
+     * - `already_proposed_tonight`: at most one automatic candidate per slot per night (IST night day).
+     * Past `brain_versions` are history and stay; this only stops new ones.
+     */
+    private fun automaticRefusal(a: BrainArtifact): String? {
+        val scope = if (a.component.isShared) BrainArtifacts.SCOPE_ALL else node
+        val slot = versions().filter { it.component == a.component && it.key == a.key && it.scope == scope && it.node == node }
+        val key = contentKey(a)
+        if (slot.any { it.artifact?.let(::contentKey) == key }) return REFUSED_SAME_ARTIFACT
+        val now = clockNowMs()
+        if (slot.any { inFlightLimitMs(it.stage)?.let { limit -> now - it.stageAt <= limit } == true }) return REFUSED_IN_FLIGHT
+        if (a.component != BrainComponent.MODEL_FILE) {
+            val tonight = NightWindow.nightDay(now)
+            val proposedTonight = slot.any {
+                it.reason != REASON_BASELINE && !it.reason.startsWith(REASON_OWNER_PREFIX) && NightWindow.nightDay(it.createdAt) == tonight
+            }
+            if (proposedTonight) return REFUSED_TONIGHT
+        }
+        return null
+    }
+
+    /**
+     * How long an in-flight stage protects its slot from automatic proposals: its planned length plus a day of
+     * grace. A version stuck past that (e.g. a Reflex shadow that never got samples) may be superseded by the
+     * next night's candidate, so the pipeline cannot wedge forever. Null = not in flight.
+     */
+    private fun inFlightLimitMs(stage: VersionStage): Long? = when (stage) {
+        VersionStage.CANDIDATE -> SelfUpdateConfig.DAY_MS
+        VersionStage.SHADOW -> config.shadowMs + SelfUpdateConfig.DAY_MS
+        VersionStage.CANARY -> config.canaryMs + SelfUpdateConfig.DAY_MS
+        else -> null
+    }
+
+    private fun contentKey(a: BrainArtifact): String = when (a) {
+        is ReflexHeadArtifact -> "reflex|${a.head}|${a.featureSpace}|${a.classes.joinToString(",")}|${a.weightsHash}|${a.temp}|${a.tauAuto}|${a.tauAsk}"
+        else -> BrainArtifacts.hash(a)
     }
 
     /** Registers the currently installed heads as `active` versions so a promotion has a rollback target. */
@@ -229,18 +280,22 @@ class SelfUpdateService(
             sq.upsertBrainBlob(wHash, r.weights, clockNowMs())
             val classes = EventCodec.json.decodeFromString(ListSerializer(String.serializer()), r.classes)
             val a = ReflexHeadArtifact(r.name, r.feature_space, r.version, classes, wHash, r.temp, r.tau_auto, r.tau_ask, r.metrics)
-            proposeUnlocked(a, "baseline", Actor.SYSTEM, initialStage = VersionStage.ACTIVE)
+            proposeUnlocked(a, REASON_BASELINE, Actor.SYSTEM, initialStage = VersionStage.ACTIVE)
         }
     }
 
-    private suspend fun propose(a: BrainArtifact, reason: String, actor: Actor): ProposeResult = lock.withLock { proposeUnlocked(a, reason, actor) }
+    /** Owner proposals (Actor.USER) are deliberate; anything else is automatic and obeys [automaticRefusal]. */
+    private suspend fun propose(a: BrainArtifact, reason: String, actor: Actor): ProposeResult =
+        lock.withLock { proposeUnlocked(a, reason, actor, automatic = actor != Actor.USER) }
 
     private suspend fun proposeUnlocked(
         a: BrainArtifact,
         reason: String,
         actor: Actor,
         initialStage: VersionStage = VersionStage.CANDIDATE,
+        automatic: Boolean = false,
     ): ProposeResult {
+        if (automatic && initialStage == VersionStage.CANDIDATE) automaticRefusal(a)?.let { return ProposeResult.Refused(it) }
         val now = clockNowMs()
         val scope = if (a.component.isShared) BrainArtifacts.SCOPE_ALL else node
         val all = versions()
@@ -625,7 +680,7 @@ class SelfUpdateService(
                 .mapNotNull { (it.artifact as? ReflexHeadArtifact)?.headVersion }.maxOrNull() ?: a.headVersion
             val tau = (a.tauAuto + n.delta).coerceIn(ReflexCalibrationBounds.MIN_TAU, ReflexCalibrationBounds.MAX_TAU)
             val h = ReflexTrainer.TrainedHead(a.head, a.classes, VectorMath.decodeF32Le(bytes), a.temp, tau, minOf(a.tauAsk, tau), metrics.copy(tauAuto = tau), maxVer + 1)
-            proposeReflexHead(h, "judge_nudge:${n.reason}")?.let { nudged += it }
+            proposeReflexHead(h, "judge_nudge:${n.reason}", explicit = false)?.let { nudged += it }
         }
         return JudgeOutcome(verdict, fewShot, nudged)
     }
@@ -643,6 +698,11 @@ class SelfUpdateService(
         const val APPROVAL_APPROVED = SelfUpdateCommand.APPROVED
         const val APPROVAL_NOT_REQUIRED = "not_required"
         const val REASON_PROMOTED = "promoted"
+        const val REASON_BASELINE = "baseline"
+        private const val REASON_OWNER_PREFIX = "owner"
+        const val REFUSED_SAME_ARTIFACT = "same_artifact"
+        const val REFUSED_IN_FLIGHT = "in_flight"
+        const val REFUSED_TONIGHT = "already_proposed_tonight"
         const val WARNING_KIND = "brain_rollback"
 
         fun inputHash(request: String): String = BrainArtifacts.sha256Hex(request.encodeToByteArray())

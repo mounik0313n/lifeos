@@ -767,7 +767,7 @@ class VaultFlowRuntime(
      * `uiState.ask.message` says "Local model not running". Requests are serialized (one LLM slot).
      */
     suspend fun runAgentRequest(request: String): AgentRunResult = brainMutex.withLock {
-        GuideAskRouter.match(request)?.let { q -> return@withLock guideAnswer(q) } // GUIDE: deterministic, no LLM
+        GuideAskRouter.match(request)?.let { q -> return@withLock guideAnswer(q, request.trim()) } // GUIDE: deterministic, no LLM
         if (brain?.relayToPeer == true && brain.planner is UnconfiguredPlanner) return@withLock relayAskToPeer(request.trim()) // Ask relay
         val live = brain?.takeUnless { brainDegraded } // H2: Guardian degraded the chat model → offline mode
         val base = live?.planner ?: UnconfiguredPlanner()
@@ -778,7 +778,7 @@ class VaultFlowRuntime(
             val result = runAgentRequest(request.trim(), planner, reader, brain?.skill ?: SkillRegistry.ASSISTANT, skillVer)
             for ((id, at) in result.scheduledReminders) onReminderScheduled?.invoke(id, at)
             val model = stateMutex.withLock { askReadModel }
-            val ui = withContext(ioDispatcher) { model?.result(result, model.planJsonOf(result.runId.value)) }
+            val ui = withContext(ioDispatcher) { model?.result(result, model.planJsonOf(result.runId.value), question = request.trim()) }
             val msg = if (result.plannerUnavailable) AskMessages.unavailable(brain?.control?.status?.value) else AskMessages.forFailure(result.failure)
             _uiState.update { it.copy(ask = it.ask.copy(last = ui, message = msg)) }
             publishQuestion(result) // brain tools
@@ -2157,7 +2157,7 @@ class VaultFlowRuntime(
     }
 
     /** Ask "what should I do now?" (3 languages): code-built reply from the guide; nothing is written. */
-    private suspend fun guideAnswer(q: com.vaultflow.shared.guide.GuideQuestion): AgentRunResult = withContext(ioDispatcher) {
+    private suspend fun guideAnswer(q: com.vaultflow.shared.guide.GuideQuestion, question: String? = null): AgentRunResult = withContext(ioDispatcher) {
         val t0 = clockNowMs()
         val g = guideService()
         val snap = g.snapshot(t0)
@@ -2170,7 +2170,7 @@ class VaultFlowRuntime(
         )
         _uiState.update {
             it.copy(
-                ask = it.ask.copy(last = com.vaultflow.shared.ui.AskResultUi(id.value, OUTCOME_GUIDE, text, null, result.latencyMs, emptyList(), false), message = null),
+                ask = it.ask.copy(last = com.vaultflow.shared.ui.AskResultUi(id.value, OUTCOME_GUIDE, text, null, result.latencyMs, emptyList(), false, question = question), message = null),
                 guide = it.guide.copy(stuckOpen = it.guide.stuckOpen || q.stuck),
             )
         }

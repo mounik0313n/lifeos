@@ -58,14 +58,16 @@ import com.vaultflow.shared.ui.theme.VfSize
 import com.vaultflow.shared.ui.theme.VfSpace
 
 /**
- * Ask / Agent Console (Slice 8c) as a chat: companion reply bubbles with a compact plan trace,
- * approval cards with a before/after diff, history, and a composer pinned at the bottom.
- * The right rail shows brain status. Emits intents only.
+ * Ask as a plain chat: the owner's asks and Saathi's replies (with done / waiting chips and Undo),
+ * approval cards with a before/after diff, and a composer pinned at the bottom. Only [AskThread]
+ * items appear in the conversation; internal records (assistant updates) live in Settings → Labs.
+ * The right rail is the Assistant card (status + Stop / Restart, details folded). Emits intents only.
  */
 @Composable
-fun AskTab(state: AskUiState, onIntent: (VaultFlowIntent) -> Unit, updates: BrainUpdatesUiState? = null) {
+fun AskTab(state: AskUiState, onIntent: (VaultFlowIntent) -> Unit) {
     val inboxQueue = LocalVfInboxQueue.current
     val approvalsHeader = tr(S.INBOX_APPROVALS)
+    val thread = AskThread.items(state)
     Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(VfSpace.xxl)) {
         Column(Modifier.weight(1f).fillMaxHeight()) {
             LazyColumn(
@@ -74,15 +76,14 @@ fun AskTab(state: AskUiState, onIntent: (VaultFlowIntent) -> Unit, updates: Brai
                 contentPadding = PaddingValues(bottom = VfSpace.xxl),
             ) {
                 state.message?.let { m -> item(key = "msg") { AskMessageBanner(m, state, onIntent) } }
-                val last = state.last
-                if (last == null && state.approvals.isEmpty() && state.history.isEmpty() && state.relay.isEmpty() && !state.running) {
-                    item(key = "empty") {
-                        EmptyState(EmptyArt.CHAT, "Ask your companion", "Plans run on this device. Anything that changes your data waits for your approval.")
+                if (AskThread.isEmpty(state)) item(key = "empty") { AskEmpty(onIntent) }
+                items(thread, key = { it.key }) { t ->
+                    when (t) {
+                        is AskThreadItem.Past -> PastTurn(t.run, onIntent)
+                        is AskThreadItem.Relay -> RelayTurn(t.relay)
+                        is AskThreadItem.Latest -> CompanionTurn(t.result, onIntent)
                     }
                 }
-                // Ask relay (proposed): asks answered by the laptop over sync, oldest first, like a chat thread.
-                items(state.relay.asReversed(), key = { "relay-" + it.askId }) { r -> RelayTurn(r) }
-                if (last != null) item(key = "last") { CompanionTurn(last, onIntent) }
                 if (state.running) item(key = "thinking") { Thinking() }
                 state.question?.let { q -> item(key = "question") { AskQuestionCard(q, state.questionAnswer, state.running, onIntent) } } // Slice 8d
                 if (state.approvals.isNotEmpty() && inboxQueue) {
@@ -92,28 +93,69 @@ fun AskTab(state: AskUiState, onIntent: (VaultFlowIntent) -> Unit, updates: Brai
                     item(key = "appr-h") { SectionHeader(approvalsHeader, count = state.approvals.size) }
                     items(state.approvals, key = { "appr-" + it.actionId }) { card -> ApprovalCard(card, state, onIntent) }
                 }
-                if (state.history.isNotEmpty()) {
-                    item(key = "hist-h") { SectionHeader("Earlier runs", count = state.history.size) }
-                    items(state.history, key = { "run-" + it.runId }) { run -> RunRow(run, state.expandedRunId == run.runId, onIntent) }
-                }
-                // Slice 9c: Brain / Updates (active versions, candidates + eval report, approve / reject, gates, rollback).
-                updates?.let { u -> item(key = "updates") { BrainUpdatesSection(u, onIntent) } }
             }
             Composer(state, onIntent)
         }
-        // Phone: the brain status rail is secondary; it lives in Settings / Desk only.
+        // Phone: the assistant status rail is secondary; it lives on Desk only.
         if (!Vf.compact) Column(Modifier.width(VfSize.inspector).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(VfSpace.l)) {
-            state.brain?.let { BrainCard(it, onIntent) }
+            state.brain?.let { AssistantCard(it, onIntent) }
             VfCard {
-                Text("How Ask works", style = Vf.type.bodyStrong, color = Vf.colors.text)
+                Text(tr(S.ASK_HOW_TITLE), style = Vf.type.bodyStrong, color = Vf.colors.text)
                 Text(
-                    "The planner sees only what you wrote. Notifications, OCR and notes go through a quarantined reader. Creates are auto-committed and undoable; edits and deletes always ask.",
+                    tr(S.ASK_HOW_BODY),
                     style = Vf.type.bodySmall,
                     color = Vf.colors.textMuted,
                     modifier = Modifier.padding(top = VfSpace.xs),
                 )
             }
         }
+    }
+}
+
+/** Example prompts shown before the first ask. Tapping one fills the box; it never sends. */
+internal val ASK_EXAMPLES = listOf(S.ASK_EX_EVENING, S.ASK_EX_WATER, S.ASK_EX_LEFT)
+
+@Composable
+private fun AskEmpty(onIntent: (VaultFlowIntent) -> Unit) {
+    val examples = ASK_EXAMPLES.map { tr(it) }
+    EmptyState(EmptyArt.CHAT, tr(S.ASK_EMPTY_TITLE), tr(S.ASK_EMPTY_BODY)) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(VfSpace.s)) {
+            for (e in examples) VfChip(e, icon = VfIcons.Sparkle, outlined = true, onClick = { onIntent(AskIntent.InputChanged(e)) })
+        }
+    }
+}
+
+/** The owner's own question as a right-aligned bubble. */
+@Composable
+private fun QuestionBubble(text: String, meta: String) {
+    ChatBubble(text = text, fromCompanion = false, meta = meta)
+}
+
+/** One earlier exchange: the question, then the reply with its chips and Undo (when it still applies). */
+@Composable
+private fun PastTurn(run: AskRunUi, onIntent: (VaultFlowIntent) -> Unit) {
+    val nowMs = LocalVfNowMs.current
+    Column(verticalArrangement = Arrangement.spacedBy(VfSpace.s)) {
+        run.question?.let { QuestionBubble(it, tr(S.ASK_YOU) + " \u00B7 " + HumanFormat.due(run.at, nowMs)) }
+        ChatBubble(
+            text = run.reply ?: if (run.outcome.contains("fail") || run.outcome.contains("unavailable")) AskMessages.NOTHING_CHANGED else tr(S.ASK_DONE_REPLY),
+            fromCompanion = true,
+            meta = tr(S.ASK_SAATHI),
+            footer = {
+                OutcomeChips(run.steps, run.canUndo, onUndo = { onIntent(AskIntent.UndoSaga(run.runId)) })
+            },
+        )
+    }
+}
+
+/** "Set a reminder · done", "Edit a task · waiting for your OK" as small chips, plus Undo where it exists. */
+@Composable
+private fun OutcomeChips(steps: List<AskStepUi>, canUndo: Boolean, onUndo: () -> Unit) {
+    val shown = steps.filter { stepTone(it.outcome) != Tone.NEUTRAL }
+    if (shown.isEmpty() && !canUndo) return
+    Column(Modifier.padding(top = VfSpace.s), verticalArrangement = Arrangement.spacedBy(VfSpace.xs)) {
+        for (s in shown) StepLine(s)
+        if (canUndo) Row { VfButton(tr(S.ASK_UNDO), onUndo, kind = ButtonKind.GHOST, icon = VfIcons.Undo, compact = true) }
     }
 }
 
@@ -132,7 +174,7 @@ private fun Composer(state: AskUiState, onIntent: (VaultFlowIntent) -> Unit) {
             modifier = Modifier.fillMaxWidth(),
         ) {
             if (!state.running) com.vaultflow.shared.ui.kit.KeyHint("Enter")
-            VfButton(if (state.running) "Thinking…" else "Ask", { onIntent(AskIntent.Submit) }, kind = ButtonKind.PRIMARY, enabled = canSend, compact = true)
+            VfButton(if (state.running) tr(S.ASK_THINKING) else tr(S.ASK_SEND), { onIntent(AskIntent.Submit) }, kind = ButtonKind.PRIMARY, enabled = canSend, compact = true)
         }
     }
 }
@@ -141,7 +183,7 @@ private fun Composer(state: AskUiState, onIntent: (VaultFlowIntent) -> Unit) {
 private fun Thinking() {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(VfSize.avatar).clip(VfRadius.pill).background(Vf.colors.accentSoft), contentAlignment = Alignment.Center) {
-            Icon(VfIcons.Sparkle, "Thinking", tint = Vf.colors.accent, modifier = Modifier.size(VfSize.iconS))
+            Icon(VfIcons.Sparkle, tr(S.ASK_THINKING), tint = Vf.colors.accent, modifier = Modifier.size(VfSize.iconS))
         }
         Spacer(Modifier.width(VfSpace.s + VfSpace.xxs))
         Column(Modifier.width(VfSize.inspector), verticalArrangement = Arrangement.spacedBy(VfSpace.s)) {
@@ -153,37 +195,40 @@ private fun Thinking() {
 
 @Composable
 private fun CompanionTurn(last: AskResultUi, onIntent: (VaultFlowIntent) -> Unit) {
-    val text = last.reply ?: AskMessages.forFailure(last.failure) ?: "Done. Here is what I did."
+    val text = last.reply ?: AskMessages.forFailure(last.failure) ?: tr(S.ASK_DONE_REPLY)
     var details by remember(last.runId) { mutableStateOf(false) }
-    ChatBubble(
-        text = text,
-        fromCompanion = true,
-        meta = "Companion \u00B7 ${HumanFormat.outcome(last.outcome)} \u00B7 ${seconds(last.latencyMs)}",
-        footer = {
-            Column(Modifier.padding(top = VfSpace.m), verticalArrangement = Arrangement.spacedBy(VfSpace.xs)) {
-                AskFacts(last.facts) // Slice 8d
-                if (last.draftIds.isNotEmpty()) Text("Draft plan ready: accept it in the Plan tab.", style = Vf.type.bodySmall, color = Vf.colors.accent)
-                for (s in last.steps) StepLine(s)
-                Row(Modifier.padding(top = VfSpace.xs), verticalAlignment = Alignment.CenterVertically) {
-                    if (last.canUndo) VfButton("Undo this run", { onIntent(AskIntent.UndoSaga(last.runId)) }, icon = VfIcons.Undo, compact = true)
-                    Spacer(Modifier.weight(1f))
-                    DetailsToggle(details) { details = !details }
+    Column(verticalArrangement = Arrangement.spacedBy(VfSpace.s)) {
+        last.question?.let { QuestionBubble(it, tr(S.ASK_YOU)) }
+        ChatBubble(
+            text = text,
+            fromCompanion = true,
+            meta = tr(S.ASK_SAATHI) + " \u00B7 " + HumanFormat.outcome(last.outcome),
+            footer = {
+                Column(Modifier.padding(top = VfSpace.m), verticalArrangement = Arrangement.spacedBy(VfSpace.xs)) {
+                    AskFacts(last.facts) // Slice 8d
+                    if (last.draftIds.isNotEmpty()) Text(tr(S.ASK_DRAFT_READY), style = Vf.type.bodySmall, color = Vf.colors.accent)
+                    for (s in last.steps.filter { stepTone(it.outcome) != Tone.NEUTRAL }) StepLine(s)
+                    Row(Modifier.padding(top = VfSpace.xs), verticalAlignment = Alignment.CenterVertically) {
+                        if (last.canUndo) VfButton(tr(S.ASK_UNDO), { onIntent(AskIntent.UndoSaga(last.runId)) }, icon = VfIcons.Undo, compact = true)
+                        Spacer(Modifier.weight(1f))
+                        if (last.steps.isNotEmpty()) DetailsToggle(details) { details = !details }
+                    }
+                    if (details) TechTrace(last.steps, listOfNotNull(seconds(last.latencyMs)))
                 }
-                if (details) TechTrace(last.steps, listOfNotNull(last.failure?.let { "failure $it" }, "outcome ${last.outcome}", "run ${last.runId}"))
-            }
-        },
-    )
+            },
+        )
+    }
 }
 
 /** Ask relay: the owner's ask, then the laptop's status-true answer (display-only text). */
 @Composable
 private fun RelayTurn(r: AskRelayUi) {
     Column(verticalArrangement = Arrangement.spacedBy(VfSpace.s)) {
-        ChatBubble(text = r.text, fromCompanion = false, meta = if (r.fromThisDevice) "You" else "You, from your phone")
+        QuestionBubble(r.text, if (r.fromThisDevice) tr(S.ASK_YOU) else tr(S.ASK_YOU_PHONE))
         ChatBubble(
             text = r.answerText,
             fromCompanion = true,
-            meta = "Companion \u00B7 " + if (r.status == "pending") "on your laptop" else "answered on your laptop",
+            meta = tr(S.ASK_SAATHI) + " \u00B7 " + if (r.status == "pending") tr(S.ASK_ON_LAPTOP) else tr(S.ASK_ANSWERED_LAPTOP),
         )
     }
 }
@@ -224,7 +269,7 @@ private fun StepLine(s: AskStepUi) {
 
 @Composable
 private fun DetailsToggle(open: Boolean, onToggle: () -> Unit) {
-    VfButton(if (open) "Hide details" else "Details", onToggle, kind = ButtonKind.GHOST, icon = if (open) VfIcons.ChevronDown else VfIcons.ChevronRight, compact = true)
+    VfButton(if (open) tr(S.ASK_HIDE_DETAILS) else tr(S.ASK_DETAILS), onToggle, kind = ButtonKind.GHOST, icon = if (open) VfIcons.ChevronDown else VfIcons.ChevronRight, compact = true)
 }
 
 /** Developer trace (step ids, tool names, argument shapes, provenance, risk): only behind "Details". */
@@ -334,66 +379,52 @@ internal fun ApprovalCard(card: ApprovalCardUi, state: AskUiState, onIntent: (Va
     }
 }
 
-@Composable
-private fun RunRow(run: AskRunUi, expanded: Boolean, onIntent: (VaultFlowIntent) -> Unit) {
-    val c = Vf.colors
-    VfSurface(Modifier.fillMaxWidth().animateContentSize(VfMotion.expand)) {
-        Column(Modifier.fillMaxWidth().clickable { onIntent(AskIntent.ToggleRun(run.runId)) }.padding(horizontal = VfSpace.l, vertical = VfSpace.m)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(if (expanded) VfIcons.ChevronDown else VfIcons.ChevronRight, null, tint = c.textFaint, modifier = Modifier.size(VfSize.iconS))
-                Spacer(Modifier.width(VfSpace.s))
-                Text(HumanFormat.due(run.at, LocalVfNowMs.current), style = Vf.type.time, color = c.textMuted)
-                Spacer(Modifier.width(VfSpace.m))
-                Text(
-                    run.steps.joinToString(", ") { HumanFormat.tool(it.tool) }.ifEmpty { "No actions" },
-                    style = Vf.type.bodySmall,
-                    color = c.text,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.width(VfSpace.s))
-                VfChip(HumanFormat.outcome(run.outcome), tone = stepTone(run.outcome))
-            }
-            if (expanded) {
-                Column(Modifier.padding(top = VfSpace.s), verticalArrangement = Arrangement.spacedBy(VfSpace.xs)) {
-                    for (s in run.steps) StepLine(s)
-                    if (run.canUndo) Row { VfButton("Undo run", { onIntent(AskIntent.UndoSaga(run.runId)) }, icon = VfIcons.Undo, compact = true) }
-                    TechTrace(run.steps, listOf("${seconds(run.latencyMs)} · ${run.model}"))
-                }
-            }
-        }
-    }
+/** Plain status word for the assistant: Ready / Starting / Off. */
+internal fun assistantStatusWord(server: ServerStatus): S = when (server) {
+    ServerStatus.READY -> S.ASK_READY
+    ServerStatus.STARTING -> S.ASK_STARTING
+    else -> S.ASK_OFF
 }
 
+/** Right rail on Desk: one status line + Stop / Restart; model name and timings only under "Details". */
 @Composable
-private fun BrainCard(b: BrainStatus, onIntent: (VaultFlowIntent) -> Unit) {
+private fun AssistantCard(b: BrainStatus, onIntent: (VaultFlowIntent) -> Unit) {
     val c = Vf.colors
     val ready = b.server == ServerStatus.READY
+    val starting = b.server == ServerStatus.STARTING
+    var details by remember { mutableStateOf(false) }
     VfCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(VfSize.dot + VfSpace.xxs).clip(VfRadius.pill).background(if (ready) c.success else if (b.server == ServerStatus.STARTING) c.warning else c.textFaint))
+            Box(Modifier.size(VfSize.dot + VfSpace.xxs).clip(VfRadius.pill).background(if (ready) c.success else if (starting) c.warning else c.textFaint))
             Spacer(Modifier.width(VfSpace.s))
-            Text("Brain", style = Vf.type.bodyStrong, color = c.text, modifier = Modifier.weight(1f))
-            VfChip(b.server.name.lowercase(), tone = if (ready) Tone.SUCCESS else Tone.NEUTRAL)
+            Text(tr(S.ASK_PANEL), style = Vf.type.bodyStrong, color = c.text, modifier = Modifier.weight(1f))
+            VfChip(tr(assistantStatusWord(b.server)), tone = if (ready) Tone.SUCCESS else Tone.NEUTRAL)
         }
-        Text(b.modelId.ifBlank { "local model" }, style = Vf.type.mono, color = c.textMuted, modifier = Modifier.padding(top = VfSpace.s))
-        val stats = listOfNotNull(
-            "model ${b.model.name.lowercase()}",
-            "attached".takeIf { b.attached },
-            b.lastLatencyMs?.let { "last $it ms" },
-            b.lastTokensPerSecond?.let { "${(it * 10).toInt() / 10.0} tok/s" },
-        ).joinToString(" · ")
-        Text(stats, style = Vf.type.caption, color = c.textFaint, modifier = Modifier.padding(top = VfSpace.xxs))
-        b.detail?.let { Text(it, style = Vf.type.caption, color = c.textFaint, modifier = Modifier.padding(top = VfSpace.xxs)) }
-        // Phone with an unpinned manifest: no Start / Verify (nothing can be installed yet); the detail line says why.
+        // Phone with an unpinned manifest: no Start / Restart (nothing can be installed yet); Details says why.
         if (PhoneModelText.showsBrainControls(b.detail)) Row(Modifier.padding(top = VfSpace.m), horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
-            if (b.server == ServerStatus.READY || b.server == ServerStatus.STARTING) {
-                VfButton("Stop", { onIntent(AskIntent.BrainStop) }, compact = true)
+            if (ready || starting) {
+                VfButton(tr(S.ASK_STOP), { onIntent(AskIntent.BrainStop) }, compact = true)
+                VfButton(tr(S.ASK_RESTART), { onIntent(AskIntent.BrainRestart) }, kind = ButtonKind.GHOST, icon = VfIcons.Refresh, compact = true)
             } else {
-                VfButton("Start", { onIntent(AskIntent.BrainStart) }, kind = ButtonKind.AI, icon = VfIcons.Play, compact = true)
+                VfButton(tr(S.ASK_START), { onIntent(AskIntent.BrainStart) }, kind = ButtonKind.PRIMARY, icon = VfIcons.Play, compact = true)
             }
-            VfButton("Verify", { onIntent(AskIntent.BrainRefresh) }, kind = ButtonKind.GHOST, icon = VfIcons.Refresh, compact = true)
+        }
+        Row(Modifier.padding(top = VfSpace.xs)) { DetailsToggle(details) { details = !details } }
+        if (details) {
+            val stats = listOfNotNull(
+                b.modelId.ifBlank { null },
+                "file ${b.model.name.lowercase()}",
+                "attached".takeIf { b.attached },
+                b.lastLatencyMs?.let { "last $it ms" },
+                b.lastTokensPerSecond?.let { "${(it * 10).toInt() / 10.0} tok/s" },
+                b.detail,
+            )
+            Column(Modifier.fillMaxWidth().clip(VfRadius.m).background(c.sunken).padding(VfSpace.s)) {
+                for (l in stats) Text(l, style = Vf.type.mono, color = c.textMuted)
+            }
+            if (PhoneModelText.showsBrainControls(b.detail)) {
+                VfButton("Check file", { onIntent(AskIntent.BrainRefresh) }, kind = ButtonKind.GHOST, icon = VfIcons.Refresh, compact = true, modifier = Modifier.padding(top = VfSpace.xs))
+            }
         }
     }
 }

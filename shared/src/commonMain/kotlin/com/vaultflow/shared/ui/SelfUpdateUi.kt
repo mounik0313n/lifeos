@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,6 +77,8 @@ data class BrainUpdatesUiState(
     val message: String? = null,
     val editingPrompt: Boolean = false,
     val promptDraft: String = "",
+    /** How many updates this device has proposed so far (baselines excluded). */
+    val proposedCount: Int = 0,
 )
 
 sealed interface UpdatesIntent : VaultFlowIntent {
@@ -138,7 +142,10 @@ object BrainUpdatesReadModel {
         val pipeline = mine.filter { it.stage == VersionStage.CANDIDATE || it.stage == VersionStage.SHADOW || it.stage == VersionStage.CANARY }
             .sortedByDescending { it.createdAt }
             .map { v -> row(v, promptSet) }
-        return prev.copy(active = active, pipeline = pipeline, history = history.take(MAX_HISTORY))
+        return prev.copy(
+            active = active, pipeline = pipeline, history = history.take(MAX_HISTORY),
+            proposedCount = mine.count { it.node == node && it.reason != SelfUpdateService.REASON_BASELINE },
+        )
     }
 
     private fun row(v: BrainVersion, active: PlannerPromptSet): VersionRowUi {
@@ -182,8 +189,42 @@ object BrainUpdatesReadModel {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Composable (Ask tab section on Desk + phone)
+// Composables: Settings → Labs summary ("Assistant updates": count + last result) and its details
 // ---------------------------------------------------------------------------------------------
+
+/** Plain words for the newest stage change ("Kept the current version"), or null when there is none. */
+internal fun lastUpdateResult(s: BrainUpdatesUiState): String? {
+    val h = s.history.firstOrNull() ?: return null
+    val what = when (h.to) {
+        "active" -> "Started using a new version"
+        "rejected", "rolled_back" -> "Kept the current version"
+        "shadow", "canary" -> "Trying a new version quietly"
+        "retired" -> "Replaced an older version"
+        else -> "Checking a new version"
+    }
+    return "$what \u00B7 ${IstFormatter.formatShort(h.atMs)}"
+}
+
+/** Settings → Labs: one row with the count and the last result; the full audit view folds out under Details. */
+@Composable
+fun AssistantUpdatesCard(s: BrainUpdatesUiState, onIntent: (VaultFlowIntent) -> Unit) {
+    val c = Vf.colors
+    var open by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    VfCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Assistant updates", style = Vf.type.bodyStrong, color = c.text)
+                Text(
+                    listOfNotNull("${s.proposedCount} so far", lastUpdateResult(s) ?: "No updates yet").joinToString(" \u00B7 "),
+                    style = Vf.type.caption,
+                    color = c.textMuted,
+                )
+            }
+            VfButton(if (open) "Hide" else "Details", { open = !open }, kind = ButtonKind.GHOST, icon = if (open) VfIcons.ChevronDown else VfIcons.ChevronRight, compact = true)
+        }
+        if (open) Column(Modifier.padding(top = VfSpace.m)) { BrainUpdatesSection(s, onIntent) }
+    }
+}
 
 @Composable
 fun BrainUpdatesSection(s: BrainUpdatesUiState, onIntent: (VaultFlowIntent) -> Unit) {
@@ -191,13 +232,13 @@ fun BrainUpdatesSection(s: BrainUpdatesUiState, onIntent: (VaultFlowIntent) -> U
     VfCard {
         // Phone: the three actions go on their own row under the title (no squeezed title column).
         if (Vf.compact) {
-            Text("Brain updates", style = Vf.type.title, color = c.text)
-            Text("Prompts, few-shots, Reflex heads and model files pass eval gates before they go live.", style = Vf.type.caption, color = c.textFaint)
+            Text("Assistant updates", style = Vf.type.title, color = c.text)
+            Text("Every update is tested before it is used.", style = Vf.type.caption, color = c.textFaint)
         }
         Row(verticalAlignment = Alignment.CenterVertically, modifier = if (Vf.compact) Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()) else Modifier) {
             if (!Vf.compact) Column(Modifier.weight(1f)) {
-                Text("Brain updates", style = Vf.type.title, color = c.text)
-                Text("Prompts, few-shots, Reflex heads and model files pass eval gates before they go live.", style = Vf.type.caption, color = c.textFaint)
+                Text("Assistant updates", style = Vf.type.title, color = c.text)
+                Text("Every update is tested before it is used.", style = Vf.type.caption, color = c.textFaint)
             }
             VfButton("Judge", { onIntent(UpdatesIntent.JudgeNow) }, kind = ButtonKind.GHOST, enabled = !s.running, compact = true)
             VfButton("Edit prompt", { onIntent(UpdatesIntent.StartPromptEdit) }, kind = ButtonKind.GHOST, icon = VfIcons.Edit, compact = true)

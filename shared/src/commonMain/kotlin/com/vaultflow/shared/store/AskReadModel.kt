@@ -2,6 +2,8 @@ package com.vaultflow.shared.store
 
 import com.vaultflow.shared.brain.AgentRunResult
 import com.vaultflow.shared.brain.ApprovalService
+import com.vaultflow.shared.brain.BrainGuardrails
+import com.vaultflow.shared.model.CapSource
 import com.vaultflow.shared.brain.Plan
 import com.vaultflow.shared.brain.StepTrace
 import com.vaultflow.shared.events.EventCodec
@@ -41,18 +43,23 @@ class AskReadModel(
 
     fun history(limit: Long = HISTORY_LIMIT): List<AskRunUi> =
         brainQueries.selectRecentAgentRuns(limit).executeAsList().map { r ->
+            val plan = decodePlan(r.plan)
             AskRunUi(
                 runId = r.id,
                 at = r.at,
                 outcome = r.outcome,
                 model = r.model,
                 latencyMs = r.latency_ms,
-                steps = steps(decodeTrace(r.trace), decodePlan(r.plan)),
+                steps = steps(decodeTrace(r.trace), plan),
                 canUndo = canUndo(r.id),
+                // The owner's own words (device-local, USER provenance only) and the display-only reply.
+                question = database.selfUpdateQueries.selectAgentRequest(r.input_hash).executeAsOneOrNull()
+                    ?.takeIf { it.caps == USER_CAPS }?.request,
+                reply = plan?.reply?.takeIf { it.isNotBlank() }?.let(BrainGuardrails::redact),
             )
         }
 
-    fun result(res: AgentRunResult, planJson: String?): AskResultUi = AskResultUi(
+    fun result(res: AgentRunResult, planJson: String?, question: String? = null): AskResultUi = AskResultUi(
         runId = res.runId.value,
         outcome = res.outcome,
         reply = res.reply,
@@ -65,6 +72,7 @@ class AskReadModel(
             com.vaultflow.shared.ui.AskFactUi(r.tool, r.summary, r.lines.map { com.vaultflow.shared.ui.AskFactLineUi(it.text, it.trusted) })
         },
         draftIds = res.draftIds,
+        question = question,
     )
 
     fun planJsonOf(runId: String): String? = brainQueries.selectAgentRunById(runId).executeAsOneOrNull()?.plan
@@ -94,6 +102,7 @@ class AskReadModel(
 
     companion object {
         const val HISTORY_LIMIT = 20L
+        private val USER_CAPS = EventCodec.encodeCaps(listOf(CapSource.USER))
 
         /** `title=text(12), item=ref(s1.id)` — shape only, never the value. */
         fun argShape(args: Map<String, String>): String = args.entries.joinToString(", ") { (k, v) ->

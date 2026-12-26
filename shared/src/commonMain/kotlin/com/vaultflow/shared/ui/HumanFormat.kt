@@ -137,8 +137,10 @@ object HumanFormat {
         "committed", "auto-committed", "allow", "done" -> "done"
         "read" -> "looked up"
         "queued", "queued for approval", "ask", "needs_approval" -> "waiting for your OK"
-        "gate_reject", "deny", "rejected" -> "blocked"
-        "planner_failed", "planner_unavailable", "failed" -> "couldn't finish"
+        "gate_reject", "deny", "denied", "rejected", "rejected by gate" -> "blocked"
+        "planner_failed", "planner failed", "planner_unavailable", "failed" -> "couldn't finish"
+        "completed" -> "done"
+        "asked_user", "asked you" -> "asked you"
         else -> code.replace('_', ' ').replace(Regex("\\s*\\[[A-Z_]+]"), "")
     }
 

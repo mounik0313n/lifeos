@@ -118,6 +118,8 @@ internal object UiSelfTest {
         /** Window size override (Desk px / phone dp); null = the default 1280×800 or 412×915. */
         val w: Int? = null,
         val h: Int? = null,
+        /** Ask with no conversation yet (example prompt chips). */
+        val askEmpty: Boolean = false,
     )
 
     private val shots = listOf(
@@ -127,6 +129,7 @@ internal object UiSelfTest {
         Shot("plan", VaultFlowTab.PLAN),
         Shot("inbox", VaultFlowTab.INBOX),
         Shot("ask", VaultFlowTab.ASK),
+        Shot("ask-empty", VaultFlowTab.ASK, askEmpty = true),
         Shot("goals", VaultFlowTab.GOALS),
         Shot("vault", VaultFlowTab.VAULT),
         Shot("night", VaultFlowTab.NIGHT),
@@ -175,6 +178,7 @@ internal object UiSelfTest {
                 val label = "${shot.name}-${mode.name.lowercase()}"
                 val result = runCatching {
                     val state = SyntheticUi.state(shot.tab, guide = shot.guide)
+                        .let { if (shot.askEmpty) it.copy(ask = com.vaultflow.shared.ui.AskUiState(brain = it.ask.brain)) else it }
                     if (shot.commandBar) {
                         renderPng(CMD_W, CMD_H) {
                             VfTheme(mode) {
@@ -503,6 +507,7 @@ internal object SyntheticUi {
                 AskStepUi("s3", "reschedule", "queued for approval", "MEDIUM", listOf("USER"), "mutate needs approval", "item=ref, at=time"),
             ),
             canUndo = true,
+            question = "Remind me tomorrow 5pm to call the bank about the card limit, and move Friday's review to Monday",
         ),
         approvals = listOf(
             ApprovalCardUi(
@@ -514,8 +519,16 @@ internal object SyntheticUi {
             ),
         ),
         history = listOf(
-            AskRunUi("r2", at(11, 20), "committed", "qwen3-8b-q4", 2210, listOf(AskStepUi("s1", "create_item", "auto-committed", "LOW", listOf("USER"), "")), canUndo = false),
-            AskRunUi("r1", at(9, 5), "read", "qwen3-8b-q4", 960, listOf(AskStepUi("s1", "list_day", "read", "READ", listOf("USER"), "")), canUndo = false),
+            AskRunUi(
+                "r2", at(11, 20), "committed", "qwen3-8b-q4", 2210, listOf(AskStepUi("s1", "create_item", "auto-committed", "LOW", listOf("USER"), "")), canUndo = true,
+                question = "Add buy milk on the way home", reply = "Added \"Buy milk\" for this evening.",
+            ),
+            AskRunUi(
+                "r1", at(9, 5), "read", "qwen3-8b-q4", 960, listOf(AskStepUi("s1", "list_day", "read", "READ", listOf("USER"), "")), canUndo = false,
+                question = "What's left today?", reply = "Three things: the beta checklist, a 30-minute run and the weekly review.",
+            ),
+            // A self-update / MCP run without the owner's words never shows in the thread.
+            AskRunUi("r0", at(8, 0), "committed", "qwen3-8b-q4", 500, emptyList(), canUndo = false),
         ),
         brain = BrainStatus(modelId = "qwen3-8b-q4_k_m", model = ModelStatus.VERIFIED, server = ServerStatus.READY, lastLatencyMs = 1840, lastTokensPerSecond = 41.7),
     )

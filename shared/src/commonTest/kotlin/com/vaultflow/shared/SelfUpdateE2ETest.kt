@@ -226,7 +226,10 @@ class SelfUpdateE2ETest {
         val baselines = svc.versions().filter { it.component == BrainComponent.REFLEX_HEAD && it.stage == VersionStage.ACTIVE }
         assertEquals(setOf("kind", "area", "urgent"), baselines.map { it.key }.toSet(), "installed heads registered as rollback baselines")
         val retrained = svc.versions().filter { it.component == BrainComponent.REFLEX_HEAD && it.reason == "retrain" }
-        assertTrue(retrained.isNotEmpty() && retrained.all { it.evalReport != null }, "retrained heads went straight to gates")
+        assertTrue(retrained.all { it.evalReport != null }, "retrained heads went straight to gates")
+        // Deterministic trainer + unchanged log = the same weights: never re-proposed as a "new" candidate.
+        val activeWeights = baselines.mapNotNull { (it.artifact as? com.vaultflow.shared.brain.selfupdate.ReflexHeadArtifact)?.weightsHash }.toSet()
+        assertTrue(retrained.none { (it.artifact as? com.vaultflow.shared.brain.selfupdate.ReflexHeadArtifact)?.weightsHash in activeWeights })
 
         val classes = ReflexHeads.CLASSES.getValue("kind")
         val w = FloatArray(classes.size * (ReflexFeatures.DIMS + 1))

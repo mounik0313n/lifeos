@@ -549,7 +549,7 @@ class BrainQualityFixTest {
 
     @Test
     fun missingModelGivesOneClearLineAndNoBrainSection() {
-        assertTrue(AskMessages.unavailable(BrainStatus(modelId = "m", model = ModelStatus.MISSING)).contains("not found"))
+        assertTrue(AskMessages.unavailable(BrainStatus(modelId = "m", model = ModelStatus.MISSING)).contains("missing"))
         assertFalse(AskMessages.MODEL_NOT_RUNNING.contains("Brain section"))
     }
 }

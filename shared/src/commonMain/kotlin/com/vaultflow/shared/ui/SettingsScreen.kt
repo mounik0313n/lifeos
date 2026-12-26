@@ -85,6 +85,8 @@ internal fun SettingsScreen(
                 Segmented(listOf(false to "Off", true to "On"), labs, onLabs, description = "Labs")
             }
         }
+        // Assistant self-updates: an audit view only (never in the Ask thread). Count + last result; details fold out.
+        if (labs) AssistantUpdatesCard(state.brainUpdates, onIntent)
         VfCard {
             SettingRow(VfIcons.Database, "Vault", if (state.dbReady) "SQLCipher database open on this device." else state.dbError ?: "Opening…") {
                 VfChip(if (state.dbReady) "Ready" else "Opening", tone = if (state.dbReady) Tone.SUCCESS else Tone.WARNING)

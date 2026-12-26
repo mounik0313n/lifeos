@@ -42,6 +42,7 @@ class AskIntentHandler(
             AskIntent.BrainStart -> scope.launch { runtime.brainStart() }
             AskIntent.BrainStop -> scope.launch { runtime.brainStop() }
             AskIntent.BrainRefresh -> scope.launch { runtime.brainRefresh() }
+            AskIntent.BrainRestart -> scope.launch { runtime.brainStop(); runtime.brainStart() }
             AskIntent.DismissMessage -> ui { it.copy(message = null) }
         }
     }

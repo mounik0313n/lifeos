@@ -27,6 +27,10 @@ data class AskRunUi(
     val steps: List<AskStepUi>,
     /** True if the run auto-committed events that are not undone yet. */
     val canUndo: Boolean,
+    /** The owner's own words for this run (device-local `local_agent_requests`, USER only); null = not an Ask typed here. */
+    val question: String? = null,
+    /** The run's display-only companion reply (plan `reply`), if any. */
+    val reply: String? = null,
 )
 
 /** Result of the most recent request typed in the Ask box (or sent via the hotkey bar). */
@@ -42,6 +46,8 @@ data class AskResultUi(
     val facts: List<AskFactUi> = emptyList(),
     /** Slice 8d: drafts created by propose_plan (accept them in the Plan tab). */
     val draftIds: List<String> = emptyList(),
+    /** The owner's request as typed (shown as the "You" bubble above the reply). */
+    val question: String? = null,
 )
 
 data class ApprovalCardUi(
@@ -94,6 +100,8 @@ data class AskRelayUi(
     val outcome: String? = null,
     val answeredAt: Long? = null,
     val fromThisDevice: Boolean = true,
+    /** The laptop run that answered it (so the thread never shows that run twice). */
+    val runId: String? = null,
 ) {
     /** The companion line under the ask (status-true, never invented). */
     val answerText: String get() = when (status) {
@@ -129,16 +137,19 @@ sealed interface AskIntent : VaultFlowIntent {
     data object BrainStart : AskIntent
     data object BrainStop : AskIntent
     data object BrainRefresh : AskIntent
+    /** Assistant card "Restart": stop, then start again. */
+    data object BrainRestart : AskIntent
     data object DismissMessage : AskIntent
 }
 
 object AskMessages {
-    const val MODEL_NOT_RUNNING = "The local model is not running. Start it from the Brain card (Ask, right side) and try again."
-    const val MODEL_MISSING = "Local model file not found. Put the model file at the path in brain.json (see the Brain card on the right), then press Refresh."
-    const val MODEL_MISMATCH = "The local model file does not match its pinned checksum, so it was not loaded. Replace it, then press Refresh."
-    const val MODEL_STARTING = "The local model is still starting. Try again in a few seconds."
+    const val MODEL_NOT_RUNNING = "The assistant is off. Start it from the Assistant card and try again."
+    const val MODEL_MISSING = "The assistant's file is missing on this laptop. Open Details on the Assistant card to see where it goes, then press Restart."
+    const val MODEL_MISMATCH = "The assistant's file didn't pass its safety check, so it wasn't used. Replace it, then press Restart."
+    const val MODEL_STARTING = "The assistant is still starting. Try again in a few seconds."
+    const val NOTHING_CHANGED = "That didn't work, so nothing was changed. Try again."
 
-    /** One-line status for an unavailable brain, specific to what the Brain card knows. */
+    /** One-line status for an unavailable assistant, specific to what the Assistant card knows. */
     fun unavailable(status: BrainStatus?): String = PhoneModelText.askMessage(status?.detail) ?: when { // phone §3.1 state first
         status == null -> MODEL_NOT_RUNNING
         status.model == ModelStatus.MISSING -> MODEL_MISSING
@@ -150,8 +161,8 @@ object AskMessages {
     fun forFailure(code: String?): String? = when {
         code == null -> null
         code.startsWith("unavailable") -> MODEL_NOT_RUNNING
-        code == "timeout" -> "The local model took too long. Nothing was changed."
-        code.startsWith("invalid_plan") -> "The model returned an invalid plan twice. Nothing was changed."
+        code == "timeout" -> "That took too long, so nothing was changed. Try again."
+        code.startsWith("invalid_plan") -> "Saathi couldn't work that out, so nothing was changed. Try saying it another way."
         else -> "Something went wrong, so nothing was changed. (Details: $code)"
     }
 
