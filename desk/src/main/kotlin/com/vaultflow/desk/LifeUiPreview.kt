@@ -3,6 +3,19 @@ package com.vaultflow.desk
 import com.vaultflow.shared.life.AreaMinutes
 import com.vaultflow.shared.life.DashboardModel
 import com.vaultflow.shared.life.ScreenUi
+import com.vaultflow.shared.life.CoachCardUi
+import com.vaultflow.shared.life.DoseSlotUi
+import com.vaultflow.shared.life.FoodItemUi
+import com.vaultflow.shared.life.FoodTodayUi
+import com.vaultflow.shared.life.LifeAreas
+import com.vaultflow.shared.life.LifeRow
+import com.vaultflow.shared.life.LifeScreenModel
+import com.vaultflow.shared.life.MedUi
+import com.vaultflow.shared.life.SlotTemplateUi
+import com.vaultflow.shared.ui.LifeActions
+import com.vaultflow.shared.ui.LifeTab
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import com.vaultflow.shared.patterns.DayFeatures
 import com.vaultflow.shared.patterns.PatternsEngine
 import com.vaultflow.shared.patterns.PatternsUi
@@ -33,7 +46,35 @@ internal object LifeUiPreview {
         kcalWeek = listOf(1900, 2100, 1750, 2300, 2600, 2200, 1450), proteinWeek = listOf(70, 85, 60, 90, 55, 65, 48),
         kcalTarget = 2200, proteinTarget = 90, waterToday = 5, waterTarget = 8,
         slotsKeptWeek = 9, slotsDueWeek = 12, slotsMissedToday = listOf("Gym 07:00"),
+        areas = areas(),
+        tasks = 5 to 8,
     )
+
+    fun areas(): List<LifeRow> = listOf(
+        LifeRow(LifeAreas.HEALTH, "Health", "7h00 sleep · 7400 steps", listOf(6200, 8400, 4300, 9100, 12000, 3000, 7400)),
+        LifeRow(LifeAreas.FITNESS, "Fitness", "45 min today · 225/150 min this week", listOf(45, 0, 60, 45, 90, 30, 45)),
+        LifeRow(LifeAreas.MEDS, "Meds", "1/2 taken · 1 not marked", listOf(100, 100, 50, 100, 100, 50, 50), attention = true),
+        LifeRow(LifeAreas.WORK, "Work", "150 min focus · 72% of plan · 9 switches", listOf(240, 200, 260, 180, 30, 0, 150)),
+        LifeRow(LifeAreas.SKILLS, "Skills", "Kotlin 30 min", listOf(30, 20, 0, 40, 60, 45, 30)),
+        LifeRow(LifeAreas.WELLBEING, "Wellbeing", "115 min screen · over: social", listOf(70, 90, 70, 75, 160, 200, 115), attention = true),
+    )
+
+    fun lifeModel(): LifeScreenModel = LifeScreenModel(
+        rows = areas(),
+        dueDoses = listOf(DoseSlotUi("med-1", "Amlodipine 5 mg", 0L, "21:00", false)),
+        meds = listOf(MedUi("med-1", "Amlodipine 5 mg", "08:00, 21:00", 86, 24, false, true)),
+        cards = listOf(CoachCardUi("c1", "weekly", "Your week", "Workouts up from 3 to 5 days. Sleep was short on 2 nights.", "info")),
+        limits = mapOf("social" to 45, "video" to 60),
+        food = FoodTodayUi(kcal = 1450, proteinG = 48, water = 5, kcalTarget = 2200, proteinTarget = 90, waterTarget = 8,
+            items = listOf(FoodItemUi("breakfast", "idli", "3", 210, 6, "08:30"), FoodItemUi("lunch", "roti", "2", 240, 8, "13:10"))),
+        templates = listOf(SlotTemplateUi("s1", "Gym", "fitness", "Mon Wed Fri", "07:00–08:00")),
+    )
+
+    fun lifeDestination(id: String, group: String?): ExtraDestination = ExtraDestination(
+        nav = NavItem(id, "Life", VfIcons.Target, group = group),
+        title = "Life",
+        subtitle = "Health · Meds · Fitness · Work · Skills · Wellbeing: today and the last 7 days",
+    ) { LifeTab(lifeModel(), null, LifeActions({}, { _, _, _ -> }, {}, {}, {}, { _, _ -> })) }
 
     /** Synthetic 21 days through the REAL engine (heavy-meeting days skip workouts, late screens cut sleep, 09–11 peak). */
     fun patterns(): PatternsUi {
@@ -54,5 +95,8 @@ internal object LifeUiPreview {
         nav = NavItem(id, "Dashboard", VfIcons.Activity, group = group),
         title = "Dashboard",
         subtitle = "Last 7 days across work, health, meds, skills, food and screen time",
-    ) { DashboardScreen(dashboard(), lifeId = "life", patterns = patterns()) }
+    ) {
+        var period by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(com.vaultflow.shared.ui.kit.Period.WEEK) }
+        DashboardScreen(dashboard(), lifeId = "life", patterns = patterns(), period = period, onPeriod = { period = it })
+    }
 }

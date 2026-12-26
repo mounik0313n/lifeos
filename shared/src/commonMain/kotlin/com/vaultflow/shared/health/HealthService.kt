@@ -77,6 +77,8 @@ data class HealthView(
     val eveningToday: HealthRecordView?,
     val checkinDue: CheckinDue?,
     val weekly: WeeklySummary,
+    /** Dashboard numbers (steps / sleep / activity / water / doses), read models only. */
+    val dash: HealthDash = HealthDash(),
 )
 
 /** Result of one health action: the events it appended (undo them in reverse order) + a short message. */
@@ -166,6 +168,7 @@ class HealthService(
             eveningToday = evening,
             checkinDue = CheckinCards.due(IstTime.toLocalDateTime(nowMs).hour, morning != null, evening != null),
             weekly = weekly(nowMs, profile, condKeys),
+            dash = runCatching { HealthDashboardReader(database, eventStore).build(nowMs, profile, vitalsAll) }.getOrDefault(HealthDash()),
         )
     }
 

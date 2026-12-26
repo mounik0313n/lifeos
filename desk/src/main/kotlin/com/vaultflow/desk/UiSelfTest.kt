@@ -38,7 +38,6 @@ import com.vaultflow.shared.ui.PHONE_HUB_MORE_ID
 import com.vaultflow.shared.ui.PHONE_LIFE_ID
 import com.vaultflow.shared.ui.PhoneNav
 import com.vaultflow.shared.ui.SKILLS_DESTINATION_ID
-import com.vaultflow.shared.ui.lifeDestination
 import com.vaultflow.shared.ui.skillsDestination
 import com.vaultflow.desk.mcp.DESK_MCP_ID
 import com.vaultflow.shared.ui.onboarding.DeviceFactUi
@@ -117,6 +116,8 @@ internal object UiSelfTest {
         val banners: Boolean = false,
         /** Desk only: render the full-screen setup at this step (synthetic answers, no controller). */
         val onboarding: OnboardingStep? = null,
+        val w: Int = WIDTH,
+        val h: Int = HEIGHT,
     )
 
     private val shots = listOf(
@@ -135,7 +136,12 @@ internal object UiSelfTest {
         Shot("scripts", VaultFlowTab.NOW, extraId = DESK_SCRIPTS_ID),
         Shot("sync", VaultFlowTab.NOW, extraId = DESK_SYNC_ID),
         Shot("dashboard", VaultFlowTab.NOW, extraId = LifeUiPreview.DESK_DASH_ID),
-        Shot("my-health", VaultFlowTab.NOW, extraId = HEALTH_DESTINATION_ID), // Health profile + companion
+        Shot("my-health", VaultFlowTab.NOW, extraId = HEALTH_DESTINATION_ID), // Health dashboard (Day) + profile
+        Shot("my-health-week", VaultFlowTab.NOW, extraId = HEALTH_WEEK_ID), // Health dashboard, Week
+        Shot("my-health-1920", VaultFlowTab.NOW, extraId = HEALTH_DESTINATION_ID, w = 1920, h = 1080),
+        Shot("my-health-week-1920", VaultFlowTab.NOW, extraId = HEALTH_WEEK_ID, w = 1920, h = 1080),
+        Shot("dashboard-1920", VaultFlowTab.NOW, extraId = LifeUiPreview.DESK_DASH_ID, w = 1920, h = 1080),
+        Shot("life-1920", VaultFlowTab.NOW, extraId = DESK_LIFE_ID, w = 1920, h = 1080),
         Shot("life-hub", VaultFlowTab.NOW, extraId = DESK_HUB_LIFE_ID), // short sidebar: Life hub
         Shot("more-hub", VaultFlowTab.NOW, extraId = DESK_HUB_MORE_ID), // short sidebar: More hub
         Shot("life", VaultFlowTab.NOW, extraId = DESK_LIFE_ID), // Life hub → Life (areas + coach; no DB here = its empty state)
@@ -171,7 +177,7 @@ internal object UiSelfTest {
                         }
                     } else if (shot.onboarding != null) {
                         renderPng(WIDTH, HEIGHT) { VfTheme(mode) { OnboardingScreen(SyntheticUi.onboarding(shot.onboarding), null) } }
-                    } else renderPng(WIDTH, HEIGHT) {
+                    } else renderPng(shot.w, shot.h) {
                         VaultFlowApp(
                             state = state,
                             onIntent = {},
@@ -267,8 +273,9 @@ internal object UiSelfTest {
         syncDestination { SyncScreen(syntheticSync(), SyntheticUi.NOW_MS, SyncActions()) },
         LifeUiPreview.destination(LifeUiPreview.DESK_DASH_ID, "Desk"),
         healthPreview(),
-        // No DB in the self-test: Life / Skills render their loading or empty states, as on a fresh profile.
-        lifeDestination(DESK_LIFE_ID, "Desk") { null },
+        healthWeekPreview(),
+        // Life renders a synthetic model; Skills has no DB here (its empty state, as on a fresh profile).
+        LifeUiPreview.lifeDestination(DESK_LIFE_ID, "Desk"),
         skillsDestination(com.vaultflow.shared.ui.SkillsController(scope, { kotlinx.coroutines.awaitCancellation() }, { SyntheticUi.NOW_MS })),
         com.vaultflow.desk.mcp.mcpDestination { com.vaultflow.desk.mcp.McpPanel(mcpDir) },
     )
@@ -276,6 +283,12 @@ internal object UiSelfTest {
     private val healthState by lazy { SyntheticHealth.state(SyntheticUi.NOW_MS) }
 
     private fun healthPreview(): ExtraDestination = healthDestination { HealthScreen(healthState, onAction = {}) }
+
+    private const val HEALTH_WEEK_ID = "my-health-week"
+
+    /** Same screen opened on Week (selftest-only destination id). */
+    private fun healthWeekPreview(): ExtraDestination = healthDestination { HealthScreen(healthState, onAction = {}, initialPeriod = com.vaultflow.shared.ui.kit.Period.WEEK) }
+        .let { it.copy(nav = it.nav.copy(id = HEALTH_WEEK_ID)) }
 
     private fun syntheticSync(): DeskSyncUiState {
         val now = SyntheticUi.NOW_MS
@@ -344,7 +357,7 @@ internal object UiSelfTest {
         val skills = com.vaultflow.shared.ui.SkillsController(scope, { kotlinx.coroutines.awaitCancellation() }, { SyntheticUi.NOW_MS })
         return listOf(
             LifeUiPreview.destination(PHONE_DASH_ID, null),
-            lifeDestination(PHONE_LIFE_ID, null) { null },
+            LifeUiPreview.lifeDestination(PHONE_LIFE_ID, null),
             healthPreview(),
             skillsDestination(skills, group = null),
             ExtraDestination(NavItem(MONEY_DESTINATION_ID, "Money", VfIcons.Database), "Money", "Spending from your UPI messages") {

@@ -37,8 +37,24 @@ internal object SyntheticHealth {
             svc.quickLog("weight ${HealthMath.fmt(78.4 - i * 0.3)}")
             svc.checkIn(HealthRoutines.CHECKIN_MORNING, a = 3 + i % 2, b = 3)
         }
+        // Life logs through the real LifeService (walks, water, one medication with a dose due).
+        val life = com.vaultflow.shared.life.LifeService(db, store, { clock }, "desk")
+        clock = nowMs - 30 * 86_400_000L
+        life.addMedication(com.vaultflow.shared.life.MedicationInput(name = "Amlodipine", dose = "5 mg", times = "8:00, 21:00"))
+        for (back in 0..6) {
+            clock = nowMs - back * 86_400_000L - 3 * 3_600_000L
+            life.logWorkout("walk", 15 + (back * 7) % 25)
+            life.logFood(com.vaultflow.shared.life.FoodCaptureIntent.Water(4 + back % 3))
+        }
+        clock = nowMs - 90 * 60_000L
+        life.logWorkout("walk", 20)
         clock = nowMs
         val out = svc.quickLog("sugar 104 fasting")
-        HealthUiState(view = svc.view(nowMs), message = out.message, undo = out.eventIds)
+        val view = svc.view(nowMs)
+        // Synthetic Health Connect numbers (selftest only): 30 days of steps / sleep / resting HR.
+        val days = view.dash.days.mapIndexed { i, d ->
+            d.copy(steps = 5200L + (i * 1373L) % 6100, sleepMin = 380L + (i * 37L) % 110, restingHr = 60L + i % 5, activeMin = 25L + (i * 11L) % 40)
+        }
+        HealthUiState(view = view.copy(dash = view.dash.copy(days = days, hasSensor = true, stepGoal = 8000, sleepGoalH = 7.5, waterGoal = 8)), message = out.message, undo = out.eventIds)
     }
 }

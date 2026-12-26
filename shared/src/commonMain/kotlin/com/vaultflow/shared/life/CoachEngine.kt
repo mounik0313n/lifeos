@@ -217,8 +217,11 @@ class CoachEngine(
         )
     }
 
-    fun week(endDay: LocalDate, nowMs: Long = clockNowMs()): List<LifeDay> =
-        (6 downTo 0).map { day(endDay.minus(DatePeriod(days = it)), nowMs) }
+    fun week(endDay: LocalDate, nowMs: Long = clockNowMs()): List<LifeDay> = range(endDay, 7, nowMs)
+
+    /** The [count] IST days ending [endDay] (oldest first); Dashboard Month = 30. */
+    fun range(endDay: LocalDate, count: Int, nowMs: Long = clockNowMs()): List<LifeDay> =
+        (count.coerceIn(1, 31) - 1 downTo 0).map { day(endDay.minus(DatePeriod(days = it)), nowMs) }
 
     // ---------------- real-time nudges (a) ----------------
 

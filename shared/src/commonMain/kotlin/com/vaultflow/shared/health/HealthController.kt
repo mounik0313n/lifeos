@@ -24,6 +24,8 @@ data class HealthUiState(
     /** Events of the last action (undone together, in reverse order). */
     val undo: List<Id> = emptyList(),
     val busy: Boolean = false,
+    /** Life events of the last dashboard action (water / walk); Undo reverts these first. */
+    val lifeUndo: List<String> = emptyList(),
 )
 
 /** UI intents of the health screen (Desk + phone share them). */
@@ -38,6 +40,10 @@ sealed interface HealthAction {
     data class AddVisit(val label: String, val followUpInDays: Int?) : HealthAction
     data class SetRoutine(val key: String, val on: Boolean) : HealthAction
     data class CheckIn(val kind: String, val a: Int? = null, val b: Int? = null, val c: Int? = null, val journal: String = "") : HealthAction
+    /** Dashboard one-taps (LifeService appends): +1 glass of water, a dose Taken / Skipped, a walk of [minutes]. */
+    data object AddWater : HealthAction
+    data class Dose(val medId: String, val slotAt: Long, val taken: Boolean) : HealthAction
+    data class LogActivity(val type: String, val minutes: Int) : HealthAction
     data object Undo : HealthAction
     data object DismissMessage : HealthAction
     data object Refresh : HealthAction
@@ -58,6 +64,19 @@ class HealthController(
     val state: StateFlow<HealthUiState> = _state.asStateFlow()
     private val lock = Mutex()
     private var service: HealthService? = null
+    private var life: com.vaultflow.shared.life.LifeService? = null
+
+    /** Water / dose / activity writes from the health dashboard (same events as the Life screen). */
+    private suspend fun life(): com.vaultflow.shared.life.LifeService = lock.withLock {
+        life ?: runtime.awaitReady().let { com.vaultflow.shared.life.LifeService(it.database, it.eventStore, clockNowMs, deviceAffinity) }.also { life = it }
+    }
+
+    private suspend fun lifeAct(ok: String, undoable: Boolean, block: suspend (com.vaultflow.shared.life.LifeService) -> com.vaultflow.shared.life.LifeResult) {
+        when (val r = block(life())) {
+            is com.vaultflow.shared.life.LifeResult.Ok -> _state.update { it.copy(message = ok, lifeUndo = if (undoable) r.eventIds else emptyList(), undo = if (undoable) emptyList() else it.undo) }
+            is com.vaultflow.shared.life.LifeResult.Rejected -> _state.update { it.copy(message = "Not saved: ${r.reason.replace('_', ' ')}") }
+        }
+    }
 
     suspend fun service(): HealthService = lock.withLock {
         service ?: runtime.awaitReady().let { HealthService(it.database, it.eventStore, clockNowMs, deviceAffinity) }.also { service = it }
@@ -81,14 +100,24 @@ class HealthController(
             }
             is HealthAction.SetRoutine -> svc.setRoutine(action.key, action.on)
             is HealthAction.CheckIn -> svc.checkIn(action.kind, action.a, action.b, action.c, action.journal)
-            HealthAction.Undo -> svc.undo(_state.value.undo).copy(eventIds = emptyList())
+            HealthAction.AddWater -> { lifeAct("Logged 1 glass of water", true) { it.logFood(com.vaultflow.shared.life.FoodCaptureIntent.Water(1)) }; null }
+            is HealthAction.Dose -> { lifeAct(if (action.taken) "Marked taken" else "Marked skipped", false) { it.recordDose(action.medId, action.slotAt, action.taken) }; null }
+            is HealthAction.LogActivity -> { lifeAct("Logged ${action.minutes} min ${action.type}", true) { it.logWorkout(action.type, action.minutes) }; null }
+            HealthAction.Undo -> {
+                val lu = _state.value.lifeUndo
+                if (lu.isNotEmpty()) {
+                    val r = life().undoAll(lu)
+                    _state.update { it.copy(lifeUndo = emptyList(), message = if (r is com.vaultflow.shared.life.LifeResult.Ok) "Undone" else "Can't undo") }
+                    null
+                } else svc.undo(_state.value.undo).copy(eventIds = emptyList())
+            }
             HealthAction.DismissMessage -> {
                 _state.update { it.copy(message = null) }
                 null
             }
             HealthAction.Refresh -> null
         }
-        if (out != null) _state.update { it.copy(message = out.message, undo = if (out.ok) out.eventIds else it.undo) }
+        if (out != null) _state.update { it.copy(message = out.message, undo = if (out.ok) out.eventIds else it.undo, lifeUndo = if (out.ok && out.eventIds.isNotEmpty()) emptyList() else it.lifeUndo) }
         refreshNow(svc)
         runtime.refreshState() // Inbox / Now show the routine notes and follow-up tasks
     }

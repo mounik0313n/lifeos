@@ -3,6 +3,8 @@ package com.vaultflow.shared.health
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -72,13 +74,13 @@ fun HealthPanel(controller: HealthController) {
 /** Stateless health screen: everything comes from [state]; every change is a [HealthAction]. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun HealthScreen(state: HealthUiState, onAction: (HealthAction) -> Unit) {
+fun HealthScreen(state: HealthUiState, onAction: (HealthAction) -> Unit, initialPeriod: com.vaultflow.shared.ui.kit.Period = com.vaultflow.shared.ui.kit.Period.DAY) {
     val v = state.view
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = VfSpace.huge)) {
-        Column(Modifier.readableWidth().fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(VfSpace.m)) {
+        Column(Modifier.widthIn(max = 1600.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(VfSpace.l)) {
             state.message?.let { msg ->
                 Banner(msg, tone = if (v?.cards?.any { msg == it.flag.message } == true) Tone.WARNING else Tone.INFO) {
-                    if (state.undo.isNotEmpty()) VfButton("Undo", { onAction(HealthAction.Undo) }, compact = true, kind = ButtonKind.GHOST, icon = VfIcons.Undo)
+                    if (state.undo.isNotEmpty() || state.lifeUndo.isNotEmpty()) VfButton("Undo", { onAction(HealthAction.Undo) }, compact = true, kind = ButtonKind.GHOST, icon = VfIcons.Undo)
                     VfButton("OK", { onAction(HealthAction.DismissMessage) }, compact = true, kind = ButtonKind.GHOST)
                 }
             }
@@ -86,17 +88,25 @@ fun HealthScreen(state: HealthUiState, onAction: (HealthAction) -> Unit) {
                 Text("Loading…", style = Vf.type.body, color = Vf.colors.textMuted)
                 return@Column
             }
-            CheckinCard(v, onAction)
-            QuickLogCard(v, onAction)
-            BmiCard(v, onAction)
-            TargetsCard(v, onAction)
-            VitalsCard(v)
-            ConditionsCard(v, onAction)
-            RoutinesCard(v, onAction)
-            VisitsCard(v, onAction)
-            EmergencyCard(v, onAction)
-            WeeklyCard(v)
-            PrivacyCard(v, onAction)
+            HealthDashboardSection(v, onAction, initialPeriod)
+            Text("Profile & records", style = Vf.type.headline, color = Vf.colors.text, modifier = Modifier.padding(top = VfSpace.m))
+            // Two columns on wide windows (Desk, tablet), one on phones.
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val cards: List<@Composable () -> Unit> = listOf(
+                    { CheckinCard(v, onAction) }, { QuickLogCard(v, onAction) }, { BmiCard(v, onAction) }, { TargetsCard(v, onAction) },
+                    { VitalsCard(v) }, { ConditionsCard(v, onAction) }, { RoutinesCard(v, onAction) }, { VisitsCard(v, onAction) },
+                    { EmergencyCard(v, onAction) }, { WeeklyCard(v) }, { PrivacyCard(v, onAction) },
+                )
+                if (maxWidth >= 900.dp) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(VfSpace.l)) {
+                        for (col in 0..1) Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(VfSpace.m)) {
+                            cards.filterIndexed { i, _ -> i % 2 == col }.forEach { it() }
+                        }
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(VfSpace.m)) { cards.forEach { it() } }
+                }
+            }
             Text(HealthMath.DISCLAIMER, style = Vf.type.caption, color = Vf.colors.textFaint)
         }
     }
@@ -244,41 +254,17 @@ private fun TargetsCard(v: HealthView, onAction: (HealthAction) -> Unit) {
 }
 
 @Composable
-private fun Sparkline(points: List<Pair<Long, Double>>, modifier: Modifier = Modifier) {
-    val color = Vf.colors.accent
-    Canvas(modifier.height(28.dp)) {
-        if (points.size < 2) {
-            points.firstOrNull()?.let { drawCircle(color, 3f, Offset(size.width, size.height / 2)) }
-            return@Canvas
-        }
-        val minV = points.minOf { it.second }
-        val maxV = points.maxOf { it.second }
-        val t0 = points.first().first
-        val t1 = points.last().first
-        val span = (t1 - t0).coerceAtLeast(1L).toFloat()
-        val vSpan = (maxV - minV).takeIf { it > 0 } ?: 1.0
-        val path = Path()
-        points.forEachIndexed { i, (t, value) ->
-            val x = (t - t0) / span * size.width
-            val y = (size.height - 3f) - ((value - minV) / vSpan).toFloat() * (size.height - 6f)
-            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
-        }
-        drawPath(path, color, style = Stroke(width = 2f))
-    }
-}
-
-@Composable
 private fun VitalsCard(v: HealthView) {
     VfCard {
         SectionHeader("Trends", caption = "Last 30 days")
         if (v.vitals.isEmpty()) Text("No readings yet. Log one above.", style = Vf.type.bodySmall, color = Vf.colors.textMuted)
         for (s in v.vitals) {
             Row(Modifier.fillMaxWidth().padding(vertical = VfSpace.xs), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.width(150.dp)) {
+                Column(Modifier.width(130.dp)) {
                     Text(VitalKind.label(s.kind), style = Vf.type.bodySmall, color = Vf.colors.textMuted)
                     Text(s.latest?.reading()?.display() ?: "—", style = Vf.type.bodyStrong, color = if (s.latestFlag != null) Vf.colors.warning else Vf.colors.text)
                 }
-                Box(Modifier.weight(1f)) { Sparkline(s.points, Modifier.fillMaxWidth()) }
+                Box(Modifier.weight(1f)) { com.vaultflow.shared.ui.kit.Sparkline(s.points.map { it.second }, Modifier.fillMaxWidth().height(28.dp), description = VitalKind.label(s.kind) + " trend") }
                 Text("${s.points.size}×", style = Vf.type.caption, color = Vf.colors.textFaint, modifier = Modifier.padding(start = VfSpace.s))
             }
         }

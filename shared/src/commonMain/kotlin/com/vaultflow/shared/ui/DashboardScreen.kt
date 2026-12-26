@@ -42,6 +42,27 @@ import com.vaultflow.shared.patterns.PatternsUi
 import com.vaultflow.shared.ui.i18n.LocalUiLang
 import com.vaultflow.shared.ui.i18n.S
 import com.vaultflow.shared.ui.kit.Gap
+import com.vaultflow.shared.ui.kit.ChartMath
+import com.vaultflow.shared.ui.kit.DashCardBox
+import com.vaultflow.shared.ui.kit.DashCardTitle
+import com.vaultflow.shared.ui.kit.HalfGauge
+import com.vaultflow.shared.ui.kit.Period
+import com.vaultflow.shared.ui.kit.PeriodToggle
+import com.vaultflow.shared.ui.kit.Sparkline
+import com.vaultflow.shared.ui.kit.StatTileData
+import com.vaultflow.shared.ui.kit.StatTileRow
+import com.vaultflow.shared.life.LifeAreas
+import com.vaultflow.shared.life.LifeRow
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
+import com.vaultflow.shared.ui.theme.VfSize
 import com.vaultflow.shared.ui.kit.Tone
 import com.vaultflow.shared.ui.kit.VfCard
 import com.vaultflow.shared.ui.kit.VfChip
@@ -68,7 +89,7 @@ fun dashboardDestination(
 ): ExtraDestination = ExtraDestination(
     nav = NavItem(id, "Dashboard", VfIcons.Activity, group = group),
     title = "Dashboard",
-    subtitle = "Last 7 days across work, health, meds, skills, food and screen time",
+    subtitle = "Today, the week and the month across health, meds, fitness, work, skills and wellbeing",
 ) { DashboardHost(hub, lifeId, feeds) }
 
 @Composable
@@ -79,13 +100,14 @@ fun DashboardHost(hub: () -> LifeHub?, lifeId: String, feeds: () -> List<Dashboa
     var patternMsg by remember { mutableStateOf<String?>(null) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var version by remember { mutableStateOf(0) }
+    var period by remember { mutableStateOf(Period.WEEK) }
     val lang = LocalUiLang.current
     val scope = rememberCoroutineScope()
-    LaunchedEffect(version, lang) {
+    LaunchedEffect(version, lang, period) {
         while (true) {
             val h = hub()
             if (h != null) {
-                val r = withContext(Dispatchers.Default) { runCatching { h.dashboard.insights() } }
+                val r = withContext(Dispatchers.Default) { runCatching { h.dashboard.insights(count = if (period == Period.MONTH) 30 else 7) } }
                 r.onSuccess { model = it; loadError = null }
                     .onFailure { e -> loadError = e::class.simpleName ?: "Error"; println("VF_UI dashboard_load_failed reason=${e::class.simpleName}") } // class only: messages can carry content
             }
@@ -105,10 +127,13 @@ fun DashboardHost(hub: () -> LifeHub?, lifeId: String, feeds: () -> List<Dashboa
         accept = { id -> act(if (id == "deep_peak") S.PAT_SLOT_ADDED else S.PAT_ADDED) { it.patterns.accept(id, lang) } },
         hide = { id -> act(S.PAT_HIDDEN) { it.patterns.hide(id) } },
     )
-    DashboardScreen(model, lifeId, tiles = tiles, patterns = patterns, patternActions = patternActions, patternMessage = patternMsg, loadError = loadError)
+    DashboardScreen(model, lifeId, tiles = tiles, patterns = patterns, patternActions = patternActions, patternMessage = patternMsg, loadError = loadError, period = period, onPeriod = { period = it })
 }
 
-/** Minimal dark-glass cards with plain Canvas charts (no chart library). */
+/**
+ * Overview: today's progress gauge + stat tiles, one card per life area (responsive 1 / 2 / 3 columns),
+ * patterns, work focus and the detail cards. [period] switches every number and chart (Day = today).
+ */
 @Composable
 fun DashboardScreen(
     model: DashboardModel?,
@@ -119,53 +144,169 @@ fun DashboardScreen(
     patternActions: PatternActions = PatternActions(),
     patternMessage: String? = null,
     loadError: String? = null,
+    period: Period = Period.WEEK,
+    onPeriod: (Period) -> Unit = {},
 ) {
     val c = Vf.colors
     val go = LocalVfNavigate.current
-    Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = VfSpace.m)) {
+    Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = VfSpace.m, bottom = VfSpace.huge), verticalArrangement = Arrangement.spacedBy(VfSpace.l)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                when (period) { Period.DAY -> "Today"; Period.WEEK -> "Last 7 days"; Period.MONTH -> "Last 30 days" },
+                style = Vf.type.headline, color = c.text, modifier = Modifier.weight(1f),
+            )
+            PeriodToggle(period, onPeriod)
+        }
         if (model == null) {
             Text(if (loadError != null) "Couldn't load the dashboard ($loadError). Retrying…" else "Loading…", style = Vf.type.body, color = if (loadError != null) c.warning else c.textMuted)
             return@Column
         }
-        if (patterns != null) {
-            PatternsSection(patterns, patternActions, patternMessage)
-            Gap(VfSpace.m)
-        }
-        // Shades of the one accent plus greys (SOLID theme): no rainbow of area colours.
-        val areaColors = listOf(c.accent, c.accentStrong, c.textMuted, c.textFaint, c.borderStrong)
+        // A Month model has 30 days; Day / Week read the last 7.
+        val m = if (period == Period.MONTH || model.dayLabels.size <= 7) model else model.lastDays(7)
+        HeroRow(m, period) { go(lifeId) }
+        AreaGrid(m.areas, period) { area -> go(if (area == LifeAreas.WORK) VaultFlowTab.PLAN.name else if (area == LifeAreas.HEALTH) com.vaultflow.shared.health.HEALTH_DESTINATION_ID else lifeId) }
+        if (patterns != null) PatternsSection(patterns, patternActions, patternMessage)
         val base: List<@Composable (Modifier) -> Unit> = listOf(
-            { m -> WeekCard(model, areaColors, m) { go(lifeId) } },
-            { m -> HealthCard(model, m) { go(lifeId) } },
-            { m -> ScreenCard(model, m) { go(lifeId) } },
-            { m -> MedsCard(model, m) { go(lifeId) } },
-            { m -> FocusCard(model, m) { go(VaultFlowTab.PLAN.name) } },
-            { m -> SkillsCard(model, m) { go(lifeId) } },
-            { m -> FoodCard(model, m) { go(lifeId) } },
-            { m -> SlotsCard(model, m) { go(lifeId) } },
+            { x -> FocusCard(m, x) { go(VaultFlowTab.PLAN.name) } },
+            { x -> HealthCard(m, x) { go(com.vaultflow.shared.health.HEALTH_DESTINATION_ID) } },
+            { x -> WeekCard(m, listOf(c.accent, c.accentStrong, c.textMuted, c.textFaint, c.borderStrong), x) { go(lifeId) } },
+            { x -> ScreenCard(m, x) { go(lifeId) } },
+            { x -> MedsCard(m, x) { go(lifeId) } },
+            { x -> SkillsCard(m, x) { go(lifeId) } },
+            { x -> FoodCard(m, x) { go(lifeId) } },
+            { x -> SlotsCard(m, x) { go(lifeId) } },
         )
-        val extra: List<@Composable (Modifier) -> Unit> = tiles.map<DashboardTile, @Composable (Modifier) -> Unit> { t -> { m -> TileCard(t, m) { go(t.openId ?: lifeId) } } }
-        val cards = base + extra
-        val columns = if (LocalVfCompact.current) 1 else 2
-        for (row in cards.chunked(columns)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(VfSpace.m)) {
-                for (card in row) card(Modifier.weight(1f))
-                if (row.size < columns) Box(Modifier.weight(1f))
-            }
-            Gap(VfSpace.m)
-        }
+        // Money is not part of Saathi: its feed tile is dropped here.
+        val extra: List<@Composable (Modifier) -> Unit> = tiles.filter { it.key != "money" }
+            .map<DashboardTile, @Composable (Modifier) -> Unit> { t -> { x -> TileCard(t, x) { go(t.openId ?: lifeId) } } }
+        ResponsiveGrid(base + extra, minCell = 340f, max = 2)
         Text("Food values are offline estimates. Nothing here leaves your devices.", style = Vf.type.caption, color = c.textMuted)
     }
+}
+
+/** Cards in rows of as many columns as fit ([minCell] dp each, at most [max]). */
+@Composable
+internal fun ResponsiveGrid(cards: List<@Composable (Modifier) -> Unit>, minCell: Float, max: Int) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val cols = ChartMath.gridColumns(maxWidth.value, minCell, max)
+        Column(verticalArrangement = Arrangement.spacedBy(VfSpace.l)) {
+            for (row in cards.chunked(cols)) {
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(VfSpace.l)) {
+                    for (card in row) card(Modifier.weight(1f).fillMaxHeight())
+                    repeat(cols - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
+    }
+}
+
+/** The last [n] days of every per-day list (Day / Week views of a 30-day model). */
+private fun DashboardModel.lastDays(n: Int): DashboardModel = copy(
+    dayLabels = dayLabels.takeLast(n), areaWeek = areaWeek.takeLast(n), sleepMin = sleepMin.takeLast(n), steps = steps.takeLast(n),
+    restingHr = restingHr.takeLast(n), medDaily = medDaily.takeLast(n), kcalWeek = kcalWeek.takeLast(n), proteinWeek = proteinWeek.takeLast(n),
+    areas = areas.map { it.copy(spark = it.spark.takeLast(n)) }, dates = dates.takeLast(n),
+)
+
+private fun hm(min: Int): String = if (min >= 60) "${min / 60}h ${(min % 60).toString().padStart(2, '0')}m" else "${min}m"
+
+@Composable
+private fun HeroRow(m: DashboardModel, period: Period, onOpen: () -> Unit) {
+    val (done, planned) = m.tasks
+    val days = if (period == Period.DAY) 1 else m.dayLabels.size
+    val focus = m.areaWeek.takeLast(days).sumOf { it.work }
+    val active = m.areaWeek.takeLast(days).sumOf { it.fitness }
+    val sleep = ChartMath.avg(m.sleepMin.takeLast(days))
+    val meds = if (period == Period.DAY) m.medDaily.lastOrNull() else m.medPctWeek
+    val tileData = listOf(
+        StatTileData("focus", VfIcons.Now, hm(focus), null, if (period == Period.DAY) "Focus today" else "Focus · $days days"),
+        StatTileData("active", VfIcons.Activity, active.toString(), "min", if (period == Period.DAY) "Active today" else "Active · $days days", onClick = onOpen),
+        StatTileData("sleep", VfIcons.Moon, sleep?.let { hm(it.toInt()) } ?: "—", null, if (period == Period.DAY) "Sleep last night" else "Sleep avg"),
+        StatTileData("meds", VfIcons.Check, meds?.toString() ?: "—", if (meds != null) "%" else null, "Meds taken", attention = meds != null && meds < 80, onClick = onOpen),
+    )
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val wide = maxWidth >= 720.dp
+        val gauge: @Composable (Modifier) -> Unit = { x ->
+            DashCardBox(x) {
+                DashCardTitle("Today's progress")
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    HalfGauge(ChartMath.percent(done, planned), "tasks done", if (planned == 0) "nothing planned today" else "$done of $planned planned")
+                }
+            }
+        }
+        if (wide) {
+            Row(horizontalArrangement = Arrangement.spacedBy(VfSpace.l)) {
+                gauge(Modifier.weight(0.8f))
+                Box(Modifier.weight(1.2f)) { StatTileRow(tileData, minTile = 150.dp) }
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(VfSpace.l)) {
+                gauge(Modifier.fillMaxWidth())
+                StatTileRow(tileData)
+            }
+        }
+    }
+}
+
+private fun areaIcon(area: String) = when (area) {
+    LifeAreas.HEALTH -> VfIcons.Activity
+    LifeAreas.MEDS -> VfIcons.Check
+    LifeAreas.FITNESS -> VfIcons.Play
+    LifeAreas.WORK -> VfIcons.Now
+    LifeAreas.SKILLS -> VfIcons.Target
+    else -> VfIcons.Moon
+}
+
+/** Big number for an area over [period]: today's value (Day), the sum of minutes, or the average for steps / meds %. */
+internal fun areaValue(row: LifeRow, period: Period): Pair<String, String?> {
+    val vals = if (period == Period.DAY) listOfNotNull(row.spark.lastOrNull()) else row.spark
+    return when (row.area) {
+        LifeAreas.HEALTH -> (ChartMath.avg(vals.filter { it > 0 })?.let { ChartMath.group(it.toLong()) } ?: "—") to "steps" + if (period == Period.DAY) "" else " / day"
+        LifeAreas.MEDS -> (ChartMath.avg(vals.filter { it > 0 })?.toInt()?.toString() ?: "—") to "%"
+        else -> hm(vals.sum()) to null
+    }
+}
+
+/** One card per life area: icon, label, big value, today's line, sparkline; warning shade only when it needs attention. */
+@Composable
+internal fun AreaGrid(rows: List<LifeRow>, period: Period, onOpen: (String) -> Unit) {
+    if (rows.isEmpty()) return
+    val c = Vf.colors
+    ResponsiveGrid(rows.map<LifeRow, @Composable (Modifier) -> Unit> { r ->
+        { x ->
+            DashCardBox(x, attention = r.attention, onClick = { onOpen(r.area) }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(if (r.attention) c.warningSoft else c.accentSoft), contentAlignment = Alignment.Center) {
+                        Icon(areaIcon(r.area), null, tint = if (r.attention) c.warning else c.accent, modifier = Modifier.size(VfSize.iconM))
+                    }
+                    Spacer(Modifier.width(VfSpace.m))
+                    Text(r.label, style = Vf.type.title, color = c.text, modifier = Modifier.weight(1f))
+                    if (r.attention) Text("Needs attention", style = Vf.type.caption, color = c.warning, maxLines = 1)
+                    else Icon(VfIcons.ChevronRight, null, tint = c.textFaint, modifier = Modifier.size(VfSize.iconS))
+                }
+                Gap(VfSpace.m)
+                val (value, unit) = areaValue(r, period)
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(value, style = Vf.type.display, color = if (r.attention) c.warning else c.text, maxLines = 1)
+                    if (unit != null) Text(" $unit", style = Vf.type.bodySmall, color = c.textMuted, modifier = Modifier.padding(bottom = 5.dp), maxLines = 1)
+                }
+                Text(r.today, style = Vf.type.caption, color = c.textMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Gap(VfSpace.m)
+                Sparkline(r.spark.map { it.toDouble() }, Modifier.fillMaxWidth().height(36.dp), color = if (r.attention) c.warning else c.accent, description = "${r.label} trend")
+            }
+        }
+    }, minCell = 280f, max = 3)
 }
 
 @Composable
 private fun DashCard(title: String, value: String, modifier: Modifier, onClick: () -> Unit, body: @Composable ColumnScope.() -> Unit) {
     val c = Vf.colors
-    VfCard(modifier.clickable(onClick = onClick)) {
+    DashCardBox(modifier) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, style = Vf.type.label, color = c.textMuted, modifier = Modifier.weight(1f))
-            Text(value, style = Vf.type.bodyStrong, color = c.text)
+            Text(title, style = Vf.type.title, color = c.text, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("View all", style = Vf.type.label, color = c.accent, modifier = Modifier.clip(RoundedCornerShape(percent = 50)).clickable(onClick = onClick).padding(horizontal = VfSpace.s, vertical = VfSpace.xs))
         }
-        Gap(VfSpace.s)
+        Text(value, style = Vf.type.headline, color = c.text)
+        Gap(VfSpace.m)
         body()
     }
 }

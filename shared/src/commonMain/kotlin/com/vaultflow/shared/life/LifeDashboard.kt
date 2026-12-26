@@ -51,12 +51,27 @@ class LifeDashboard(private val database: VaultFlowDatabase, private val coach: 
     fun build(now: Long = clockNowMs()): LifeScreenModel {
         val today = IstTime.toLocalDateTime(now).date
         val days = coach.week(today, now)
-        val d = days.last()
-        val (fitWeek, fitTarget) = coach.fitnessWeek(today, now)
         val meds = life.selectLiveMedications().executeAsList().mapNotNull(Med::from)
         val weekFrom = MedSchedule.dayStartMs(today.minus(DatePeriod(days = 6)))
         val statements = life.selectDosesBetween(weekFrom - 86_400_000L, now + 86_400_000L).executeAsList()
-        val rows = listOf(
+        val rows = areaRows(days, today, now)
+        val due = dueDoses(now, meds, statements)
+        val medUis = meds.map { m ->
+            val st = statements.filter { it.med_id == m.id }.associate { it.slot_at to it.status }
+            val a = MedSchedule.adherence(m, st, weekFrom, now, now)
+            val left = MedSchedule.remaining(m, m.pillsSetAt?.let { life.countTakenSince(m.id, it).executeAsOne().toInt() } ?: 0)
+            MedUi(m.id, m.label, m.times.joinToString(", ") { MedSchedule.hhmm(it) } + if (m.withFood) " · with food" else "", a.percent, left, m.active && MedSchedule.isLow(m, left), m.active)
+        }
+        val cards = life.selectOpenCards(20).executeAsList().map { CoachCardUi(it.id, it.kind, it.title, it.body, it.severity) }
+        val limits = life.selectAllLimits().executeAsList().filterNot { it.category.startsWith(LifeCommand.TARGET_PREFIX) }.mapNotNull { r -> r.limit_min?.let { r.category to it.toInt() } }.toMap()
+        return LifeScreenModel(rows, due, medUis, cards, limits, foodToday(today), templates())
+    }
+
+    /** One row per area: today's line + one value per day of [days] for the sparkline. */
+    fun areaRows(days: List<LifeDay>, today: LocalDate, now: Long): List<LifeRow> {
+        val d = days.last()
+        val (fitWeek, fitTarget) = coach.fitnessWeek(today, now)
+        return listOf(
             LifeRow(LifeAreas.HEALTH, "Health",
                 listOfNotNull(d.sleepMin?.let { "${it / 60}h${(it % 60).toString().padStart(2, '0')} sleep" }, d.steps?.let { "$it steps" }).joinToString(" · ").ifEmpty { "No Health Connect data" },
                 days.map { it.steps ?: 0 }),
@@ -76,20 +91,21 @@ class LifeDashboard(private val database: VaultFlowDatabase, private val coach: 
                 if (d.screenMin == 0) "No screen-time data" else "${d.screenMin} min screen" + if (d.overLimit.isNotEmpty()) " · over: ${d.overLimit.keys.sorted().joinToString()}" else "",
                 days.map { it.screenMin }, attention = d.overLimit.isNotEmpty()),
         )
+    }
+
+    /** Dose slots due now or in the last 24 h that are not marked yet (Life screen + Health dashboard). */
+    fun dueDoses(now: Long = clockNowMs()): List<DoseSlotUi> = dueDoses(
+        now,
+        life.selectLiveMedications().executeAsList().mapNotNull(Med::from),
+        life.selectDosesBetween(now - 2 * 86_400_000L, now + 86_400_000L).executeAsList(),
+    )
+
+    private fun dueDoses(now: Long, meds: List<Med>, statements: List<com.vaultflow.shared.store.Med_doses>): List<DoseSlotUi> {
         val marked = statements.map { it.med_id to it.slot_at }.toSet()
-        val due = meds.filter { it.active }.flatMap { m ->
+        return meds.filter { it.active }.flatMap { m ->
             MedSchedule.slots(m, now - 86_400_000L, now + 60L * 60_000L).filter { (m.id to it) !in marked }
                 .map { DoseSlotUi(m.id, m.label, it, hhmm(it), m.withFood) }
         }.sortedBy { it.slotAt }
-        val medUis = meds.map { m ->
-            val st = statements.filter { it.med_id == m.id }.associate { it.slot_at to it.status }
-            val a = MedSchedule.adherence(m, st, weekFrom, now, now)
-            val left = MedSchedule.remaining(m, m.pillsSetAt?.let { life.countTakenSince(m.id, it).executeAsOne().toInt() } ?: 0)
-            MedUi(m.id, m.label, m.times.joinToString(", ") { MedSchedule.hhmm(it) } + if (m.withFood) " · with food" else "", a.percent, left, m.active && MedSchedule.isLow(m, left), m.active)
-        }
-        val cards = life.selectOpenCards(20).executeAsList().map { CoachCardUi(it.id, it.kind, it.title, it.body, it.severity) }
-        val limits = life.selectAllLimits().executeAsList().filterNot { it.category.startsWith(LifeCommand.TARGET_PREFIX) }.mapNotNull { r -> r.limit_min?.let { r.category to it.toInt() } }.toMap()
-        return LifeScreenModel(rows, due, medUis, cards, limits, foodToday(today), templates())
     }
 
     fun foodToday(day: LocalDate): FoodTodayUi {
@@ -117,10 +133,10 @@ class LifeDashboard(private val database: VaultFlowDatabase, private val coach: 
             .mapNotNull { r -> r.limit_min?.let { r.category to it.toInt() } }.toMap()
 
     /** Wave 2 Dashboard: the last 7 days per area + today's screen time vs limits (read models only). */
-    fun insights(now: Long = clockNowMs()): DashboardModel {
+    fun insights(now: Long = clockNowMs(), count: Int = 7): DashboardModel {
         val today = IstTime.toLocalDateTime(now).date
-        val days = coach.week(today, now)
-        val dates = (6 downTo 0).map { today.minus(DatePeriod(days = it)) }
+        val days = coach.range(today, count, now)
+        val dates = (days.size - 1 downTo 0).map { today.minus(DatePeriod(days = it)) }
         val d = days.last()
         val limits = life.selectAllLimits().executeAsList().filterNot { it.category.startsWith(LifeCommand.TARGET_PREFIX) }
             .mapNotNull { r -> r.limit_min?.let { r.category to it.toInt() } }.toMap()
@@ -155,7 +171,21 @@ class LifeDashboard(private val database: VaultFlowDatabase, private val coach: 
             kcalTarget = t[LifeCommand.TARGET_KCAL], proteinTarget = t[LifeCommand.TARGET_PROTEIN],
             waterToday = d.waterGlasses, waterTarget = t[LifeCommand.TARGET_WATER],
             slotsKeptWeek = days.sumOf { it.slotsKept }, slotsDueWeek = days.sumOf { it.slotsDue }, slotsMissedToday = d.slotsMissed,
+            areas = areaRows(days, today, now),
+            tasks = tasksToday(today),
+            dates = dates.map { it.toString() },
         )
+    }
+
+    /** Today's planned task blocks and how many are done (block progress or the item itself). */
+    fun tasksToday(today: LocalDate): Pair<Int, Int> {
+        val blocks = database.vaultFlowQueries.selectActivePlanBlocksForDay(today.toString()).executeAsList().filter { it.kind == com.vaultflow.shared.store.DayPlanService.KIND_TASK }
+        val progress = database.goalsQueries.selectBlockProgressForDay("plan:$today:%").executeAsList().associateBy { it.block_id }
+        val done = blocks.count { b ->
+            progress[b.id]?.status == "done" ||
+                b.item_id?.let { database.vaultFlowQueries.selectItemById(it).executeAsOneOrNull()?.status == "done" } == true
+        }
+        return done to blocks.size
     }
 
     private fun hhmm(ms: Long) = IstTime.toLocalDateTime(ms).let { "${it.hour.toString().padStart(2, '0')}:${it.minute.toString().padStart(2, '0')}" }
@@ -190,6 +220,12 @@ data class DashboardModel(
     val slotsKeptWeek: Int,
     val slotsDueWeek: Int,
     val slotsMissedToday: List<String>,
+    /** One row per area (Health, Fitness, Meds, Work, Skills, Wellbeing) over the same days. */
+    val areas: List<LifeRow> = emptyList(),
+    /** Today's (done, planned) task blocks. */
+    val tasks: Pair<Int, Int> = 0 to 0,
+    /** ISO days matching [dayLabels]. */
+    val dates: List<String> = emptyList(),
 )
 
 /**
