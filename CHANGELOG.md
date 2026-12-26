@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — Desk feature audit fixes (2026-12-26)
+- Desk reminders: the tray menu now offers Done, Snooze 10 min and Reschedule (In 1 hour / Tonight / Tomorrow morning) for the reminder that just rang (§7; Windows toasts have no buttons). Same `ReminderEngine` paths as the phone, events only, undoable.
+- Rules: the nudge budget and quiet hours now come from `desk-settings.json` (were always the defaults); the Rules page shows the real quiet hours.
+- Ctrl 1–9 switches to the n-th sidebar entry, as Settings already promised (only Ctrl K worked).
+- Setup's last step tells the truth about a hotkey another app owns, and about Tailscale sync.
+- New `DeskRestartPersistenceTest` (settings, items, language, sync, mutes, reminder re-arm + Done/Snooze/Reschedule across a restart); phase 8 checks the tray actions. Full inventory: `docs/qa/desk-feature-audit-2026-12-26.md`. No new dependency, no migration.
+
 ## Unreleased — Personal patterns + call / mail metadata (2026-12-26)
 - Dashboard "Patterns": up to 3 on-device insights from your own data (e.g. "You worked out on 0 of 6 days with over 3 h of meetings…"), each with "Based on N days", Clear/Possible, an optional one-tap habit or ideal-week slot, and Hide. Before 14 days: "Learning your patterns · N of 14 days". Pure deterministic engine (`shared/patterns/`), 12 fixed tests, ≥ 14 days, ≥ 5 per group, effect size ≥ 0.5; EN/TE/HI templates; no LLM.
 - Phone: call-log connector (`READ_CALL_LOG`, metadata only, numbers hashed with a device salt) and mail-notification counts (hour + app only; title/text never read). No `READ_SMS`, no `INTERNET`. Guide adds the top insight to the next action's "why" only when relevant. Desk selftest `--phase patterns` (117). No new dependency, no migration.

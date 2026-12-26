@@ -243,6 +243,7 @@ internal object DeskSelfTest {
     }
 
     private const val REM_TITLE = "vf desk reminder selftest"
+    private const val TRAY_TITLE = "vf desk tray selftest"
     private const val MISSED_ID_FILE = "selftest-missed-reminder.txt"
 
     /**
@@ -286,6 +287,24 @@ internal object DeskSelfTest {
             } == true
             // The tray notice is posted right after the fire is recorded: wait for it, don't race it.
             val notice = withTimeoutOrNull(5_000) { notices.channel.receive() }
+            // Audit 2026-12-26: the tray's Done · Snooze 10 min · Reschedule act on the reminder that just rang
+            // (a second reminder, so the first one's fired state stays for phase 9).
+            runtime.submitCapture("$TRAY_TITLE in 5 mins", source = "desk_selftest")
+            val trayRem = q.selectAllReminders().executeAsList().lastOrNull { r ->
+                r.item_id?.let { q.selectItemById(it).executeAsOneOrNull()?.title } == TRAY_TITLE
+            }
+            withTimeoutOrNull(5_000) { while (trayRem != null && q.selectLocalAlarmById(trayRem.id).executeAsOneOrNull() == null) delay(20) }
+            clock.addAndGet(6 * 60_000L)
+            val trayFired = trayRem != null && withTimeoutOrNull(20_000) { while (reminders.fired.value?.reminderId != trayRem.id) delay(25); true } == true
+            withTimeoutOrNull(2_000) { notices.channel.receive() }
+            val trayItemId = trayRem?.item_id
+            val snoozeId = trayRem?.takeIf { trayFired }?.let { reminders.snooze(it.id) }
+            val snoozeOk = snoozeId != null && reminders.fired.value == null &&
+                q.selectReminderById(snoozeId).executeAsOneOrNull()?.fire_at == clock.get() + 10 * 60_000L &&
+                withTimeoutOrNull(5_000) { while (q.selectLocalAlarmById(snoozeId).executeAsOneOrNull() == null) delay(20); true } == true
+            snoozeId?.let { reminders.done(it) }
+            val doneOk = snoozeId != null && q.selectReminderById(snoozeId).executeAsOneOrNull()?.cancelled == 1L &&
+                trayItemId?.let { q.selectItemById(it).executeAsOneOrNull()?.status } == "done"
 
             // Work sensor through the real runner on the file DB (synthetic, non-personal samples).
             val sensor = WorkSensor(ready.eventStore, DeskSettingsCodec.sensorConfig(DeskSettings(privateApps = listOf("vfprivate"))))
@@ -320,11 +339,12 @@ internal object DeskSelfTest {
             )
             File(profileDir, MISSED_ID_FILE).writeText(missedId.value)
 
-            val ok = affinityOk && fired && notice?.kind == DeskNotice.Kind.REMINDER &&
+            val ok = affinityOk && fired && notice?.kind == DeskNotice.Kind.REMINDER && trayFired && snoozeOk && doneOk &&
                 signals.isNotEmpty() && signals.all { it.kind == SignalRecordedPayload.KIND_WORK_ACTIVITY } &&
                 noPlainPrivate && view.spans.isNotEmpty()
             println(
                 "DESK_SELFTEST_DESK_PHASE8=${pass(ok)} affinity=${rem?.device_affinity} fired=$fired notice=${notice?.kind} " +
+                    "tray_fired=$trayFired snooze=$snoozeOk done=$doneOk " +
                     "signals=${signals.size} spans=${view.spans.size} privatePlaintextInLog=${!noPlainPrivate}",
             )
             return code(ok)

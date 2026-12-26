@@ -149,10 +149,12 @@ internal class DeskController(
                 clockNowMs = clockNowMs,
                 sink = NudgeSink { n -> notices.post(DeskNotice(n.title, n.text, DeskNotice.Kind.NUDGE)) },
                 rules = DefaultRules.all(settings.settings.driftThresholdMin) + CoachRules.ALL, // + life coach nudges (same budget)
+                policy = nudgePolicy(), // desk-settings.json budget + quiet hours (audit 2026-12-26: was always the default)
                 deviceAffinity = DESK_AFFINITY,
                 onStateChanged = { runtime.refreshState() },
             )
             rules = engine
+            _state.value = _state.value.copy(maxNudgesPerDay = nudgePolicy().maxPerDay)
             life = LifeHub(db, ready.eventStore, clockNowMs, DESK_AFFINITY, reminders::onScheduled, reminders::onCancelled) // Life areas + Coach
             engine.attach(signalBus, scope) { refreshWork() }
             sensor = s
@@ -173,6 +175,11 @@ internal class DeskController(
             refreshWork()
             if (!safeMode) sensorJob = scope.launch { sensorLoop() }
         }
+    }
+
+    /** The rules engine's nudge budget + quiet hours, from the same settings the drift nudge uses. */
+    private fun nudgePolicy(): NudgePolicy = DeskSettingsCodec.driftConfig(settings.settings).let {
+        NudgePolicy(maxPerDay = it.maxNudgesPerDay, quietStartMin = it.quietStartMin, quietEndMin = it.quietEndMin)
     }
 
     /** Guardian restart rung: cancel the (stuck) loop and start a fresh one. */
@@ -290,6 +297,36 @@ internal class DeskController(
         if (ok) scope.launch { runCatching { runtime.startBlock(target.blockId) } }
         return ok
     }
+
+    /** §7 on Desk: the last reminder that rang; the tray menu offers Done · Snooze 10 min · Reschedule on it. */
+    val firedReminder: StateFlow<FiredReminder?> get() = reminders.fired
+
+    fun reminderDone(reminderId: String) {
+        scope.launch { runCatching { reminders.done(reminderId) }.onFailure { reminderFailed() } }
+    }
+
+    fun reminderSnooze(reminderId: String) {
+        scope.launch {
+            runCatching { reminders.snooze(reminderId) }
+                .onSuccess { notices.post(DeskNotice("Snoozed", "I'll remind you again in 10 min.", DeskNotice.Kind.INFO)) }
+                .onFailure { reminderFailed() }
+        }
+    }
+
+    fun reminderReschedule(reminderId: String, atMs: Long) {
+        scope.launch {
+            val id = runCatching { reminders.reschedule(reminderId, atMs) }.getOrNull()
+            if (id != null) {
+                notices.post(DeskNotice("Rescheduled", "Moved to ${com.vaultflow.shared.ui.IstFormatter.formatShort(atMs)}.", DeskNotice.Kind.INFO))
+            } else {
+                reminderFailed()
+            }
+        }
+    }
+
+    fun reminderRescheduleOptions(): List<com.vaultflow.shared.onboarding.RescheduleOptions.Option> = reminders.rescheduleOptions(clockNowMs())
+
+    private fun reminderFailed() = notices.post(DeskNotice("Reminder", "That reminder is gone or the time has passed.", DeskNotice.Kind.WARNING))
 
     fun openCommandBar() {
         _commandBarOpen.value = true

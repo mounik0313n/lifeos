@@ -241,11 +241,19 @@ fun VaultFlowApp(
             statusLine = if (state.dbReady) "Encrypted · on-device" else "Opening vault… (capture queued)",
             statusOk = state.dbReady,
             modifier = Modifier.onPreviewKeyEvent { e ->
-                if (e.type == KeyEventType.KeyDown && (e.isCtrlPressed || e.isMetaPressed) && e.key == Key.K) {
-                    openCommand()
-                    true
-                } else {
-                    false
+                val ctrl = e.type == KeyEventType.KeyDown && (e.isCtrlPressed || e.isMetaPressed)
+                // Ctrl 1–9 = the n-th sidebar entry (Settings promises it; audit 2026-12-26: it did nothing).
+                val digit = NAV_DIGIT_KEYS.indexOf(e.key)
+                when {
+                    ctrl && e.key == Key.K -> {
+                        openCommand()
+                        true
+                    }
+                    ctrl && phoneNav == null && digit >= 0 && digit < items.size -> {
+                        navigate(items[digit].id)
+                        true
+                    }
+                    else -> false
                 }
             },
             overlay = {
@@ -527,3 +535,6 @@ private fun MorePage(layout: BottomNavLayout, ids: List<String>, items: List<Nav
         }
     }
 }
+
+/** Ctrl 1–9 → sidebar entries in order. */
+private val NAV_DIGIT_KEYS = listOf(Key.One, Key.Two, Key.Three, Key.Four, Key.Five, Key.Six, Key.Seven, Key.Eight, Key.Nine)

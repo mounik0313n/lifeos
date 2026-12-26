@@ -47,7 +47,8 @@ internal fun lockedNotice(n: DeskNotice): DeskNotice = DeskNotice(
 
 /**
  * Compose Desktop `Tray` (stable API): tooltip = current plan block + time left; menu = Open,
- * Quick capture, Start focus, Stop suggesting <last nudge>, Quit. Queued [DeskNotices] become tray
+ * Quick capture, Start focus, Stop suggesting <last nudge>, the last reminder's Done / Snooze 10 min /
+ * Reschedule, Quit. Queued [DeskNotices] become tray
  * notifications.
  */
 @Composable
@@ -86,6 +87,8 @@ internal fun ApplicationScope.DeskTray(
     val voiceFiles = voice?.files?.collectAsState()?.value
     val voiceLine = if (voice != null && (voiceState != null || voiceFiles != null)) " · ${voice.trayStatus()}" else ""
     val nudgeKey = state.lastNudge?.nudgeKey?.takeIf { !locked }
+    // §7 Done · Snooze 10m · Reschedule for the reminder that just rang (tray notifications have no buttons).
+    val fired = controller.firedReminder.collectAsState().value?.takeIf { !locked }
     Tray(
         icon = VaultFlowTrayIcon,
         state = trayState,
@@ -99,6 +102,17 @@ internal fun ApplicationScope.DeskTray(
             if (!locked) Item("Start focus", onClick = { controller.startFocusOnCurrent() })
             if (nudgeKey != null) {
                 Item("Stop suggesting $nudgeKey", onClick = { controller.muteKey(nudgeKey) })
+            }
+            if (fired != null) {
+                Separator()
+                Item("Reminder: ${fired.title.take(40)}", enabled = false, onClick = {})
+                Item("Done", onClick = { controller.reminderDone(fired.reminderId) })
+                Item("Snooze 10 min", onClick = { controller.reminderSnooze(fired.reminderId) })
+                Menu("Reschedule") {
+                    for (o in controller.reminderRescheduleOptions()) {
+                        Item(o.label, onClick = { controller.reminderReschedule(fired.reminderId, o.atMs) })
+                    }
+                }
             }
             Separator()
             Item("Quit", onClick = onQuit)

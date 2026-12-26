@@ -22,11 +22,31 @@ internal class DeskOnboardingPlatform(
     override suspend fun deviceFacts(): List<DeviceFactUi> {
         val brain = runtime.uiState.value.ask.brain
         val hotkey = controller.state.value.settings?.settings?.hotkey.orEmpty()
-        val syncOn = sync?.state?.value?.settings?.enabled == true
+        // Audit 2026-12-26: a combo another app owns used to show as working.
+        val hotkeyOk = hotkey.isNotBlank() && controller.state.value.hotkeyRegistered
+        val syncSettings = sync?.state?.value?.settings
+        val syncOn = syncSettings?.enabled == true
+        val tailscaleOn = syncSettings?.tailscale == true
         return listOf(
             DeviceFactUi("Local AI model", if (brain?.server == ServerStatus.READY) "Ready" else "Not running yet", brain?.server == ServerStatus.READY),
-            DeviceFactUi("Quick capture hotkey", hotkey.ifBlank { "Not set" }, hotkey.isNotBlank()),
-            DeviceFactUi("Phone sync", if (syncOn) "On (Wi-Fi only)" else "Off · turn on in Sync", syncOn),
+            DeviceFactUi(
+                "Quick capture hotkey",
+                when {
+                    hotkey.isBlank() -> "Not set · Ctrl K works inside the app"
+                    hotkeyOk -> hotkey
+                    else -> "$hotkey is taken by another app · Ctrl K works inside the app"
+                },
+                hotkeyOk,
+            ),
+            DeviceFactUi(
+                "Phone sync",
+                when {
+                    !syncOn -> "Off · turn on in Sync"
+                    tailscaleOn -> "On (Wi-Fi, and Tailscale when apart)"
+                    else -> "On (Wi-Fi only)"
+                },
+                syncOn,
+            ),
         )
     }
 }

@@ -37,7 +37,7 @@ internal fun RulesPanel(controller: DeskController) {
         item {
             Text("Settings · Rules", style = MaterialTheme.typography.titleLarge)
             Text(
-                "Suggestions share one budget: ${s.ruleNudgesToday}/${s.maxNudgesPerDay} used today · quiet 22:30–06:30 IST · " +
+                "Suggestions share one budget: ${s.ruleNudgesToday}/${s.maxNudgesPerDay} used today · quiet ${s.settings?.settings?.let { "${it.quietHoursStart}–${it.quietHoursEnd}" } ?: "22:30–06:30"} IST · " +
                     "rules act only through the same approval gates as the assistant.",
                 style = MaterialTheme.typography.bodySmall,
             )
