@@ -627,6 +627,47 @@ object AuditChecks {
         return v
     }
 
+    // ------------------------------------------------------------------ inbound share (P0-3)
+
+    /**
+     * `android.intent.action.SEND` may appear in the CORE manifest ONLY as an inbound share filter of an activity
+     * reviewed as `inbound-share:<activity>` in the outbound-intent allowlist, and that filter must be exactly:
+     * action SEND, category DEFAULT, `<data android:mimeType="text/plain"/>` (no scheme / host / path). SENDTO,
+     * `<queries>` SEND entries, and SEND on any other component stay violations.
+     */
+    fun findInboundShareViolations(manifest: File, allowlist: Set<String>): List<String> {
+        val ns = "http://schemas.android.com/apk/res/android"
+        val doc = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }.newDocumentBuilder().parse(manifest)
+        val v = mutableListOf<String>()
+        val actions = doc.getElementsByTagName("action")
+        for (i in 0 until actions.length) {
+            val action = actions.item(i) as Element
+            val name = action.getAttributeNS(ns, "name")
+            if (name == "android.intent.action.SENDTO") { v.add("manifest: contains forbidden android.intent.action.SENDTO"); continue }
+            if (name != "android.intent.action.SEND") continue
+            val filter = action.parentNode as? Element
+            val owner = filter?.parentNode as? Element
+            val ownerName = owner?.getAttributeNS(ns, "name").orEmpty()
+            if (filter?.tagName != "intent-filter" || owner?.tagName != "activity" || "inbound-share:$ownerName" !in allowlist) {
+                v.add("manifest: android.intent.action.SEND outside a reviewed inbound-share activity (${owner?.tagName}:$ownerName)")
+                continue
+            }
+            val kids = (0 until filter.childNodes.length).mapNotNull { filter.childNodes.item(it) as? Element }
+            val otherActions = kids.filter { it.tagName == "action" && it.getAttributeNS(ns, "name") != "android.intent.action.SEND" }
+            val badCategories = kids.filter { it.tagName == "category" && it.getAttributeNS(ns, "name") != "android.intent.category.DEFAULT" }
+            val data = kids.filter { it.tagName == "data" }
+            val badData = data.filter { d ->
+                (0 until d.attributes.length).any { k -> d.attributes.item(k).localName != "mimeType" } || d.getAttributeNS(ns, "mimeType") != "text/plain"
+            }
+            if (otherActions.isNotEmpty() || badCategories.isNotEmpty() || data.isEmpty() || badData.isNotEmpty() ||
+                kids.any { it.tagName !in setOf("action", "category", "data") }
+            ) {
+                v.add("manifest: inbound-share filter of $ownerName must be exactly SEND + DEFAULT + mimeType text/plain")
+            }
+        }
+        return v
+    }
+
     // ------------------------------------------------------------------ self-tests (negative fixtures)
 
     private fun fixtures(root: File, dir: String): List<SourceText> {
@@ -750,6 +791,15 @@ object AuditChecks {
         val forbiddenAllow = parseAllowlist("fixture", listOf("android.permission.INTERNET # fixture: must be rejected even if allowlisted"))
         expect("coreManifestPermissions-allowlist", findPermissionViolations(File(fixtureRoot, "manifest/AndroidManifest-good.xml"), forbiddenAllow, "x"),
             listOf("allowlist contains permanently forbidden permission android.permission.INTERNET"))
+        checks += 5
+
+        val shareAllow = setOf("inbound-share:com.example.core.ShareActivity")
+        expect("inboundShare", findInboundShareViolations(File(fixtureRoot, "manifest/AndroidManifest-share-bad.xml"), shareAllow),
+            listOf("SEND outside a reviewed inbound-share activity (activity:com.example.core.Unreviewed)",
+                "SEND outside a reviewed inbound-share activity (receiver:com.example.core.Sneaky)",
+                "inbound-share filter of com.example.core.ShareActivity must be exactly", "forbidden android.intent.action.SENDTO"))
+        val shareGood = findInboundShareViolations(File(fixtureRoot, "manifest/AndroidManifest-share-good.xml"), shareAllow)
+        if (shareGood.isNotEmpty()) throw GradleException("Audit guard self-test FAILED [inboundShare]: clean manifest flagged: $shareGood")
         checks += 5
 
         try {

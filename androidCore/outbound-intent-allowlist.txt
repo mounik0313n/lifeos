@@ -3,6 +3,7 @@
 # Types:
 #   exported-component:<fully-qualified-or-manifest-name>
 #   call:<relative-path-from-androidCore>:<line-substring>
+#   inbound-share:<activity>  (the one reviewed inbound text/plain share filter; SEND anywhere else is a violation)
 #
 # MainActivity (launcher) and BIND_* system-bound components (incl. CaptureTileService)
 # are implicitly allowed by verifyNoOutboundIntents.
@@ -71,3 +72,8 @@ call:src/main/kotlin/com/vaultflow/core/OnboardingPermissions.kt:runCatching { a
 # Pair screen (bug B1, Android 17): "Allow Saathi Link to find your laptop" opens OUR OWN Link app's launcher screen with
 # startActivityForResult (explicit component com.vaultflow.link/.MainActivity, no data, no action); not a flagged call:
 call:src/main/kotlin/com/vaultflow/core/PairActivity.kt:startActivityForResult(LinkPipeConnection.allowLocalNetworkIntent(), REQ_LINK)
+# P0-3 Share to Saathi: the ONLY inbound share target. Exported because the system share sheet must reach it; its one
+# filter is exactly SEND + DEFAULT + text/plain (checked structurally by verifyNoOutboundIntents). It shows a toast, saves
+# the text as an untrusted (SHARE caps) Inbox task through the capture path and starts nothing:
+exported-component:com.vaultflow.core.ShareReceiverActivity
+inbound-share:com.vaultflow.core.ShareReceiverActivity

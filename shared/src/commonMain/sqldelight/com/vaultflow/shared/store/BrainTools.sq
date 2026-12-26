@@ -41,12 +41,12 @@ DELETE FROM plan_drafts;
 -- QUERIES: list_day / get_stats (read-only aggregates over existing read models)
 selectOpenTasksDueBetween:
 SELECT * FROM items
-WHERE kind = 'task' AND deleted = 0 AND status != 'done' AND due_at IS NOT NULL AND due_at >= ? AND due_at < ?
+WHERE kind = 'task' AND deleted = 0 AND status NOT IN ('done', 'archived') AND due_at IS NOT NULL AND due_at >= ? AND due_at < ?
 ORDER BY due_at ASC, id ASC;
 
 selectOverdueOpenTasks:
 SELECT * FROM items
-WHERE kind = 'task' AND deleted = 0 AND status != 'done' AND due_at IS NOT NULL AND due_at < ?
+WHERE kind = 'task' AND deleted = 0 AND status NOT IN ('done', 'archived') AND due_at IS NOT NULL AND due_at < ?
 ORDER BY due_at ASC, id ASC;
 
 selectActiveRemindersBetween:

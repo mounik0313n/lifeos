@@ -86,6 +86,22 @@ object HumanFormat {
         return "$day ${clock12(t.hour, t.minute)}"
     }
 
+    /**
+     * Short right-aligned row time (Inbox / home Today rows, owner 2026-12-26): today → "4:00 PM" (date-only → "Today"),
+     * tomorrow / yesterday → the word, within a week either way → the weekday ("Wed"), otherwise "30 Dec".
+     */
+    fun shortWhen(epochMs: Long, nowMs: Long?, lang: UiLang = EN): String {
+        val t = IstTime.toLocalDateTime(epochMs)
+        if (nowMs == null) return dateLabel(t.date, lang)
+        val off = dayOffset(epochMs, nowMs)
+        return when {
+            off == 0 -> if (isDateOnly(epochMs)) S.DAY_TODAY.of(lang) else clock12(t.hour, t.minute)
+            off == 1 || off == -1 -> relativeWord(off, lang)!!
+            off in -6..6 -> VfStrings.weekdaysShort(lang)[t.date.dayOfWeek.ordinal]
+            else -> "${t.date.day} ${VfStrings.monthsShort(lang)[t.date.month.number - 1]}"
+        }
+    }
+
     /** A `YYYY-MM-DD` plan day → "Today" / "Tomorrow" / "Fri 27 Dec" (the raw text when it does not parse). */
     fun friendlyDay(isoDay: String, nowMs: Long?, lang: UiLang = EN): String {
         val d = runCatching { kotlinx.datetime.LocalDate.parse(isoDay) }.getOrNull() ?: return isoDay

@@ -418,7 +418,7 @@ DELETE FROM checkins;
 -- Open tasks the Day Planner may schedule (non-placeholder, not deleted, not done).
 selectPlannableTasks:
 SELECT * FROM items
-WHERE kind = 'task' AND deleted = 0 AND status != 'done'
+WHERE kind = 'task' AND deleted = 0 AND status NOT IN ('done', 'archived')
 ORDER BY created_at ASC, id ASC;
 
 -- QUERIES: cards (no dismissed column; dismissal lives in local_cards_dismissed)

@@ -18,6 +18,8 @@
     <string name="nudge_stop_suggesting">Stop suggesting this</string>
     <string name="model_install_result">Model install: %1$s</string>
     <string name="app_name">Saathi</string>
+    <!-- P0-3: share-sheet target label -->
+    <string name="share_label">Save to Saathi</string>
     <!-- 6-digit pairing (owner decision 2026-12-26) -->
     <string name="pair_sas_question">Do the numbers match the laptop?</string>
     <string name="pair_sas_question_named">Do the numbers match %1$s?</string>

@@ -65,11 +65,16 @@ data class HabitView(
 
 /** Desired task fields from the item editor (full state; only changed fields become an event). */
 data class TaskEdit(
-    val priority: Int,
+    /** 1..3, or null = leave the stored priority as it is (captures start at 0 = "Normal"). */
+    val priority: Int?,
     val energy: Int?,
     val estimateMin: Int?,
     val dueAt: Long?,
     val projectId: String?,
+    /** P0-1: new title (trimmed; blank is refused) or null = unchanged. */
+    val title: String? = null,
+    /** P0-1: new notes (trailing blanks trimmed) or null = unchanged. */
+    val body: String? = null,
 )
 
 /**
@@ -187,14 +192,19 @@ class GoalsService(
 
     suspend fun editTask(itemId: String, e: TaskEdit): PlanEditResult {
         val r = queries.selectItemById(itemId).executeAsOneOrNull()?.takeIf { it.deleted == 0L } ?: return PlanEditResult.Rejected("item_not_found")
-        if (e.priority !in 1..3) return PlanEditResult.Rejected("bad_priority")
+        if (e.priority != null && e.priority !in 1..3) return PlanEditResult.Rejected("bad_priority")
+        val title = e.title?.trim()
+        if (title != null && title.isEmpty()) return PlanEditResult.Rejected("title_required")
+        val body = e.body?.trimEnd()
         if (e.energy != null && e.energy !in 1..5) return PlanEditResult.Rejected("bad_energy")
         if (e.estimateMin != null && e.estimateMin !in ESTIMATE_RANGE) return PlanEditResult.Rejected("bad_estimate")
         if (e.projectId != null && q.selectProjectById(e.projectId).executeAsOneOrNull()?.takeIf { it.deleted == 0L } == null) {
             return PlanEditResult.Rejected("project_not_found")
         }
         val changes = buildMap {
-            if (r.priority != e.priority.toLong()) put("priority", FieldChange(JsonPrimitive(r.priority), JsonPrimitive(e.priority.toLong())))
+            if (title != null && r.title != title) put("title", FieldChange(JsonPrimitive(r.title), JsonPrimitive(title)))
+            if (body != null && r.body != body) put("body", FieldChange(JsonPrimitive(r.body), JsonPrimitive(body)))
+            if (e.priority != null && r.priority != e.priority.toLong()) put("priority", FieldChange(JsonPrimitive(r.priority), JsonPrimitive(e.priority.toLong())))
             if (r.energy != e.energy?.toLong()) put("energy", FieldChange(r.energy.json(), e.energy?.toLong().json()))
             if (r.estimate_min != e.estimateMin?.toLong()) put("estimateMin", FieldChange(r.estimate_min.json(), e.estimateMin?.toLong().json()))
             if (r.due_at != e.dueAt) put("dueAt", FieldChange(r.due_at.json(), e.dueAt.json()))
@@ -205,6 +215,47 @@ class GoalsService(
         val follow = if ("dueAt" in changes) ReminderFollow.commands(queries, itemId, r.due_at, e.dueAt, clockNowMs()) else null
         if (follow == null || follow.commands.isEmpty()) return append(Command.UpdateItem(Id(itemId), changes))
         return appendBatch(listOf(Command.UpdateItem(Id(itemId), changes)) + follow.commands)
+    }
+
+    /** P0-1: rename / re-write the notes only (one undoable `item.updated`; blank title refused). */
+    suspend fun editTaskText(itemId: String, title: String, body: String): PlanEditResult {
+        val r = queries.selectItemById(itemId).executeAsOneOrNull()?.takeIf { it.deleted == 0L } ?: return PlanEditResult.Rejected("item_not_found")
+        val t = title.trim()
+        if (t.isEmpty()) return PlanEditResult.Rejected("title_required")
+        val changes = diff("title" to (r.title to t), "body" to (r.body to body.trimEnd()))
+        return if (changes.isEmpty()) PlanEditResult.Rejected("unchanged") else append(Command.UpdateItem(Id(itemId), changes))
+    }
+
+    /**
+     * P0-1: Archive = `items.status` → `archived` (an undoable `item.updated`; the old status comes back on undo).
+     * Archived tasks leave Now / Inbox / the planner and their one-shot reminders stop arming; Vault search still finds them.
+     * Restore sets the status back to open.
+     */
+    suspend fun setTaskArchived(itemId: String, archived: Boolean): PlanEditResult {
+        val r = queries.selectItemById(itemId).executeAsOneOrNull()?.takeIf { it.deleted == 0L } ?: return PlanEditResult.Rejected("item_not_found")
+        val target = if (archived) STATUS_ARCHIVED else STATUS_OPEN
+        if (r.status == target || (!archived && r.status != STATUS_ARCHIVED)) return PlanEditResult.Rejected("unchanged")
+        return append(Command.UpdateItem(Id(itemId), mapOf("status" to FieldChange(JsonPrimitive(r.status), JsonPrimitive(target)))))
+    }
+
+    /** P0-1: Delete = the existing soft delete (`item.deleted` tombstone, the same path as the `archive_item` tool); undo restores it. */
+    suspend fun deleteTask(itemId: String): PlanEditResult {
+        val r = queries.selectItemById(itemId).executeAsOneOrNull()?.takeIf { it.deleted == 0L } ?: return PlanEditResult.Rejected("item_not_found")
+        val snapshot = com.vaultflow.shared.events.ItemSnapshot(
+            kind = r.kind,
+            title = r.title,
+            body = r.body,
+            area = r.area,
+            projectId = r.project_id,
+            status = r.status,
+            priority = r.priority.toInt(),
+            energy = r.energy?.toInt(),
+            estimateMin = r.estimate_min?.toInt(),
+            dueAt = r.due_at,
+            scheduledAt = r.scheduled_at,
+            sensitivity = r.sensitivity,
+        )
+        return append(Command.DeleteItem(Id(itemId), snapshot))
     }
 
     /** True if [itemId] (a task, or a habit for [kind] = habit) has a not-yet-started block today (`task_done` re-plan). */

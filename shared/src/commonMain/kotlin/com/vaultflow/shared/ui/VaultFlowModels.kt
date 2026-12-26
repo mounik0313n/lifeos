@@ -149,15 +149,28 @@ data class VaultFlowUiState(
     /** UI language code (`en` / `te` / `hi`) from the owner's profile (docs/plans/ui-language.md). */
     val language: String = "en",
     val dataTools: DataToolsUiState = DataToolsUiState(), // Settings → Data (2026-12-26)
+    /** Optional first name from the onboarding profile (Now greeting); empty = no name. */
+    val displayName: String = "",
+    /** Task to open in the editor (reminder tap, `OpenTask`); [openTaskNonce] bumps so the same id can reopen. */
+    val openTaskId: String? = null,
+    val openTaskNonce: Long = 0,
 )
 
 sealed interface VaultFlowIntent {
     data class SelectTab(val tab: VaultFlowTab) : VaultFlowIntent
     data class CaptureInputChanged(val text: String) : VaultFlowIntent
-    data class SubmitCapture(val source: String = "app", val submitStartNs: Long? = null) : VaultFlowIntent
+    /**
+     * Flow A capture of the capture bar's text; [text] != null captures that text instead (home Quick note card) and
+     * leaves the capture bar untouched.
+     */
+    data class SubmitCapture(val source: String = "app", val submitStartNs: Long? = null, val text: String? = null) : VaultFlowIntent
+    /** Focus the capture bar (home "No open tasks · Add one"); UI-only, no event. */
+    data object FocusCapture : VaultFlowIntent
     data class UndoLast(val prompt: UndoPrompt) : VaultFlowIntent
     data object DismissUndo : VaultFlowIntent
     data class DismissCard(val cardId: String) : VaultFlowIntent
+    /** P0-2: open a task's editor (from a reminder notification tap; the id only). */
+    data class OpenTask(val itemId: String) : VaultFlowIntent
     /** Settings → Language: one Undoable `profile.set` of the `language` field (USER). */
     data class SetLanguage(val code: String) : VaultFlowIntent
 

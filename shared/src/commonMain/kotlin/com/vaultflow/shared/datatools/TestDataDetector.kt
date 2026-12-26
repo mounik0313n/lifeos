@@ -32,6 +32,8 @@ object TestDataDetector {
         "vf test subah 8 baje",
         "vf locked fire in 2 minutes",
         "vf missed check in 20 seconds",
+        "vf notif check in 1 minute", // P0-2 reminder title leg
+        "vf share check", // P0-3 share leg (am start … SEND text/plain)
         "SYNTHETIC sync check", // phone-test.ps1 manual sync step
         // Hand-typed sync checks during pairing (2026-12-26)
         "test from laptop",

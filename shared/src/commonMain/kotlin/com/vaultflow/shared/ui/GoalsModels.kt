@@ -91,6 +91,30 @@ sealed interface GoalsIntent : VaultFlowIntent {
         val projectId: String?,
     ) : GoalsIntent
 
+    /**
+     * P0-1 full editor Save: [title] (blank refused), [body] notes, [priority] 1..3 or null = unchanged, [dueAt] from the
+     * date picker (UTC ms; null = no date). One undoable `item.updated`.
+     */
+    data class SaveTask(
+        val itemId: String,
+        val title: String,
+        val body: String,
+        val priority: Int?,
+        val energy: Int?,
+        val estimateMin: String,
+        val dueAt: Long?,
+        val projectId: String?,
+    ) : GoalsIntent
+
+    /** P0-1: rename / edit notes only. */
+    data class EditTaskText(val itemId: String, val title: String, val body: String) : GoalsIntent
+
+    /** P0-1: Archive (status archived) or Restore (status open); undoable. */
+    data class SetTaskArchived(val itemId: String, val archived: Boolean) : GoalsIntent
+
+    /** P0-1: soft delete (`item.deleted` tombstone); undoable. */
+    data class DeleteTask(val itemId: String) : GoalsIntent
+
     data class StartBlock(val blockId: String) : GoalsIntent
     data class DoneBlock(val blockId: String) : GoalsIntent
     data class SkipBlock(val blockId: String) : GoalsIntent

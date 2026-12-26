@@ -46,7 +46,15 @@ class VaultFlowIntentHandler(
                 runtime.updateUi { it.copy(captureInput = intent.text) }
                 null
             }
-            is VaultFlowIntent.SubmitCapture -> submitCapture(intent, state.captureInput)
+            is VaultFlowIntent.SubmitCapture -> submitCapture(intent, intent.text ?: state.captureInput)
+            VaultFlowIntent.FocusCapture -> {
+                runtime.updateUi { it.copy(focusCaptureNonce = it.focusCaptureNonce + 1) }
+                null
+            }
+            is VaultFlowIntent.OpenTask -> {
+                runtime.updateUi { it.copy(selectedTab = VaultFlowTab.INBOX, openTaskId = intent.itemId, openTaskNonce = it.openTaskNonce + 1) }
+                null
+            }
             is VaultFlowIntent.SetLanguage -> {
                 val code = com.vaultflow.shared.ui.i18n.UiLang.fromCode(intent.code).code
                 runtime.updateUi { it.copy(language = code) } // instant switch; the event confirms it
@@ -146,9 +154,10 @@ class VaultFlowIntentHandler(
         val raw = currentInput.trim()
         if (raw.isEmpty()) return null
         val startNs = intent.submitStartNs ?: nanoTime()
-        runtime.updateUi { it.copy(captureInput = "") }
-        val confirmedTask = raw == unusualReading
-        unusualReading = null
+        val direct = intent.text != null // home Quick note: its own field; the capture bar keeps its text
+        if (!direct) runtime.updateUi { it.copy(captureInput = "") }
+        val confirmedTask = direct || raw == unusualReading
+        if (!direct) unusualReading = null
         return scope.launch {
             val health = if (confirmedTask) null else healthQuickLog?.invoke(raw)
             if (health?.error?.startsWith(UNUSUAL_PREFIX) == true) {

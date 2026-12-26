@@ -28,6 +28,9 @@ object WidgetLifeReader {
             screenMinByCategory = day.screenMinByCategory,
             screenLimits = hub.service.limits(),
             focusMin = day.focusMin,
+            stepGoal = runCatching {
+                hub.database.healthQueries.selectProfileField(com.vaultflow.shared.health.HealthFields.TARGET_STEPS).executeAsOneOrNull()?.value_json?.trim('"')?.toDoubleOrNull()?.toInt()
+            }.getOrNull()?.takeIf { it > 0 },
             doses = doses,
         )
     }

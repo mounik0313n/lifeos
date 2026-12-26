@@ -137,6 +137,9 @@ fun VaultFlowApp(
     var settingsTheme by remember { mutableStateOf(initialTheme) }
     var labsOn by remember { mutableStateOf(initialLabs) }
     var extraId by remember { mutableStateOf(initialExtraId) }
+    // Desk: the "+" capture popover on screens without the big capture bar (Plan, Life, Vault, Ask, ...).
+    var captureOpen by remember { mutableStateOf(false) }
+    var deskShell by remember { mutableStateOf(true) }
     val nowMs by produceState<Long?>(clockNowMs?.invoke(), clockNowMs) {
         val clock = clockNowMs ?: return@produceState
         while (true) {
@@ -148,8 +151,12 @@ fun VaultFlowApp(
     LaunchedEffect(state.focusCaptureNonce) {
         if (state.focusCaptureNonce > 0) {
             if (extraId != null || !showsCapture(state.selectedTab)) {
-                extraId = null
-                onIntent(VaultFlowIntent.SelectTab(VaultFlowTab.NOW))
+                if (deskShell) {
+                    captureOpen = true // Desk: capture in place (the "+" popover), no screen change
+                } else {
+                    extraId = null
+                    onIntent(VaultFlowIntent.SelectTab(VaultFlowTab.NOW))
+                }
                 withFrameNanos { }
                 withFrameNanos { }
             }
@@ -188,6 +195,7 @@ fun VaultFlowApp(
 
     val lastSegment = remember { androidx.compose.runtime.mutableStateMapOf<String, String>() }
     val navigate: (String) -> Unit = { id ->
+        captureOpen = false
         val tab = VaultFlowTab.entries.firstOrNull { it.name == id }
         if (tab != null) {
             extraId = null
@@ -211,10 +219,11 @@ fun VaultFlowApp(
      // Telugu / Devanagari: no letter-spacing on overlines (it breaks conjuncts) and a slightly larger size.
      val baseType = com.vaultflow.shared.ui.theme.LocalVfType.current
      val langType = if (lang == UiLang.EN) baseType else baseType.copy(overline = baseType.overline.copy(letterSpacing = 0.sp, fontSize = 12.sp, lineHeight = 16.sp))
-     CompositionLocalProvider(LocalUiLang provides lang, com.vaultflow.shared.ui.theme.LocalVfType provides langType) {
+     CompositionLocalProvider(LocalUiLang provides lang, com.vaultflow.shared.ui.theme.LocalVfType provides langType, LocalOpenTaskRequest provides OpenTaskRequest(state.openTaskId, state.openTaskNonce)) {
       if (onboardingState?.visible == true) com.vaultflow.shared.ui.onboarding.OnboardingScreen(onboardingState, onboarding) else
       BoxWithConstraints(Modifier.fillMaxSize()) {
       val compact = maxWidth < COMPACT_MAX_WIDTH
+      androidx.compose.runtime.SideEffect { deskShell = !compact }
       val phoneNav = bottomNav?.takeIf { compact }
       // Phone: Night only where its capability is wired (Desk); System only where Guardian runs (navItems).
       val baseItems = navItems(state, lang).filter { phoneNav == null || it.id != VaultFlowTab.NIGHT.name || state.night.available } +
@@ -256,6 +265,11 @@ fun VaultFlowApp(
                         openCommand()
                         true
                     }
+                    // Ctrl N = capture from any screen (Desk: the "+" popover where there is no capture bar).
+                    ctrl && phoneNav == null && e.key == Key.N -> {
+                        onIntent(VaultFlowIntent.FocusCapture)
+                        true
+                    }
                     ctrl && phoneNav == null && digit >= 0 && digit < items.size -> {
                         navigate(items[digit].id)
                         true
@@ -272,7 +286,7 @@ fun VaultFlowApp(
         ) {
             val extra = shown.firstOrNull { it.nav.id == extraId }
             val segments = phoneNav?.segmentsFor(selectedId, present).orEmpty()
-            val title = if (segments.isNotEmpty() && phoneNav != null && place != null) placeLabel(phoneNav, place, baseItems, lang) else extra?.title ?: tabTitle(state.selectedTab, lang)
+            val title = if (segments.isNotEmpty() && phoneNav != null && place != null) placeLabel(phoneNav, place, baseItems, lang) else extra?.title ?: if (state.selectedTab == VaultFlowTab.NOW) NowHome.greeting(nowMs, state.displayName, lang, compact) else tabTitle(state.selectedTab, lang)
             val subtitle = if (segments.isNotEmpty() && place == PHONE_HUB_LIFE_ID) S.SUB_LIFE.of(lang) else extra?.subtitle ?: tabSubtitle(state, nowMs, lang)
             val capture = extra?.showCapture ?: showsCapture(state.selectedTab)
             Column(Modifier.fillMaxSize().padding(horizontal = if (compact) VfSpace.l else VfSpace.xxxl)) {
@@ -287,14 +301,26 @@ fun VaultFlowApp(
                 } else {
                     VfTopBar(title, subtitle) {
                         topBarActions()
+                        // No big capture bar here: a small "+" opens the same capture field under the header.
+                        if (!capture) com.vaultflow.shared.ui.kit.VfIconButton(
+                            if (captureOpen) VfIcons.Close else VfIcons.Plus,
+                            S.CAPTURE_OPEN.of(lang) + " (Ctrl N)",
+                            { captureOpen = !captureOpen },
+                            tint = if (captureOpen) null else com.vaultflow.shared.ui.theme.Vf.colors.accent,
+                        )
                         CommandEntry(S.SEARCH_VAULT.of(lang), "Ctrl K", onClick = openCommand)
                     }
                 }
-                if (capture && !compact) {
+                if (!compact && (capture || captureOpen)) {
                     InlineCapture(
                         value = state.captureInput,
                         onValueChange = { onIntent(VaultFlowIntent.CaptureInputChanged(it)) },
-                        onSubmit = { if (state.captureInput.isNotBlank()) onIntent(VaultFlowIntent.SubmitCapture(source = "app")) },
+                        onSubmit = {
+                            if (state.captureInput.isNotBlank()) {
+                                onIntent(VaultFlowIntent.SubmitCapture(source = "app"))
+                                if (!capture) captureOpen = false
+                            }
+                        },
                         focusRequester = focusRequester,
                         placeholder = S.CAPTURE_PLACEHOLDER.of(lang),
                     )
@@ -360,7 +386,7 @@ private fun CompactTopBar(title: String, subtitle: String?, onBack: (() -> Unit)
             com.vaultflow.shared.ui.theme.SaathiMark(VfSize.avatar + VfSpace.xs, Modifier.padding(end = VfSpace.s))
         }
         Column(Modifier.weight(1f)) {
-            androidx.compose.material3.Text(title, style = com.vaultflow.shared.ui.theme.Vf.type.display.copy(fontSize = 26.sp, lineHeight = 32.sp), color = c.text, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            androidx.compose.material3.Text(title, style = com.vaultflow.shared.ui.theme.Vf.type.display.copy(fontSize = 26.sp, lineHeight = 32.sp), color = c.text, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) // 2 lines: the home greeting at 320 dp / large text
             if (subtitle != null) androidx.compose.material3.Text(subtitle, style = com.vaultflow.shared.ui.theme.Vf.type.bodySmall, color = c.textMuted, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
         actions()
@@ -389,8 +415,8 @@ internal fun layoutSidebar(layout: SidebarLayout, all: List<NavItem>): List<NavI
     item.copy(group = null, count = if (childCounts.isEmpty()) item.count else (childCounts.sum() + (item.count ?: 0)).takeIf { it > 0 })
 }
 
-private fun showsCapture(tab: VaultFlowTab): Boolean = tab == VaultFlowTab.NOW || tab == VaultFlowTab.INBOX ||
-    tab == VaultFlowTab.PLAN || tab == VaultFlowTab.GOALS
+/** The big capture bar shows only on Now and Inbox (owner 2026-12-26); elsewhere Desk has a "+" in the header. */
+internal fun showsCapture(tab: VaultFlowTab): Boolean = tab == VaultFlowTab.NOW || tab == VaultFlowTab.INBOX
 
 private fun navItems(state: VaultFlowUiState, lang: UiLang = UiLang.EN): List<NavItem> = listOf(
     NavItem(VaultFlowTab.NOW.name, S.NAV_NOW.of(lang), VfIcons.Now, state.nowItems.count { it.status != "done" }),
@@ -423,7 +449,8 @@ private fun tabTitle(tab: VaultFlowTab, lang: UiLang): String = when (tab) {
 }
 
 private fun tabSubtitle(state: VaultFlowUiState, nowMs: Long?, lang: UiLang): String = when (state.selectedTab) {
-    VaultFlowTab.NOW -> (nowMs?.let { HumanFormat.longDate(it, lang) + " · " } ?: "") + VfStrings.get(S.SUB_NOW_OPEN, lang, state.nowItems.count { it.status != "done" })
+    // Home: "Saturday, 26 December · 3 of 7 done · next: Design review 4:00 PM".
+    VaultFlowTab.NOW -> listOfNotNull(nowMs?.let { HumanFormat.longDate(it, lang) }, NowHome.daySummary(state.plan, nowMs, lang) ?: VfStrings.get(S.SUB_NOW_OPEN, lang, state.nowItems.count { it.status != "done" })).joinToString(" · ")
     VaultFlowTab.PLAN -> (nowMs?.let { HumanFormat.longDate(it, lang) + " · " } ?: "${state.plan.day} · ") +
         if (state.plan.hasPlan) VfStrings.get(S.SUB_PLAN_BLOCKS, lang, state.plan.blocks.size) else S.SUB_PLAN_NONE.of(lang)
     VaultFlowTab.INBOX -> VfStrings.get(S.SUB_INBOX, lang, state.inboxItems.size)

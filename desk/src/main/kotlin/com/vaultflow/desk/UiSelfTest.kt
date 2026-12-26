@@ -123,7 +123,14 @@ internal object UiSelfTest {
         val h: Int? = null,
         /** Ask with no conversation yet (example prompt chips). */
         val askEmpty: Boolean = false,
+        /** Now with no tasks / plan / habits / goals / life data (every card's empty state). */
+        val empty: Boolean = false,
+        /** P0-1: open the full task editor on this synthetic item (Inbox without the approval / clarify cards above it). */
+        val taskEditId: String? = null,
     )
+
+    private fun forTaskEdit(shot: Shot, state: VaultFlowUiState): VaultFlowUiState =
+        if (shot.taskEditId == null) state else state.copy(ask = state.ask.copy(approvals = emptyList()), vault = state.vault.copy(clarify = emptyList()))
 
     private val shots = listOf(
         Shot("now", VaultFlowTab.NOW),
@@ -131,6 +138,7 @@ internal object UiSelfTest {
         Shot("today", VaultFlowTab.TODAY, guide = true), // everything that left Now
         Shot("plan", VaultFlowTab.PLAN),
         Shot("inbox", VaultFlowTab.INBOX),
+        Shot("task-edit", VaultFlowTab.INBOX, taskEditId = "i1", h = 940), // P0-1: full task editor (title, notes, date picker)
         Shot("ask", VaultFlowTab.ASK),
         Shot("ask-empty", VaultFlowTab.ASK, askEmpty = true),
         Shot("goals", VaultFlowTab.GOALS),
@@ -173,8 +181,15 @@ internal object UiSelfTest {
         Shot("now-1024", VaultFlowTab.NOW, w = 1024, h = 640),
         Shot("dashboard-1024", VaultFlowTab.NOW, extraId = DESK_DASH_ID, w = 1024, h = 640),
         Shot("now-1920", VaultFlowTab.NOW, w = 1920, h = 1080),
+        // Declutter (owner 2026-12-26): the four main screens at HD too.
+        Shot("inbox-1920", VaultFlowTab.INBOX, w = 1920, h = 1080),
+        Shot("plan-1920", VaultFlowTab.PLAN, w = 1920, h = 1080),
+        Shot("ask-1920", VaultFlowTab.ASK, w = 1920, h = 1080),
         Shot("dashboard-1920", VaultFlowTab.NOW, extraId = DESK_DASH_ID, w = 1920, h = 1080),
         Shot("now-2560", VaultFlowTab.NOW, w = 2560, h = 1440),
+        // Home bento: the whole grid (tall window) and every card's empty state.
+        Shot("now-full", VaultFlowTab.NOW, h = 1400),
+        Shot("now-empty", VaultFlowTab.NOW, empty = true),
     )
 
     fun run(args: Array<String>): Int {
@@ -182,16 +197,18 @@ internal object UiSelfTest {
         val out = if (outIdx >= 0 && outIdx + 1 < args.size) File(args[outIdx + 1]).also { it.mkdirs() } else null
         val onlyIdx = args.indexOf("--only")
         val only = if (onlyIdx >= 0 && onlyIdx + 1 < args.size) args[onlyIdx + 1] else null
+        val onlySet = only?.split(',')?.map { it.trim() }?.toSet() // "--only now,inbox,phone" = several
         var failures = 0
         val deskScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob())
         val mcpDir = java.nio.file.Files.createTempDirectory("vf-ui-mcp").toFile().also { it.deleteOnExit() }
         val deskExtras = previewExtras(deskScope, mcpDir)
-        for (shot in shots.filter { only == null || it.name == only || (only.endsWith("*") && it.name.startsWith(only.dropLast(1))) }) {
+        for (shot in shots.filter { onlySet == null || onlySet.any { o -> it.name == o || (o.endsWith("*") && it.name.startsWith(o.dropLast(1))) } }) {
             for (mode in listOf(ThemeMode.LIGHT, ThemeMode.DARK)) {
                 val label = "${shot.name}-${mode.name.lowercase()}"
                 val result = runCatching {
-                    val state = SyntheticUi.state(shot.tab, guide = shot.guide)
+                    val state = SyntheticUi.state(shot.tab, guide = shot.guide).let { if (shot.empty) SyntheticUi.empty(it) else it }
                         .let { if (shot.askEmpty) it.copy(ask = com.vaultflow.shared.ui.AskUiState(brain = it.ask.brain)) else it }
+                        .let { forTaskEdit(shot, it) }
                     if (shot.commandBar) {
                         renderPng(CMD_W, CMD_H) {
                             VfTheme(mode) {
@@ -203,6 +220,7 @@ internal object UiSelfTest {
                         if (ob.isPhone) renderPng(PHONE_W * PHONE_SCALE, PHONE_H * PHONE_SCALE, PHONE_SCALE.toFloat()) { VfTheme(mode) { OnboardingScreen(ob, null) } }
                         else renderPng(WIDTH, HEIGHT) { VfTheme(mode) { OnboardingScreen(ob, null) } }
                     } else renderPng(shot.w ?: WIDTH, shot.h ?: HEIGHT) {
+                        androidx.compose.runtime.CompositionLocalProvider(com.vaultflow.shared.ui.LocalTaskEditorOpenId provides shot.taskEditId) {
                         VaultFlowApp(
                             state = state,
                             onIntent = {},
@@ -211,8 +229,9 @@ internal object UiSelfTest {
                             extraDestinations = deskExtras,
                             initialExtraId = shot.extraId,
                             sidebar = DeskNav.layout, // the live Desk sidebar (7 items + Settings)
-                            todaySummary = SyntheticUi.todaySummary(state), // Now: the Today strip (WidgetSnapshot)
+                            todaySummary = SyntheticUi.todaySummary(state, shot.empty), // Now: home bento life numbers (WidgetSnapshot)
                         )
+                        }
                     }
                 }
                 val png = result.getOrNull()
@@ -229,7 +248,7 @@ internal object UiSelfTest {
         failures += phoneLayoutChecks()
         val previewScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob())
         val phoneExtras = phoneExtras(previewScope)
-        for (shot in phoneShots.filter { only == null || only == "phone" || it.name == only }) {
+        for (shot in phoneShots.filter { onlySet == null || "phone" in onlySet || it.name in onlySet }) {
             for (mode in listOf(ThemeMode.DARK, ThemeMode.LIGHT)) {
                 if (mode == ThemeMode.LIGHT && shot.name !in PHONE_LIGHT) continue
                 val label = "${shot.name}-${mode.name.lowercase()}"
@@ -237,12 +256,15 @@ internal object UiSelfTest {
                     val base = SyntheticUi.state(shot.tab, guide = shot.guide)
                     // The phone runs Guardian (System) but not Night Mind.
                     val phone = base.copy(night = base.night.copy(available = false), guardian = base.guardian.copy(incidents = emptyList(), probesWired = false))
-                    val state = SyntheticUi.lang(shot.name, if (shot.banners) SyntheticUi.withBanners(phone) else phone)
+                    val state = forTaskEdit(shot, SyntheticUi.lang(shot.name, if (shot.banners) SyntheticUi.withBanners(phone) else phone)).let { if (shot.empty) SyntheticUi.empty(it) else it }
                     renderPng((shot.w ?: PHONE_W) * PHONE_SCALE, (shot.h ?: PHONE_H) * PHONE_SCALE, PHONE_SCALE.toFloat(), shot.fontScale) {
-                        VaultFlowApp(
-                            state = state, onIntent = {}, themeMode = mode, clockNowMs = { SyntheticUi.NOW_MS }, initialExtraId = shot.extraId,
-                            extraDestinations = phoneExtras, bottomNav = PhoneNav.layout,
-                        )
+                        androidx.compose.runtime.CompositionLocalProvider(com.vaultflow.shared.ui.LocalTaskEditorOpenId provides shot.taskEditId) {
+                            VaultFlowApp(
+                                state = state, onIntent = {}, themeMode = mode, clockNowMs = { SyntheticUi.NOW_MS }, initialExtraId = shot.extraId,
+                                extraDestinations = phoneExtras, bottomNav = PhoneNav.layout,
+                                todaySummary = SyntheticUi.todaySummary(state, shot.empty, phone = true),
+                            )
+                        }
                     }
                 }
                 val png = result.getOrNull()
@@ -256,7 +278,7 @@ internal object UiSelfTest {
         }
         previewScope.cancel()
         // Telugu / Devanagari rendering on Desk (system font fallback, e.g. Nirmala UI on Windows).
-        for (lang in listOf("lang-te", "lang-hi").filter { only == null || it == only }) {
+        for (lang in listOf("lang-te", "lang-hi").filter { onlySet == null || it in onlySet }) {
             val result = runCatching {
                 val state = SyntheticUi.lang(lang, SyntheticUi.state(VaultFlowTab.NOW))
                 renderPng(WIDTH, HEIGHT) {
@@ -339,13 +361,14 @@ internal object UiSelfTest {
     const val PHONE_W = 412
     const val PHONE_H = 915
     const val PHONE_SCALE = 2
-    private val PHONE_LIGHT = setOf("now", "plan", "inbox", "life-week", "more")
+    private val PHONE_LIGHT = setOf("now", "now-360", "now-full", "plan", "inbox", "task-edit", "ask", "life-week", "more")
     private val phoneShots = listOf(
         Shot("now", VaultFlowTab.NOW),
         Shot("now-guide", VaultFlowTab.NOW, guide = true), // Guide card: Start + 2 secondary + "⋯"
         Shot("plan", VaultFlowTab.PLAN), // Plan · Day plan
         Shot("goals", VaultFlowTab.GOALS), // Plan · Goals & habits
         Shot("inbox", VaultFlowTab.INBOX), // one queue: approval + clarify question + captures
+        Shot("task-edit", VaultFlowTab.INBOX, taskEditId = "i1"), // P0-1: the same editor, stacked for a phone
         Shot("life-areas", VaultFlowTab.NOW, extraId = PHONE_LIFE_ID), // Life · Areas
         Shot("life-week", VaultFlowTab.NOW, extraId = PHONE_DASH_ID), // Life · 7 days (Dashboard)
         Shot("my-health", VaultFlowTab.NOW, extraId = HEALTH_DESTINATION_ID), // Life · Health
@@ -371,6 +394,10 @@ internal object UiSelfTest {
         Shot("life-week-320", VaultFlowTab.NOW, extraId = PHONE_DASH_ID, w = 320, h = 720),
         Shot("plan-320-font13", VaultFlowTab.PLAN, fontScale = 1.3f, w = 320, h = 720),
         Shot("inbox-320-font13", VaultFlowTab.INBOX, fontScale = 1.3f, w = 320, h = 720),
+        // Home bento: the whole grid, 320 dp at font 1.3, and every card's empty state.
+        Shot("now-full", VaultFlowTab.NOW, h = 2200),
+        Shot("now-320-font13-full", VaultFlowTab.NOW, fontScale = 1.3f, w = 320, h = 2600),
+        Shot("now-empty", VaultFlowTab.NOW, empty = true, h = 1600),
     )
 
     /** Pure phone layout checks: 5 places, every old destination reachable within 2 taps, nothing in two places. */
@@ -421,7 +448,7 @@ internal object SyntheticUi {
 
     /** Synthetic life read models for the Desk Today strip (one dose due, water 5/8, 2h 05m focus). */
     private val life = com.vaultflow.shared.ui.widget.WidgetLife(
-        waterGlasses = 5, waterTarget = 8, steps = 6_400, focusMin = 125,
+        waterGlasses = 5, waterTarget = 8, steps = 6_400, focusMin = 125, stepGoal = 8_000,
         doses = listOf(
             com.vaultflow.shared.ui.widget.WidgetDose("med1", at(8, 0), marked = true),
             com.vaultflow.shared.ui.widget.WidgetDose("med1", at(14, 30), marked = false),
@@ -429,7 +456,15 @@ internal object SyntheticUi {
         ),
     )
 
-    fun todaySummary(state: VaultFlowUiState) = com.vaultflow.shared.ui.widget.WidgetSnapshotBuilder.build(state, life, NOW_MS)
+    fun todaySummary(state: VaultFlowUiState, empty: Boolean = false, phone: Boolean = false) =
+        com.vaultflow.shared.ui.widget.WidgetSnapshotBuilder.build(state, if (empty) null else if (phone) life.copy(focusMin = 0) else life, NOW_MS)
+
+    /** Home empty states: nothing captured, planned, tracked or set up yet. */
+    fun empty(s: VaultFlowUiState): VaultFlowUiState = s.copy(
+        nowItems = emptyList(), inboxItems = emptyList(), nowMoreCount = 0, morningPack = null,
+        plan = PlanUiState(day = "2026-12-25", dayStartMs = at(6, 30), dayEndMs = at(22, 30)),
+        goals = GoalsUiState(),
+    )
     private val user = listOf(CapSource.USER)
 
     private val projects = listOf(

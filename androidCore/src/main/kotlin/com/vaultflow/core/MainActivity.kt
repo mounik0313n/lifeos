@@ -92,6 +92,7 @@ class MainActivity : ComponentActivity() {
                 state = state,
                 extraDestinations = listOf(dashboardDestination(PHONE_DASH_ID, null, PHONE_LIFE_ID, feeds = { life?.let { com.vaultflow.shared.life.CompanionDashboardFeeds.all(it) { workLife } }.orEmpty() }) { life }, lifeDestination(PHONE_LIFE_ID, null) { life }, com.vaultflow.shared.ui.skillsDestination(skills), healthDestination { HealthPanel(health) }), // Life tabs: Areas, 7 days, Health, Skills, Money
                 bottomNav = PhoneNav.layout, // 5 places: Now · Plan · Inbox · Life · More
+                clockNowMs = System::currentTimeMillis, todaySummary = com.vaultflow.shared.ui.rememberTodaySummary(state, System::currentTimeMillis) { life }, // home bento: greeting, timeline, health
                 onIntent = { uiIntent -> intentHandler.handle(uiIntent) },
                 onboarding = onboarding,
                 initialTheme = PhoneUiPrefs.theme(this), onThemeChange = { PhoneUiPrefs.setTheme(this, it) }, // device-local prefs, not events
@@ -127,6 +128,8 @@ class MainActivity : ComponentActivity() {
     private fun handleLaunchIntent(intent: Intent?, mode: String, fallbackStartNs: Long) {
         if (intent == null) return
         if (intent.getBooleanExtra(EXTRA_OPEN_NOW, false)) navRequests.tryEmit(com.vaultflow.shared.ui.VaultFlowTab.NOW.name) // widget tap
+        LaunchIntentSanitizer.openTaskId(intent.action, intent.getStringExtra(LaunchIntentSanitizer.EXTRA_OPEN_TASK_ID))?.let { id -> // P0-2 reminder tap → that task (id only)
+            navRequests.tryEmit(com.vaultflow.shared.ui.VaultFlowTab.INBOX.name); intentHandler.handle(com.vaultflow.shared.ui.VaultFlowIntent.OpenTask(id)) }
         val openFlag = intent.getBooleanExtra(LaunchIntentSanitizer.EXTRA_OPEN_CAPTURE, false)
         // Strict security gate: incoming text extras are ALWAYS ignored.
         if (LaunchIntentSanitizer.shouldOpenCapture(intent.action, openFlag)) {

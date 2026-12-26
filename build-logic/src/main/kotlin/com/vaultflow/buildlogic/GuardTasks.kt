@@ -138,9 +138,8 @@ abstract class VerifyNoOutboundIntentsTask : DefaultTask() {
         if (manifestText.contains("android.intent.action.SENDTO")) {
             violations.add("manifest: contains forbidden android.intent.action.SENDTO")
         }
-        if (Regex("android\\.intent\\.action\\.SEND(?![A-Z])").containsMatchIn(manifestText)) {
-            violations.add("manifest: contains forbidden android.intent.action.SEND")
-        }
+        // P0-3: SEND is allowed ONLY as the exact inbound text/plain filter of a reviewed `inbound-share:` activity.
+        violations.addAll(AuditChecks.findInboundShareViolations(manifestFile, allowlist).filterNot { it.contains("SENDTO") })
         if (manifestText.contains("android.intent.action.VIEW") &&
             (manifestText.contains("scheme=\"http\"") || manifestText.contains("scheme=\"https\""))
         ) {
@@ -206,7 +205,10 @@ abstract class VerifyNoOutboundIntentsTask : DefaultTask() {
                     val trimmed = line.trim()
                     if (trimmed.startsWith("//") || trimmed.startsWith("*")) return@forEachIndexed
 
+                    // The inbound share filter line of the CORE manifest is checked structurally on the merged manifest.
+                    val inboundShareLine = file.name == "AndroidManifest.xml" && INBOUND_SHARE_LINE.matches(trimmed)
                     for ((label, regex) in forbiddenPatterns) {
+                        if (inboundShareLine && label == "android.intent.action.SEND") continue
                         if (regex.containsMatchIn(line)) {
                             violations.add("$rel:$lineNo: forbidden pattern '$label'")
                         }
@@ -232,6 +234,10 @@ abstract class VerifyNoOutboundIntentsTask : DefaultTask() {
                     violations.joinToString("\n") { "  - $it" },
             )
         }
+    }
+
+    private companion object {
+        val INBOUND_SHARE_LINE = Regex("""<action\s+android:name="android\.intent\.action\.SEND"\s*/>""")
     }
 
     private fun hasLauncherIntentFilter(el: Element, androidNs: String): Boolean {

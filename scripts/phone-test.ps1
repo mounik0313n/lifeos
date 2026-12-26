@@ -176,6 +176,20 @@ function Track-Reminder($Rem) {
     if ($null -ne $Rem) { $ScriptCreatedReminders.Add($Rem) | Out-Null }
 }
 
+# P0-2: our posted notifications as {Title, Text, Vis} from `dumpsys notification --noredact` (this package only).
+function Get-OurNotifications {
+    $dump = (adb shell dumpsys notification --noredact 2>$null) -join "`n"
+    $out = @()
+    foreach ($chunk in ($dump -split 'NotificationRecord\(')) {
+        if ($chunk -notmatch "pkg=$([regex]::Escape($Pkg))\s") { continue }
+        $t = [regex]::Match($chunk, 'android\.title=\w+ \(([^)]*)\)')
+        $x = [regex]::Match($chunk, 'android\.text=\w+ \(([^)]*)\)')
+        $v = [regex]::Match($chunk, '\bvis=(\w+)')
+        $out += [pscustomobject]@{ Title = $t.Groups[1].Value; Text = $x.Groups[1].Value; Vis = $v.Groups[1].Value }
+    }
+    return $out
+}
+
 function Is-KeyguardLocked {
     $win = (adb shell dumpsys window 2>$null) -join "`n"
     return ($win -match "mKeyguardShowing=true|isKeyguardShowing=true")
@@ -610,6 +624,44 @@ try {
     }
     Add-Result "Reminder DateParser E2E (4/4)" ($(if ($e2eMatched -eq 4) { "PASS" } else { "FAIL" })) "$e2eMatched/4 | $($e2eDetails -join '; ')"
 
+    # 7b. P0-2: the reminder notification says what it is for (title = task, text = "Due HH:mm"), private on the lock screen.
+    Broadcast-Debug "com.vaultflow.core.debug.CANCEL_NOTIFICATIONS"
+    $preNotifIds = @((Get-RemindersDump) | ForEach-Object { $_.Id })
+    Submit-CaptureText "vf notif check in 1 minute"
+    Start-Sleep -Milliseconds 500
+    $notifRem = (Get-RemindersDump) | Where-Object { $preNotifIds -notcontains $_.Id -and $_.Cancelled -eq 0 } | Select-Object -First 1
+    Track-Reminder $notifRem
+    $titleHit = $null
+    if ($null -ne $notifRem) {
+        $notifDeadline = [datetimeoffset]::FromUnixTimeMilliseconds($notifRem.FireAt + 60000).UtcDateTime
+        while ($null -eq $titleHit -and (Get-Date).ToUniversalTime() -lt $notifDeadline) {
+            Start-Sleep -Seconds 5
+            $titleHit = Get-OurNotifications | Where-Object { $_.Title -eq "vf notif check" } | Select-Object -First 1
+        }
+    }
+    $titleOk = ($null -ne $titleHit) -and ($titleHit.Text -match '^Due \d') -and ($titleHit.Vis -eq "PRIVATE")
+    Add-Result "Reminder notification shows task title (private)" ($(if ($titleOk) { "PASS" } else { "FAIL" })) ($(if ($titleHit) { "title=ok text='$($titleHit.Text)' vis=$($titleHit.Vis)" } else { "no notification titled 'vf notif check' (rem=$(if ($notifRem) { $notifRem.Id } else { 'missing' }))" }))
+
+    # 7c. P0-3: Share to Saathi saves shared text as an untrusted (SHARE caps) Inbox task, toast only, nothing opened.
+    $countShare = {
+        adb logcat -c | Out-Null
+        Broadcast-Debug "com.vaultflow.core.debug.DUMP_RECENT_ITEMS"
+        $m = [regex]::Match(((adb logcat -d -s "VF_DEBUG:I") -join "`n"), 'share=(\d+)')
+        if ($m.Success) { [int]$m.Groups[1].Value } else { -1 }
+    }
+    $shareBefore = & $countShare
+    adb logcat -c | Out-Null
+    adb shell am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "'vf share check'" -n "$Pkg/.ShareReceiverActivity" | Out-Null
+    $shareLine = $null
+    $shareDeadline = (Get-Date).AddSeconds(10)
+    while ($null -eq $shareLine -and (Get-Date) -lt $shareDeadline) {
+        Start-Sleep -Milliseconds 500
+        $shareLine = (adb logcat -d -s "VF_SHARE:I") | Select-String -Pattern "SHARE_SAVED" | Select-Object -Last 1
+    }
+    $shareAfter = & $countShare
+    $shareOk = ($null -ne $shareLine) -and ($shareBefore -ge 0) -and ($shareAfter -eq $shareBefore + 1)
+    Add-Result "Share to Saathi (SHARE caps Inbox task)" ($(if ($shareOk) { "PASS" } else { "FAIL" })) "share_items $shareBefore -> $shareAfter | $(if ($shareLine) { ($shareLine.ToString() -replace '.*SHARE_SAVED ', '') } else { 'no SHARE_SAVED line' })"
+
     # 8. Forced Doze reminder tests in 3 battery modes
     Run-DozeModeTest "default" $null $null
     Run-DozeModeTest "unoptimized" { adb shell cmd deviceidle whitelist +$Pkg *> $null } { adb shell cmd deviceidle whitelist -$Pkg *> $null }
@@ -646,8 +698,8 @@ try {
         if ($null -ne $lockedRem) {
             $fireDeadline = [datetimeoffset]::FromUnixTimeMilliseconds($lockedRem.FireAt + 45000).UtcDateTime
             while ((Get-Date).ToUniversalTime() -lt $fireDeadline) {
-                $nDump = (adb shell dumpsys notification --noredact | Select-String "Saathi reminder") -join "`n"
-                if ($nDump -match "Saathi reminder") {
+                # Locked (direct boot): generic title "Reminder", never the task title (DB is unreadable before unlock).
+                if (@(Get-OurNotifications | Where-Object { $_.Title -eq "Reminder" }).Count -gt 0) {
                     $lockedNotifOk = $true
                     break
                 }
@@ -675,8 +727,10 @@ try {
         $reconcileOk = ($null -ne $postLocked) -and ($postLocked.Fired -gt 0L)
         Add-Result "Reboot locked fire reconciled" ($(if ($reconcileOk) { "PASS" } else { "FAIL" })) ($(if ($null -ne $postLocked) { "id=$($lockedRem.Id) fired=$($postLocked.Fired)" } else { "missing locked reminder" }))
 
-        $missedNotifMatches = [regex]::Matches(((adb shell dumpsys notification --noredact) -join "`n"), "Missed Saathi reminder")
-        $missedNotifCount = $missedNotifMatches.Count
+        # P0-2: exactly one missed notification ("Was due HH:mm"). Posted after unlock it carries the task title;
+        # if it already fired while locked (direct boot, DB unreadable) it stays the generic "Reminder".
+        $missedNotifs = @(Get-OurNotifications | Where-Object { $_.Text -match '^Was due ' -and ($_.Title -eq "vf missed check" -or $_.Title -eq "Reminder") })
+        $missedNotifCount = $missedNotifs.Count
         $postMissed = if ($null -ne $missedRem) { $postRems | Where-Object { $_.Id -eq $missedRem.Id } | Select-Object -First 1 } else { $null }
         $missedOk = ($null -ne $postMissed) -and ($postMissed.Fired -gt 0L) -and ($missedNotifCount -eq 1)
         Add-Result "Reboot missed reminder (exact 1 notif)" ($(if ($missedOk) { "PASS" } else { "FAIL" })) ($(if ($null -ne $postMissed) { "id=$($missedRem.Id) fired=$($postMissed.Fired) missedNotifCount=$missedNotifCount" } else { "missing missed reminder" }))

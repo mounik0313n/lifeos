@@ -18,6 +18,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.vaultflow.shared.ui.i18n.LocalUiLang
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Icon
@@ -58,59 +62,49 @@ import com.vaultflow.shared.ui.theme.VfSize
 import com.vaultflow.shared.ui.theme.VfSpace
 
 /**
- * Ask as a plain chat: the owner's asks and Saathi's replies (with done / waiting chips and Undo),
- * approval cards with a before/after diff, and a composer pinned at the bottom. Only [AskThread]
- * items appear in the conversation; internal records (assistant updates) live in Settings → Labs.
- * The right rail is the Assistant card (status + Stop / Restart, details folded). Emits intents only.
+ * Ask ("Talk to Saathi", owner 2026-12-26 declutter): a plain chat. Your asks in lime-tinted bubbles, Saathi's
+ * replies as plain text, each with ONE summary line ("2 done · 1 waits for your OK · Review / Undo", tap to expand).
+ * The assistant status is a small "● Ready" in the top row (Stop / Restart / Details in a menu). Approvals wait in
+ * Inbox → "Needs you" (same cards, same intents). The composer stays pinned at the bottom. Only [AskThread] items
+ * appear in the conversation; internal records (assistant updates) live in Settings → Labs. Emits intents only.
  */
 @Composable
 fun AskTab(state: AskUiState, onIntent: (VaultFlowIntent) -> Unit) {
-    val inboxQueue = LocalVfInboxQueue.current
-    val approvalsHeader = tr(S.INBOX_APPROVALS)
     val thread = AskThread.items(state)
-    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(VfSpace.xxl)) {
-        Column(Modifier.weight(1f).fillMaxHeight()) {
-            LazyColumn(
-                Modifier.weight(1f).fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(VfSpace.m),
-                contentPadding = PaddingValues(bottom = VfSpace.xxl),
-            ) {
-                state.message?.let { m -> item(key = "msg") { AskMessageBanner(m, state, onIntent) } }
-                if (AskThread.isEmpty(state)) item(key = "empty") { AskEmpty(onIntent) }
-                items(thread, key = { it.key }) { t ->
-                    when (t) {
-                        is AskThreadItem.Past -> PastTurn(t.run, onIntent)
-                        is AskThreadItem.Relay -> RelayTurn(t.relay)
-                        is AskThreadItem.Latest -> CompanionTurn(t.result, onIntent)
-                    }
-                }
-                if (state.running) item(key = "thinking") { Thinking() }
-                state.question?.let { q -> item(key = "question") { AskQuestionCard(q, state.questionAnswer, state.running, onIntent) } } // Slice 8d
-                if (state.approvals.isNotEmpty() && inboxQueue) {
-                    // Phone: approvals live in the Inbox queue; Ask links there (same cards, same intents).
-                    item(key = "appr-link") { ApprovalsInInboxRow(state.approvals.size) }
-                } else if (state.approvals.isNotEmpty()) {
-                    item(key = "appr-h") { SectionHeader(approvalsHeader, count = state.approvals.size) }
-                    items(state.approvals, key = { "appr-" + it.actionId }) { card -> ApprovalCard(card, state, onIntent) }
+    val empty = AskThread.isEmpty(state)
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+    Column(Modifier.fillMaxHeight().readableWidthAsk().fillMaxWidth()) { // max width first, so it centres on wide windows
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Spacer(Modifier.weight(1f))
+            state.brain?.let { AssistantStatus(it, onIntent) }
+        }
+        LazyColumn(
+            Modifier.weight(1f).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(VfSpace.l),
+            contentPadding = PaddingValues(top = VfSpace.s, bottom = VfSpace.xxl),
+        ) {
+            state.message?.let { m -> item(key = "msg") { AskMessageBanner(m, state, onIntent) } }
+            if (empty) item(key = "empty") { AskEmpty(onIntent) }
+            items(thread, key = { it.key }) { t ->
+                when (t) {
+                    is AskThreadItem.Past -> PastTurn(t.run, onIntent)
+                    is AskThreadItem.Relay -> RelayTurn(t.relay)
+                    is AskThreadItem.Latest -> CompanionTurn(t.result, onIntent)
                 }
             }
-            Composer(state, onIntent)
+            if (state.running) item(key = "thinking") { Thinking() }
+            state.question?.let { q -> item(key = "question") { AskQuestionCard(q, state.questionAnswer, state.running, onIntent) } } // Slice 8d
+            // Approvals wait in Inbox → "Needs you" (one queue on phone and Desk); Ask links there.
+            // (Not when the latest reply's own summary line already says "1 waits for your OK · Review".)
+            if (state.approvals.size > AskSummary.of(state.last?.steps.orEmpty()).waiting) item(key = "appr-link") { ApprovalsInInboxRow(state.approvals.size) }
         }
-        // Phone: the assistant status rail is secondary; it lives on Desk only.
-        if (!Vf.compact) Column(Modifier.width(VfSize.inspector).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(VfSpace.l)) {
-            state.brain?.let { AssistantCard(it, onIntent) }
-            VfCard {
-                Text(tr(S.ASK_HOW_TITLE), style = Vf.type.bodyStrong, color = Vf.colors.text)
-                Text(
-                    tr(S.ASK_HOW_BODY),
-                    style = Vf.type.bodySmall,
-                    color = Vf.colors.textMuted,
-                    modifier = Modifier.padding(top = VfSpace.xs),
-                )
-            }
-        }
+        Composer(state, onIntent)
+    }
     }
 }
+
+/** Ask reads best at chat width: centred, at most 860 dp on Desk. */
+private fun Modifier.readableWidthAsk(): Modifier = this.widthIn(max = 860.dp)
 
 /** Example prompts shown before the first ask. Tapping one fills the box; it never sends. */
 internal val ASK_EXAMPLES = listOf(S.ASK_EX_EVENING, S.ASK_EX_WATER, S.ASK_EX_LEFT)
@@ -118,10 +112,14 @@ internal val ASK_EXAMPLES = listOf(S.ASK_EX_EVENING, S.ASK_EX_WATER, S.ASK_EX_LE
 @Composable
 private fun AskEmpty(onIntent: (VaultFlowIntent) -> Unit) {
     val examples = ASK_EXAMPLES.map { tr(it) }
-    EmptyState(EmptyArt.CHAT, tr(S.ASK_EMPTY_TITLE), tr(S.ASK_EMPTY_BODY)) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(VfSpace.s)) {
-            for (e in examples) VfChip(e, icon = VfIcons.Sparkle, outlined = true, onClick = { onIntent(AskIntent.InputChanged(e)) })
+    Column(Modifier.fillMaxWidth().padding(top = VfSpace.huge), horizontalAlignment = Alignment.CenterHorizontally) {
+        EmptyState(EmptyArt.CHAT, tr(S.ASK_EMPTY_TITLE), tr(S.ASK_EMPTY_BODY)) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(VfSpace.s)) {
+                for (e in examples) VfChip(e, icon = VfIcons.Sparkle, outlined = true, onClick = { onIntent(AskIntent.InputChanged(e)) })
+            }
         }
+        // "How it works": one muted line, only before the first ask.
+        Text(tr(S.ASK_HOW_BODY), style = Vf.type.caption, color = Vf.colors.textFaint, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.widthIn(max = 520.dp).padding(top = VfSpace.l))
     }
 }
 
@@ -142,22 +140,46 @@ private fun PastTurn(run: AskRunUi, onIntent: (VaultFlowIntent) -> Unit) {
             fromCompanion = true,
             meta = tr(S.ASK_SAATHI),
             footer = {
-                OutcomeChips(run.steps, run.canUndo, onUndo = { onIntent(AskIntent.UndoSaga(run.runId)) })
+                ActionSummary(run.steps, run.canUndo, onUndo = { onIntent(AskIntent.UndoSaga(run.runId)) })
             },
         )
     }
 }
 
-/** "Set a reminder · done", "Edit a task · waiting for your OK" as small chips, plus Undo where it exists. */
+/**
+ * ONE summary line under a reply: "2 done · 1 waits for your OK" + Review (→ Inbox) / Undo; tap the line for the
+ * step list ("Set a reminder · done") and, under Details, the technical trace.
+ */
 @Composable
-private fun OutcomeChips(steps: List<AskStepUi>, canUndo: Boolean, onUndo: () -> Unit) {
-    val shown = steps.filter { stepTone(it.outcome) != Tone.NEUTRAL }
-    if (shown.isEmpty() && !canUndo) return
+private fun ActionSummary(steps: List<AskStepUi>, canUndo: Boolean, onUndo: () -> Unit, extra: List<String> = emptyList()) {
+    val c = Vf.colors
+    val sum = AskSummary.of(steps)
+    if (sum.isEmpty && !canUndo) return
+    val navigate = LocalVfNavigate.current
+    var open by remember { mutableStateOf(false) }
+    var details by remember { mutableStateOf(false) }
     Column(Modifier.padding(top = VfSpace.s), verticalArrangement = Arrangement.spacedBy(VfSpace.xs)) {
-        for (s in shown) StepLine(s)
-        if (canUndo) Row { VfButton(tr(S.ASK_UNDO), onUndo, kind = ButtonKind.GHOST, icon = VfIcons.Undo, compact = true) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (!sum.isEmpty) Row(
+                Modifier.clip(VfRadius.pill).clickable { open = !open }.padding(vertical = VfSpace.xs, horizontal = VfSpace.xxs),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(AskSummary.label(sum, LocalUiLang.current), style = Vf.type.bodySmall, color = if (sum.failed > 0) c.danger else c.textMuted, maxLines = 1)
+                Icon(if (open) VfIcons.ChevronDown else VfIcons.ChevronRight, null, tint = c.textFaint, modifier = Modifier.size(VfSize.iconS))
+            }
+            if (sum.waiting > 0) BentoLinkAsk(tr(S.ASK_REVIEW)) { navigate(VaultFlowTab.INBOX.name) }
+            if (canUndo) BentoLinkAsk(tr(S.ASK_UNDO), onUndo)
+        }
+        if (open) {
+            for (s in steps.filter { stepTone(it.outcome) != Tone.NEUTRAL }) StepLine(s)
+            Row { DetailsToggle(details) { details = !details } }
+            if (details) TechTrace(steps, extra)
+        }
     }
 }
+
+@Composable
+private fun BentoLinkAsk(text: String, onClick: () -> Unit) = com.vaultflow.shared.ui.kit.BentoLink(text, onClick)
 
 @Composable
 private fun Composer(state: AskUiState, onIntent: (VaultFlowIntent) -> Unit) {
@@ -196,24 +218,17 @@ private fun Thinking() {
 @Composable
 private fun CompanionTurn(last: AskResultUi, onIntent: (VaultFlowIntent) -> Unit) {
     val text = last.reply ?: AskMessages.forFailure(last.failure) ?: tr(S.ASK_DONE_REPLY)
-    var details by remember(last.runId) { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(VfSpace.s)) {
         last.question?.let { QuestionBubble(it, tr(S.ASK_YOU)) }
         ChatBubble(
             text = text,
             fromCompanion = true,
-            meta = tr(S.ASK_SAATHI) + " \u00B7 " + HumanFormat.outcome(last.outcome),
+            meta = tr(S.ASK_SAATHI),
             footer = {
-                Column(Modifier.padding(top = VfSpace.m), verticalArrangement = Arrangement.spacedBy(VfSpace.xs)) {
+                Column(Modifier.padding(top = VfSpace.xs), verticalArrangement = Arrangement.spacedBy(VfSpace.xs)) {
                     AskFacts(last.facts) // Slice 8d
                     if (last.draftIds.isNotEmpty()) Text(tr(S.ASK_DRAFT_READY), style = Vf.type.bodySmall, color = Vf.colors.accent)
-                    for (s in last.steps.filter { stepTone(it.outcome) != Tone.NEUTRAL }) StepLine(s)
-                    Row(Modifier.padding(top = VfSpace.xs), verticalAlignment = Alignment.CenterVertically) {
-                        if (last.canUndo) VfButton(tr(S.ASK_UNDO), { onIntent(AskIntent.UndoSaga(last.runId)) }, icon = VfIcons.Undo, compact = true)
-                        Spacer(Modifier.weight(1f))
-                        if (last.steps.isNotEmpty()) DetailsToggle(details) { details = !details }
-                    }
-                    if (details) TechTrace(last.steps, listOfNotNull(seconds(last.latencyMs)))
+                    ActionSummary(last.steps, last.canUndo, onUndo = { onIntent(AskIntent.UndoSaga(last.runId)) }, extra = listOfNotNull(seconds(last.latencyMs)))
                 }
             },
         )
@@ -386,44 +401,52 @@ internal fun assistantStatusWord(server: ServerStatus): S = when (server) {
     else -> S.ASK_OFF
 }
 
-/** Right rail on Desk: one status line + Stop / Restart; model name and timings only under "Details". */
+/** "● Ready" in the Ask top row; tap = Stop / Restart (or Start) and Details (model, file, timings) in a small menu. */
 @Composable
-private fun AssistantCard(b: BrainStatus, onIntent: (VaultFlowIntent) -> Unit) {
+private fun AssistantStatus(b: BrainStatus, onIntent: (VaultFlowIntent) -> Unit) {
     val c = Vf.colors
     val ready = b.server == ServerStatus.READY
     val starting = b.server == ServerStatus.STARTING
+    var open by remember { mutableStateOf(false) }
     var details by remember { mutableStateOf(false) }
-    VfCard {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(VfSize.dot + VfSpace.xxs).clip(VfRadius.pill).background(if (ready) c.success else if (starting) c.warning else c.textFaint))
+    val word = tr(assistantStatusWord(b.server))
+    val panel = tr(S.ASK_PANEL)
+    Box {
+        Row(
+            Modifier.clip(VfRadius.pill).clickable { open = true }.semantics { contentDescription = "$panel: $word" }
+                .padding(horizontal = VfSpace.m, vertical = VfSpace.xs),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(VfSize.dot + VfSpace.xxs).clip(VfRadius.pill).background(if (ready) c.accent else if (starting) c.warning else c.textFaint))
             Spacer(Modifier.width(VfSpace.s))
-            Text(tr(S.ASK_PANEL), style = Vf.type.bodyStrong, color = c.text, modifier = Modifier.weight(1f))
-            VfChip(tr(assistantStatusWord(b.server)), tone = if (ready) Tone.SUCCESS else Tone.NEUTRAL)
+            Text(word, style = Vf.type.label, color = c.textMuted)
         }
-        // Phone with an unpinned manifest: no Start / Restart (nothing can be installed yet); Details says why.
-        if (PhoneModelText.showsBrainControls(b.detail)) Row(Modifier.padding(top = VfSpace.m), horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
-            if (ready || starting) {
-                VfButton(tr(S.ASK_STOP), { onIntent(AskIntent.BrainStop) }, compact = true)
-                VfButton(tr(S.ASK_RESTART), { onIntent(AskIntent.BrainRestart) }, kind = ButtonKind.GHOST, icon = VfIcons.Refresh, compact = true)
-            } else {
-                VfButton(tr(S.ASK_START), { onIntent(AskIntent.BrainStart) }, kind = ButtonKind.PRIMARY, icon = VfIcons.Play, compact = true)
-            }
-        }
-        Row(Modifier.padding(top = VfSpace.xs)) { DetailsToggle(details) { details = !details } }
-        if (details) {
-            val stats = listOfNotNull(
-                b.modelId.ifBlank { null },
-                "file ${b.model.name.lowercase()}",
-                "attached".takeIf { b.attached },
-                b.lastLatencyMs?.let { "last $it ms" },
-                b.lastTokensPerSecond?.let { "${(it * 10).toInt() / 10.0} tok/s" },
-                b.detail,
-            )
-            Column(Modifier.fillMaxWidth().clip(VfRadius.m).background(c.sunken).padding(VfSpace.s)) {
-                for (l in stats) Text(l, style = Vf.type.mono, color = c.textMuted)
-            }
+        androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false; details = false }) {
+            // Phone with an unpinned manifest: no Start / Restart (nothing can be installed yet); Details says why.
             if (PhoneModelText.showsBrainControls(b.detail)) {
-                VfButton("Check file", { onIntent(AskIntent.BrainRefresh) }, kind = ButtonKind.GHOST, icon = VfIcons.Refresh, compact = true, modifier = Modifier.padding(top = VfSpace.xs))
+                if (ready || starting) {
+                    androidx.compose.material3.DropdownMenuItem(text = { Text(tr(S.ASK_STOP), style = Vf.type.body) }, onClick = { open = false; onIntent(AskIntent.BrainStop) })
+                    androidx.compose.material3.DropdownMenuItem(text = { Text(tr(S.ASK_RESTART), style = Vf.type.body) }, onClick = { open = false; onIntent(AskIntent.BrainRestart) })
+                } else {
+                    androidx.compose.material3.DropdownMenuItem(text = { Text(tr(S.ASK_START), style = Vf.type.body) }, onClick = { open = false; onIntent(AskIntent.BrainStart) })
+                }
+            }
+            androidx.compose.material3.DropdownMenuItem(text = { Text(if (details) tr(S.ASK_HIDE_DETAILS) else tr(S.ASK_DETAILS), style = Vf.type.body) }, onClick = { details = !details })
+            if (details) {
+                val stats = listOfNotNull(
+                    b.modelId.ifBlank { null },
+                    "file ${b.model.name.lowercase()}",
+                    "attached".takeIf { b.attached },
+                    b.lastLatencyMs?.let { "last $it ms" },
+                    b.lastTokensPerSecond?.let { "${(it * 10).toInt() / 10.0} tok/s" },
+                    b.detail,
+                )
+                Column(Modifier.widthIn(max = 320.dp).padding(horizontal = VfSpace.m, vertical = VfSpace.xs)) {
+                    for (l in stats) Text(l, style = Vf.type.mono, color = c.textMuted)
+                }
+                if (PhoneModelText.showsBrainControls(b.detail)) {
+                    androidx.compose.material3.DropdownMenuItem(text = { Text("Check file", style = Vf.type.body) }, onClick = { onIntent(AskIntent.BrainRefresh) })
+                }
             }
         }
     }

@@ -129,7 +129,10 @@ fun ConfirmStrip(
     }
 }
 
-/** Chat bubble: companion (AI accent avatar, left) or user (right). */
+/**
+ * Chat message (owner 2026-12-26 declutter): the owner's words in a lime-tinted bubble on the right; Saathi's reply
+ * as plain text on the surface (small avatar, no card border) on the left.
+ */
 @Composable
 fun ChatBubble(
     text: String,
@@ -146,25 +149,19 @@ fun ChatBubble(
     ) {
         if (fromCompanion) {
             Box(
-                Modifier.size(VfSize.avatar).clip(VfRadius.pill).background(c.accentSoft).border(VfSize.hairline, c.accent.copy(alpha = 0.3f), VfRadius.pill),
+                Modifier.size(VfSize.avatar).clip(VfRadius.pill).background(c.accentSoft),
                 contentAlignment = Alignment.Center,
             ) { Icon(VfIcons.Sparkle, "Companion", tint = c.accent, modifier = Modifier.size(VfSize.iconS)) }
-            Spacer(Modifier.width(VfSpace.s + VfSpace.xxs))
+            Spacer(Modifier.width(VfSpace.m))
         }
         val shape = VfRadius.l
         Column(
-            Modifier.widthIn(max = 620.dp)
-                .clip(shape)
-                .background(if (fromCompanion) c.surface else c.accentSoft)
-                .then(if (fromCompanion) Modifier.glassBorder(shape) else Modifier.border(VfSize.hairline, c.accent.copy(alpha = 0.25f), shape))
-                .padding(horizontal = VfSpace.l, vertical = VfSpace.m),
+            if (fromCompanion) Modifier.widthIn(max = 640.dp).weight(1f, fill = false).padding(top = VfSpace.xxs)
+            else Modifier.widthIn(max = 520.dp).clip(shape).background(c.accentSoft).padding(horizontal = VfSpace.l, vertical = VfSpace.m),
         ) {
-            if (meta != null) Text(meta, style = Vf.type.caption, color = if (fromCompanion) c.accent else c.textMuted, modifier = Modifier.padding(bottom = VfSpace.xs))
+            if (meta != null) Text(meta, style = Vf.type.caption, color = c.textMuted, modifier = Modifier.padding(bottom = VfSpace.xxs))
             Text(text, style = Vf.type.body, color = c.text)
-            if (footer != null) {
-                Spacer(Modifier.width(VfSpace.s))
-                footer()
-            }
+            if (footer != null) footer()
         }
     }
 }

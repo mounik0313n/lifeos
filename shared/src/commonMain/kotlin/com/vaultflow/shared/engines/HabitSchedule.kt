@@ -4,6 +4,7 @@ import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.DayOfWeek
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.minus
+import kotlinx.datetime.plus
 
 /**
  * Habit schedule format (deterministic, IST calendar days):
@@ -71,5 +72,18 @@ object HabitSchedule {
             d = d.minus(DatePeriod(days = 1))
         }
         return count
+    }
+
+    /** One cell of the Mon–Sun habit week grid: [scheduled] day of the habit, [done] checked in, [today] = the IST day. */
+    data class WeekCell(val date: LocalDate, val scheduled: Boolean, val done: Boolean, val today: Boolean, val future: Boolean)
+
+    /** The Mon–Sun week containing [today] (IST calendar days) for the home Habits card. */
+    fun weekCells(schedule: String, doneDays: Set<LocalDate>, today: LocalDate): List<WeekCell> {
+        val days = parse(schedule).orEmpty()
+        val monday = today.minus(DatePeriod(days = today.dayOfWeek.ordinal))
+        return (0 until 7).map { i ->
+            val d = monday.plus(DatePeriod(days = i))
+            WeekCell(d, d.dayOfWeek in days, d in doneDays, d == today, d > today)
+        }
     }
 }

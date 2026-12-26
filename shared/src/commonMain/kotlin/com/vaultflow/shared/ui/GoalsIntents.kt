@@ -27,6 +27,12 @@ internal fun handleGoalsIntent(runtime: VaultFlowRuntime, scope: CoroutineScope,
     is GoalsIntent.EditTask -> scope.launch {
         runtime.editTask(intent.itemId, intent.priority, intent.energy, intent.estimateMin, intent.due, intent.projectId)
     }
+    is GoalsIntent.SaveTask -> scope.launch {
+        runtime.saveTask(intent.itemId, intent.title, intent.body, intent.priority, intent.energy, intent.estimateMin, intent.dueAt, intent.projectId)
+    }
+    is GoalsIntent.EditTaskText -> scope.launch { runtime.editTaskText(intent.itemId, intent.title, intent.body) }
+    is GoalsIntent.SetTaskArchived -> scope.launch { runtime.setTaskArchived(intent.itemId, intent.archived) }
+    is GoalsIntent.DeleteTask -> scope.launch { runtime.deleteTask(intent.itemId) }
     is GoalsIntent.StartBlock -> scope.launch { runtime.startBlock(intent.blockId) }
     is GoalsIntent.DoneBlock -> scope.launch { runtime.doneBlock(intent.blockId) }
     is GoalsIntent.SkipBlock -> scope.launch { runtime.skipBlock(intent.blockId) }

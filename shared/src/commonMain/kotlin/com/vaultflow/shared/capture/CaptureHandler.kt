@@ -61,11 +61,14 @@ class CaptureHandler(
         actor: Actor = Actor.USER,
     ): CaptureResult {
         val nowMs = clockNowMs()
-        val ruleKind = classifyKind(raw)
+        // P0-3: untrusted text (share sheet) is filed verbatim as a plain task: no Reflex, no ClarifyCard,
+        // no date parsing and so no reminder (§5 policy: untrusted data may at most create a task).
+        val trusted = CapSource.isTrustedOnly(caps)
+        val ruleKind = if (trusted) classifyKind(raw) else "task"
         val explicitKind = hasExplicitKindPrefix(raw)
 
         // Slice 9a Reflex: p >= tau_auto -> auto-file (actor reflex); tau_ask <= p < tau_auto -> ONE ClarifyCard.
-        val prediction: ReflexPrediction? = reflex?.classify(raw, source, nowMs)
+        val prediction: ReflexPrediction? = if (trusted) reflex?.classify(raw, source, nowMs) else null
         val auto = linkedMapOf<String, String>()
         var ask: Pair<String, List<String>>? = null
         val decisions = mutableMapOf<String, ReflexDecision>()
@@ -83,11 +86,15 @@ class CaptureHandler(
                     else -> Unit
                 }
             }
-            reflex.log(prediction, decisions)
+            reflex?.log(prediction, decisions)
         }
         val kind = auto[ReflexHeads.KIND] ?: ruleKind
         // QA-04: a note keeps its text verbatim (dates inside a note are content) and never gets a due date.
-        val (cleanTitle, parsed) = if (kind == KIND_NOTE) raw.trim() to null else dateParser.parseAndStrip(raw, nowMs)
+        val (cleanTitle, parsed) = when {
+            !trusted -> untrustedTitle(raw) to null
+            kind == KIND_NOTE -> raw.trim() to null
+            else -> dateParser.parseAndStrip(raw, nowMs)
+        }
         val dueAt = parsed?.epochMs
         val hasExplicitTime = parsed?.hasExplicitTime ?: false
         val shouldScheduleReminder = dueAt != null && dueAt > nowMs && (
@@ -193,20 +200,39 @@ class CaptureHandler(
 
     companion object {
         const val KIND_NOTE = "note"
+        const val UNTRUSTED_TITLE_MAX = 120
+
+        /** First non-blank line, whitespace collapsed, at most [UNTRUSTED_TITLE_MAX] chars (the full text stays in the body). */
+        fun untrustedTitle(raw: String): String {
+            val line = raw.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
+                .split(' ', '\t').filter { it.isNotEmpty() }.joinToString(" ")
+            return if (line.length <= UNTRUSTED_TITLE_MAX) line else ShareIntake.cap(line, UNTRUSTED_TITLE_MAX - 1) + "…"
+        }
         const val URGENT_PRIORITY = 3
         const val MIN_OPTION_P = 0.05
     }
 }
 
 /**
- * Security gate for launch intents (widget, QS tile, launcher).
- * Only the explicit boolean flag `EXTRA_OPEN_CAPTURE` opens the capture input;
- * incoming text extras (`EXTRA_TEXT`, `ACTION_SEND`, etc.) are always ignored.
+ * Security gate for launch intents (widget, QS tile, launcher, reminder notification).
+ * Only the explicit boolean flag `EXTRA_OPEN_CAPTURE` opens the capture input, and only a well-formed
+ * item id in `EXTRA_OPEN_TASK_ID` opens a task; incoming text extras (`EXTRA_TEXT`, `ACTION_SEND`, etc.)
+ * are always ignored here. Shared text is handled only by `ShareReceiverActivity` through [ShareIntake].
  */
 object LaunchIntentSanitizer {
     const val EXTRA_OPEN_CAPTURE = "com.vaultflow.core.EXTRA_OPEN_CAPTURE"
     const val EXTRA_TAP_START_NS = "com.vaultflow.core.EXTRA_TAP_START_NS"
     const val EXTRA_SOURCE = "com.vaultflow.core.EXTRA_SOURCE"
+    /** P0-2: a reminder notification tap opens this task's editor (the item id only, never content). */
+    const val EXTRA_OPEN_TASK_ID = "com.vaultflow.core.EXTRA_OPEN_TASK_ID"
+    private val SAFE_ID = Regex("^[A-Za-z0-9][A-Za-z0-9:_.-]{0,79}$")
+
+    /** The task id to open, or null: never for a share action, never for anything but a short id token. */
+    fun openTaskId(action: String?, rawId: String?): String? {
+        if (action == "android.intent.action.SEND" || action == "android.intent.action.SENDTO") return null
+        val id = rawId?.trim() ?: return null
+        return id.takeIf { SAFE_ID.matches(it) }
+    }
 
     fun shouldOpenCapture(
         action: String?,

@@ -40,6 +40,8 @@ data class WidgetSnapshot(
     val habits: List<HabitChip> = emptyList(),
     /** Latest energy check-in (1..5), if any. */
     val energy: Int? = null,
+    /** Health profile daily step goal; null = not set. */
+    val stepGoal: Int? = null,
 ) {
     /** 0..1 progress for the DayRing. */
     val progress: Float get() = if (totalToday == 0) 0f else doneToday.toFloat() / totalToday
@@ -96,6 +98,8 @@ data class WidgetLife(
     /** Owner-set daily limits per category (minutes). */
     val screenLimits: Map<String, Int> = emptyMap(),
     val focusMin: Int = 0,
+    /** Health profile daily step goal (home Health ring); null = not set. */
+    val stepGoal: Int? = null,
     /** Active medication slots from 24 h ago to 24 h ahead; [WidgetDose.marked] = already taken or skipped. */
     val doses: List<WidgetDose> = emptyList(),
 )
@@ -196,6 +200,7 @@ object WidgetSnapshotBuilder {
             focusMin = life?.focusMin,
             habits = habits(state.goals.habits),
             energy = plan.latestEnergy,
+            stepGoal = life?.stepGoal,
         )
     }
 

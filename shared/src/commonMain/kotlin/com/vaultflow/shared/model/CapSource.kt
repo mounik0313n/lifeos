@@ -20,6 +20,8 @@ data class CapSource(val tag: String) : Comparable<CapSource> {
         const val USER_TAG = "USER"
         val USER = CapSource(USER_TAG)
         val OCR = CapSource("OCR")
+        /** Android share sheet ("Share to Saathi"): text from another app, untrusted like a note (never planner context). */
+        val SHARE = CapSource("SHARE")
 
         fun notif(pkg: String): CapSource = CapSource("NOTIF:$pkg")
         fun note(id: String): CapSource = CapSource("NOTE:$id")

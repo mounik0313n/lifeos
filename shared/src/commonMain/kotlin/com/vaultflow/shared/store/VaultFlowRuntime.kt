@@ -384,13 +384,14 @@ class VaultFlowRuntime(
         val nowMs = clockNowMs()
         val captureId = Id.uuidv7(nowMs)
         val itemId = Id.uuidv7(nowMs)
-        val (cleanTitle, parsed) = dateParser.parseAndStrip(trimmed, nowMs)
+        val trusted = CapSource.isTrustedOnly(caps) // P0-3: shared text is never date-parsed (matches CaptureHandler)
+        val (cleanTitle, parsed) = if (trusted) dateParser.parseAndStrip(trimmed, nowMs) else CaptureHandler.untrustedTitle(trimmed) to null
         val pending = PendingCapture(
             captureId = captureId,
             itemId = itemId,
             raw = trimmed,
             title = cleanTitle,
-            kind = if (trimmed.lowercase().startsWith("note:")) "note" else "task",
+            kind = if (trusted && trimmed.lowercase().startsWith("note:")) "note" else "task",
             dueAt = parsed?.epochMs,
             hasExplicitTime = parsed?.hasExplicitTime ?: false,
             source = source,
@@ -977,6 +978,55 @@ class VaultFlowRuntime(
         }
         return goalsEdit("Edited task") { it.editTask(itemId, TaskEdit(priority, energy, estimate, due, projectId)) }
     }
+
+    /**
+     * P0-1 full task editor save: title, notes, priority (null = unchanged), energy, estimate text, due from the
+     * date picker (UTC ms, null = no date) and project, as ONE undoable `item.updated` (+ the moved one-shot reminder).
+     */
+    suspend fun saveTask(
+        itemId: String,
+        title: String,
+        body: String,
+        priority: Int?,
+        energy: Int?,
+        estimateText: String,
+        dueAt: Long?,
+        projectId: String?,
+    ): PlanEditResult {
+        val estimate = estimateText.trim().let { if (it.isEmpty()) null else it.toIntOrNull() ?: return goalsReject("bad_estimate") }
+        val label = taskLabel(com.vaultflow.shared.ui.i18n.S.TASK_SAVED)
+        return goalsEdit(label) { it.editTask(itemId, TaskEdit(priority, energy, estimate, dueAt, projectId, title = title, body = body)) }
+    }
+
+    /** P0-1: rename / notes only. */
+    suspend fun editTaskText(itemId: String, title: String, body: String): PlanEditResult =
+        goalsEdit(taskLabel(com.vaultflow.shared.ui.i18n.S.TASK_SAVED)) { it.editTaskText(itemId, title, body) }
+
+    /** P0-1: Archive / Restore (status archived ⇄ open); a future block today is re-planned away, like Done. */
+    suspend fun setTaskArchived(itemId: String, archived: Boolean): PlanEditResult {
+        val plan = planService()
+        val label = taskLabel(if (archived) com.vaultflow.shared.ui.i18n.S.TASK_ARCHIVED else com.vaultflow.shared.ui.i18n.S.TASK_RESTORED)
+        return goalsEdit(label) { svc ->
+            plan.underPlanLock { replan ->
+                val hadFutureBlock = archived && svc.hasFutureBlockToday(itemId)
+                svc.setTaskArchived(itemId, archived).also { if (it is PlanEditResult.Applied && hadFutureBlock) replan(DayPlanService.TRIGGER_TASK_DONE) }
+            }
+        }
+    }
+
+    /** P0-1: soft delete (tombstone); a future block today is re-planned away. Undo brings the task back. */
+    suspend fun deleteTask(itemId: String): PlanEditResult {
+        val plan = planService()
+        return goalsEdit(taskLabel(com.vaultflow.shared.ui.i18n.S.TASK_DELETED)) { svc ->
+            plan.underPlanLock { replan ->
+                val hadFutureBlock = svc.hasFutureBlockToday(itemId)
+                svc.deleteTask(itemId).also { if (it is PlanEditResult.Applied && hadFutureBlock) replan(DayPlanService.TRIGGER_TASK_DONE) }
+            }
+        }
+    }
+
+    private fun taskLabel(key: com.vaultflow.shared.ui.i18n.S): String =
+        com.vaultflow.shared.ui.i18n.VfStrings.get(key, com.vaultflow.shared.ui.i18n.UiLang.fromCode(_uiState.value.language))
 
     suspend fun startBlock(blockId: String): PlanEditResult = blockAction("Started block") { it.start(blockId) }
 
@@ -1947,7 +1997,9 @@ class VaultFlowRuntime(
         val (ready, pendingCopy) = stateMutex.withLock {
             readyState to pendingQueue.filter { !it.cancelled }.toList()
         }
+        // P0-1: archived tasks leave Now / Inbox (Vault search still finds them).
         val persistedItemsRaw = ready?.database?.vaultFlowQueries?.selectActiveItems()?.executeAsList().orEmpty()
+            .filter { it.status != com.vaultflow.shared.events.STATUS_ARCHIVED }
         val itemsWithReminders = ready?.database?.vaultFlowQueries?.selectActiveReminders()?.executeAsList().orEmpty()
             .mapNotNull { it.item_id }
             .toSet()
@@ -2007,13 +2059,16 @@ class VaultFlowRuntime(
         val (nightUi, pack) = nightUiState(_uiState.value.night) // Slice 9b
         val h2 = readH2State(ready) // H2
         val guideUi = stateMutex.withLock { guideServiceRef }?.let { g -> runCatching { g.uiState(nowMs, _uiState.value.guide) }.getOrNull() } // GUIDE
-        val language = ready?.database?.let { db -> runCatching { com.vaultflow.shared.onboarding.UserProfileReader(db).read().language }.getOrNull() } // UI language
+        val profile = ready?.database?.let { db -> runCatching { com.vaultflow.shared.onboarding.UserProfileReader(db).read() }.getOrNull() }
+        val language = profile?.language // UI language
+        val displayName = profile?.displayName?.trim() // Now greeting (optional)
         refreshPublishHook?.invoke() // audit #13 test seam
 
         _uiState.update { state ->
             state.copy(
                 dbReady = ready != null,
                 language = language ?: state.language,
+                displayName = displayName ?: state.displayName,
                 nowItems = now.items,
                 nowMoreCount = now.moreCount,
                 inboxItems = allItems,

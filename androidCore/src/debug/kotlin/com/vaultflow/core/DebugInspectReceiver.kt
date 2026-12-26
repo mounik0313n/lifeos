@@ -107,7 +107,8 @@ class DebugInspectReceiver : BroadcastReceiver() {
                         val ready = app.runtime.awaitReady()
                         val active = ready.database.vaultFlowQueries.selectActiveItems().executeAsList()
                         val qCount = app.runtime.pendingCount()
-                        Log.i(TAG, "ITEMS count=${active.size} pending=$qCount")
+                        val shared = active.count { it.caps.contains("SHARE") } // P0-3 share leg: untrusted share captures
+                        Log.i(TAG, "ITEMS count=${active.size} pending=$qCount share=$shared")
                         // Sync harness: `--es title_b64 <base64 UTF-8>` = is an active item with exactly this
                         // (synthetic) title here? Logs found + id only, never the title.
                         intent.getStringExtra("title_b64")?.let { b64 ->

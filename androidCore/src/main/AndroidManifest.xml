@@ -69,6 +69,24 @@
             android:exported="false"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
+        <!-- P0-3 Share to Saathi: the ONLY inbound share entry (reviewed in outbound-intent-allowlist.txt).
+             Inbound text/plain only, no UI but a toast; the text becomes an untrusted (SHARE caps) Inbox task.
+             CORE never sends or opens anything from it. -->
+        <activity
+            android:name=".ShareReceiverActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:label="@string/share_label"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
         <!-- §7 reminder "Reschedule" sheet (first-week fix). Not exported: only our notification PendingIntent starts it. -->
         <activity
             android:name=".RescheduleActivity"

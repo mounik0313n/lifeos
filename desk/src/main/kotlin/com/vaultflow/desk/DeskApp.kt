@@ -172,19 +172,8 @@ internal fun ApplicationScope.DeskApp(
         }
     }
 
-    // Today strip on Now: the same WidgetSnapshot the phone widgets render (plan + life read models + WorkSensor focus).
-    val todaySummary by androidx.compose.runtime.produceState<com.vaultflow.shared.ui.widget.WidgetSnapshot?>(null, state.nowItems, state.plan, state.goals.habits) {
-        while (true) {
-            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                runCatching {
-                    val now = System.currentTimeMillis()
-                    val life = controller.life?.let { com.vaultflow.shared.life.WidgetLifeReader.read(it, now) }
-                    com.vaultflow.shared.ui.widget.WidgetSnapshotBuilder.build(runtime.uiState.value, life, now)
-                }.getOrNull()
-            }
-            kotlinx.coroutines.delay(30_000L)
-        }
-    }
+    // Home bento on Now: the same WidgetSnapshot the phone widgets render (plan + life read models + WorkSensor focus).
+    val todaySummary = com.vaultflow.shared.ui.rememberTodaySummary(state, { System.currentTimeMillis() }) { controller.life }
 
     Window(
         onCloseRequest = { if (trayAvailable) mainVisible = false else onQuit() },

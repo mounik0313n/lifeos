@@ -92,7 +92,7 @@ open class VaultFlowApplication : Application() {
                     deviceAffinity = "phone",
                     clockNowMs = { System.currentTimeMillis() },
                     onMissedReminder = { reminderId, scheduledAtMs ->
-                        ReminderReceiver.postMissedNotification(this@VaultFlowApplication, reminderId, scheduledAtMs)
+                        ReminderReceiver.postMissedNotification(this@VaultFlowApplication, ready.database, reminderId, scheduledAtMs)
                     },
                 )
                 reminderEngine = engine
