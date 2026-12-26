@@ -27,7 +27,7 @@ class ExportService(
         for (root in forbiddenRoots) {
             val r = root.canonicalFile
             if (parentDir == r || parentDir.path.startsWith(r.path + File.separator)) {
-                throw IOException("Pick a folder outside the VaultFlow profile")
+                throw IOException("Pick a folder outside the ${com.vaultflow.shared.AppBrand.NAME} profile")
             }
         }
         val folder = newFolder(parentDir, nowMs)

@@ -32,7 +32,7 @@ class LinkPipeConnection(private val context: Context, private val bindTimeoutMs
     override suspend fun <T> withPipe(block: suspend (BytePipe) -> T): T {
         when (linkSignature()) {
             PackageManager.SIGNATURE_MATCH -> Unit
-            PackageManager.SIGNATURE_UNKNOWN_PACKAGE -> throw PipeException(PipeCodes.UNAVAILABLE, "VaultFlow LINK is not installed")
+            PackageManager.SIGNATURE_UNKNOWN_PACKAGE -> throw PipeException(PipeCodes.UNAVAILABLE, "Saathi Link is not installed")
             else -> throw PipeException(PipeCodes.UNTRUSTED_LINK, "LINK is not signed with CORE's key")
         }
         val connected = CompletableDeferred<IBinder>()

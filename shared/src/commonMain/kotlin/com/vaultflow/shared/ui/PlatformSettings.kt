@@ -33,8 +33,8 @@ object PhoneSettingsRows {
 
     fun notificationAccess(granted: Boolean, open: () -> Unit): PlatformSettingRow = PlatformSettingRow(
         id = NOTIFICATION_ACCESS,
-        title = "Notification access (UPI)",
-        body = "Reads UPI payment alerts to track spending. Codes and OTPs are dropped before storage.",
+        title = "Notification access",
+        body = "Counts mail alerts per hour for your patterns; never reads the subject or text. Codes and OTPs are dropped.",
         status = if (granted) "Granted" else "Not granted",
         ok = granted,
         actions = listOf(PlatformSettingAction(if (granted) "Change" else "Allow", primary = !granted, onClick = open)),
@@ -61,7 +61,7 @@ object PhoneSettingsRows {
         val body = buildList {
             add(if (peers.isEmpty()) "Not paired" else "Paired with " + peers.joinToString(", ") { it.node })
             if (peers.isNotEmpty()) add(lastOk?.let { "last sync " + formatTime(it) } ?: "never synced")
-            if (!linkInstalled) add("install the VaultFlow Link app to sync")
+            if (!linkInstalled) add("install the ${com.vaultflow.shared.AppBrand.LINK_NAME} app to sync")
             note?.let { add(it) }
         }.joinToString(" · ")
         val status = when {

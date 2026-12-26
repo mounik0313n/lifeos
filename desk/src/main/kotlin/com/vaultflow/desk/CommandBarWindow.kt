@@ -81,7 +81,7 @@ internal fun CommandBarWindow(controller: DeskController, notices: DeskNotices, 
             result.onSuccess { r ->
                 message = r.message
                 if (r.close) {
-                    notices.post(DeskNotice("VaultFlow", r.message, DeskNotice.Kind.INFO))
+                    notices.post(DeskNotice(com.vaultflow.shared.AppBrand.NAME, r.message, DeskNotice.Kind.INFO))
                     input = ""
                     controller.closeCommandBar()
                 } else if (text.trim().equals("/voice", ignoreCase = true)) {
@@ -94,7 +94,7 @@ internal fun CommandBarWindow(controller: DeskController, notices: DeskNotices, 
     Window(
         onCloseRequest = { controller.closeCommandBar() },
         state = windowState,
-        title = "VaultFlow command",
+        title = "${com.vaultflow.shared.AppBrand.NAME} command",
         undecorated = true,
         alwaysOnTop = true,
         resizable = false,

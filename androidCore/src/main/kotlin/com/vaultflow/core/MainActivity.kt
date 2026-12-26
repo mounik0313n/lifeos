@@ -55,15 +55,12 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    // Money view: More → Money (shared screen; reads the ledger the UPI SignalListener fills).
-    private val money by lazy { com.vaultflow.shared.money.MoneyController(runtime, { System.currentTimeMillis() }) { db, store -> com.vaultflow.shared.money.MoneyService(db, store) } }
-
     // Connectors: registers the calendar / Health Connect permission launchers (before STARTED).
     private val connectorPermissions = ConnectorPermissions(this) { app.connectorHub }
 
     // Onboarding: 3-minute setup (first run; Settings → Run setup again) with the phone permissions checklist.
     private val onboardingPlatform = OnboardingPermissions(this, connectorPermissions, { app.connectorHub }, { onboarding.refreshDevice() }) { navRequests.tryEmit(HEALTH_DESTINATION_ID) }
-    private val settingsHost = PhoneSettingsHost(lifecycleScope, onboardingPlatform) { composition } // Settings: UPI access, Sync
+    private val settingsHost = PhoneSettingsHost(lifecycleScope, onboardingPlatform) { composition } // Settings: notification access, Sync
     private val onboarding: OnboardingController by lazy { OnboardingController(runtime, lifecycleScope, onboardingPlatform) { System.currentTimeMillis() } }
 
     override fun onResume() {
@@ -93,7 +90,7 @@ class MainActivity : ComponentActivity() {
             }
             VaultFlowApp(
                 state = state,
-                extraDestinations = listOf(dashboardDestination(PHONE_DASH_ID, null, PHONE_LIFE_ID, feeds = { life?.let { com.vaultflow.shared.life.CompanionDashboardFeeds.all(it) { workLife } }.orEmpty() }) { life }, lifeDestination(PHONE_LIFE_ID, null) { life }, com.vaultflow.shared.ui.skillsDestination(skills), healthDestination { HealthPanel(health) }, com.vaultflow.shared.money.moneyDestination(money)), // Life tabs: Areas, 7 days, Health, Skills, Money
+                extraDestinations = listOf(dashboardDestination(PHONE_DASH_ID, null, PHONE_LIFE_ID, feeds = { life?.let { com.vaultflow.shared.life.CompanionDashboardFeeds.all(it) { workLife } }.orEmpty() }) { life }, lifeDestination(PHONE_LIFE_ID, null) { life }, com.vaultflow.shared.ui.skillsDestination(skills), healthDestination { HealthPanel(health) }), // Life tabs: Areas, 7 days, Health, Skills, Money
                 bottomNav = PhoneNav.layout, // 5 places: Now · Plan · Inbox · Life · More
                 onIntent = { uiIntent -> intentHandler.handle(uiIntent) },
                 onboarding = onboarding,

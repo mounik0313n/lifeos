@@ -43,7 +43,7 @@ class OnboardingPermissions(
         PermissionRowUi(ConnectorIds.USAGE, "Usage access", "Screen-time minutes per app (never content).", hub().usage.status().state == ConnectorState.READY),
         PermissionRowUi(ConnectorIds.HEALTH, "Health Connect", "Daily sleep, steps and resting heart rate.", hub().health.status().state == ConnectorState.READY),
         PermissionRowUi(ConnectorIds.CALL_LOG, "Call log", "Call counts and minutes per day for your patterns (numbers are hashed, never stored).", granted(Manifest.permission.READ_CALL_LOG)),
-        PermissionRowUi(LISTENER, "Notification access", "Reads UPI payment alerts to track spending (codes and OTPs are dropped); counts mail alerts per hour (never the subject or text).", listenerOn()),
+        PermissionRowUi(LISTENER, "Notification access", "Counts mail alerts per hour for your patterns (never the subject or text; codes and OTPs are dropped).", listenerOn()),
     )
 
     override fun requestPermission(id: String) {

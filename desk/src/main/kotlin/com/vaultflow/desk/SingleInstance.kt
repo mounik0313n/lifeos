@@ -13,7 +13,7 @@ import javax.swing.SwingUtilities
  * BEFORE touching the node id, the DB, the hotkey, the reminders or llama-server.
  */
 object SingleInstance {
-    const val ALREADY_RUNNING = "VaultFlow is already running"
+    const val ALREADY_RUNNING = "Saathi is already running"
 
     fun acquireOrExit(profileDir: File, exit: (Int) -> Nothing): ProfileLock {
         val lock = ProfileLock.tryAcquire(profileDir)
@@ -22,7 +22,7 @@ object SingleInstance {
             println("VF_SINGLE_INSTANCE: $ALREADY_RUNNING (profile lock held) — asked it to come to front")
             if (!GraphicsEnvironment.isHeadless()) {
                 runCatching {
-                    JOptionPane.showMessageDialog(null, "$ALREADY_RUNNING. Its window was brought to front.", "VaultFlow", JOptionPane.INFORMATION_MESSAGE)
+                    JOptionPane.showMessageDialog(null, "$ALREADY_RUNNING. Its window was brought to front.", com.vaultflow.shared.AppBrand.NAME, JOptionPane.INFORMATION_MESSAGE)
                 }
             }
             exit(0)

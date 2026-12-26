@@ -377,7 +377,7 @@ if ($Smoke) {
     Add-Result "Smoke: LINK + sync service" ($(if ($sy -match "link=true") { "PASS" } else { "FAIL" })) ($(if ($sy) { ($sy -replace '.*SYNC_STATUS ', '') } else { "no SYNC_STATUS line (install androidLink debug too)" }))
     $mo = Invoke-PhoneDebug "MODEL_STATUS" "" "VF_BRAIN" "MODEL_STATUS"
     $moState = if ($mo -match "state=(\w+)") { $Matches[1] } else { "" }
-    Add-Result "Smoke: AI model state shown" ($(if ($moState) { "PASS" } else { "FAIL" })) ($(if ($mo) { ($mo -replace '.*MODEL_STATUS ', '') + $(if ($moState -ne "VERIFIED") { $(if ($moState -eq "UNPINNED") { " (Ask shows: On-device AI isn't set up yet - Ask uses the laptop when synced)" } else { " (Ask shows: not installed - Install / Use Desk)" }) } else { "" }) } else { "no MODEL_STATUS line" }))
+    Add-Result "Smoke: model state shown" ($(if ($moState) { "PASS" } else { "FAIL" })) ($(if ($mo) { ($mo -replace '.*MODEL_STATUS ', '') + $(if ($moState -ne "VERIFIED") { $(if ($moState -eq "UNPINNED") { " (Ask shows: Ask works through your laptop when synced)" } else { " (Ask shows: not installed - Install / Use Desk)" }) } else { "" }) } else { "no MODEL_STATUS line" }))
     # Robustness audit 2026-12-26: every Regex-holding object initialises under ICU, and no phone engine failed to start.
     $rx = Invoke-PhoneDebug "REGEX_CHECK" "" "VF_DEBUG" "REGEX_CHECK"
     Add-Result "Smoke: regexes valid on ICU" ($(if ($rx -match "failed=-") { "PASS" } else { "FAIL" })) ($(if ($rx) { ($rx -replace '.*REGEX_CHECK ', '') } else { "no REGEX_CHECK line" }))
@@ -629,8 +629,8 @@ try {
         if ($null -ne $lockedRem) {
             $fireDeadline = [datetimeoffset]::FromUnixTimeMilliseconds($lockedRem.FireAt + 45000).UtcDateTime
             while ((Get-Date).ToUniversalTime() -lt $fireDeadline) {
-                $nDump = (adb shell dumpsys notification --noredact | Select-String "VaultFlow reminder") -join "`n"
-                if ($nDump -match "VaultFlow reminder") {
+                $nDump = (adb shell dumpsys notification --noredact | Select-String "Saathi reminder") -join "`n"
+                if ($nDump -match "Saathi reminder") {
                     $lockedNotifOk = $true
                     break
                 }
@@ -658,7 +658,7 @@ try {
         $reconcileOk = ($null -ne $postLocked) -and ($postLocked.Fired -gt 0L)
         Add-Result "Reboot locked fire reconciled" ($(if ($reconcileOk) { "PASS" } else { "FAIL" })) ($(if ($null -ne $postLocked) { "id=$($lockedRem.Id) fired=$($postLocked.Fired)" } else { "missing locked reminder" }))
 
-        $missedNotifMatches = [regex]::Matches(((adb shell dumpsys notification --noredact) -join "`n"), "Missed VaultFlow reminder")
+        $missedNotifMatches = [regex]::Matches(((adb shell dumpsys notification --noredact) -join "`n"), "Missed Saathi reminder")
         $missedNotifCount = $missedNotifMatches.Count
         $postMissed = if ($null -ne $missedRem) { $postRems | Where-Object { $_.Id -eq $missedRem.Id } | Select-Object -First 1 } else { $null }
         $missedOk = ($null -ne $postMissed) -and ($postMissed.Fired -gt 0L) -and ($missedNotifCount -eq 1)
@@ -812,7 +812,7 @@ Add-Result "Ideal-week slot in plan" "MANUAL" "DEVICE-PENDING: Life -> Areas -> 
 # ---- Calm Now (shared path: NowLayoutTest + Desk `--phase ui` now / now-guide / today at 412x915) ----
 Add-Result "Calm Now: one card, 2-pill strip, More for today" "MANUAL" "DEVICE-PENDING: Now shows one next action + strip + capture; tap More for today (or More -> Today) -> alternatives, up next, Morning briefing"
 # ---- 5 places (shared path: PhoneNavTest + Desk `--phase ui` phone shots at 412x915, fontScale 1.3) ----
-Add-Result "Bottom bar: Now Plan Inbox Life More" "MANUAL" "DEVICE-PENDING: 5 tabs; Plan has Day plan / Goals & habits; Life has Areas / 7 days / Health / Skills / Money; More lists Today, Search vault, Ask, Settings, System"
+Add-Result "Bottom bar: Now Plan Inbox Life More" "MANUAL" "DEVICE-PENDING: 5 tabs; Plan has Day plan / Goals & habits; Life has Areas / 7 days / Health / Skills; More lists Today, Search vault, Ask, Settings, System"
 Add-Result "Inbox queue: approvals + quick questions" "MANUAL" "DEVICE-PENDING: Ask (More -> Ask) a change that needs approval -> Inbox shows Needs your approval with Approve / Edit / Reject; Ask shows Open Inbox"
 Add-Result "Large text: no clipping" "MANUAL" "DEVICE-PENDING: Settings > Display > Font size largest; Now, Inbox, Life tabs and the bottom bar show every label"
 

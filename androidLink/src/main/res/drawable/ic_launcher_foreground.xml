@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Saathi mark (owner 2026-12-26): generated from shared SaathiLogo geometry; one solid colour, no text. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M31.60,54.00 a14.40,14.40 0 1,0 28.80,0 a14.40,14.40 0 1,0 -28.80,0"
+        android:strokeColor="#C8F031"
+        android:strokeWidth="6" />
+    <path
+        android:pathData="M67.00,54.00 a5.00,5.00 0 1,0 10.00,0 a5.00,5.00 0 1,0 -10.00,0"
+        android:fillColor="#C8F031" />
+</vector>

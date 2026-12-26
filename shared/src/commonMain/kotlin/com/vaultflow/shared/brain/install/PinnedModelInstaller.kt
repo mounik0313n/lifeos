@@ -82,16 +82,16 @@ sealed interface ModelInstallResult {
 
 /** Phone Brain card / Ask texts for the §3.1 installer state (no content, no paths). */
 object PhoneModelText {
-    const val NOT_INSTALLED = "AI model not installed — Install / Use Desk"
-    const val UNPINNED = "Phone model hash not pinned yet (assets/brain/phone-models.json) · Use Desk"
+    const val NOT_INSTALLED = "Model not installed — Install / Use your laptop"
+    const val UNPINNED = "Phone model hash not pinned yet (assets/brain/phone-models.json) · Use your laptop"
     const val INSTALLING = "Checking SHA-256 and copying the model file…"
-    const val INSTALLED_NO_RUNTIME = "Model installed and verified · on-phone runtime not built yet · Use Desk"
+    const val INSTALLED_NO_RUNTIME = "Model installed and verified · on-phone runtime not built yet · Use your laptop"
     private const val REFUSED = "Model file refused"
-    const val ASK_NOT_INSTALLED = "AI model not installed on this phone · Install model · or use Desk"
+    const val ASK_NOT_INSTALLED = "Model not installed on this phone · Install model · or use your laptop"
     const val INSTALL_ACTION = "Install model"
-    const val ASK_NO_RUNTIME = "The model file is installed, but the on-phone runtime is not built yet. Use Desk for now. Nothing was changed."
+    const val ASK_NO_RUNTIME = "The model file is installed, but the on-phone runtime is not built yet. Use your laptop for now. Nothing was changed."
     /** Phone, while `phone-models.json` still carries the owner placeholders: no Install / Start / Verify dead end. */
-    const val ASK_NOT_SET_UP = "On-device AI isn't set up yet — Ask uses the laptop when synced"
+    const val ASK_NOT_SET_UP = "Ask works through your laptop when synced"
 
     fun refused(code: String): String = "$REFUSED ($code) · nothing was installed · $NOT_INSTALLED"
 

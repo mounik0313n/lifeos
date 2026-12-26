@@ -32,7 +32,7 @@ class PairActivity : Activity(), PairViews.Actions {
             val c = (application as VaultFlowApplication).awaitComposition()
             c.sync.start()
             c.sync.state.collectLatest { s ->
-                val extra = if (!c.pipes.linkInstalled()) "\nInstall VaultFlow LINK (same signing key) to sync." else ""
+                val extra = if (!c.pipes.linkInstalled()) "\nInstall Saathi Link (same signing key) to sync." else ""
                 views.render(s, extra) // collected on Dispatchers.Main
             }
         }

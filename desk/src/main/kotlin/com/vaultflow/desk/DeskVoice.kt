@@ -141,7 +141,7 @@ internal class DeskVoice(
         return "Listening… click Stop or type /voice again (max ${_settings.value.maxToggleSec} s). Esc cancels."
     }
 
-    fun testSpeak() = session.say("VaultFlow voice test. One, two, three.")
+    fun testSpeak() = session.say("${com.vaultflow.shared.AppBrand.NAME} voice test. One, two, three.")
 
     /**
      * Global hotkey pressed: if the key is still held after `holdToTalkMs`, push-to-talk records

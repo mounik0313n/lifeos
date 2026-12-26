@@ -1,22 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="capture_widget_label">VaultFlow Capture</string>
+    <string name="capture_widget_label">Saathi Capture</string>
     <string name="capture_tile_label">Capture</string>
-    <string name="pair_label">Pair with Desk</string>
-    <string name="pair_short">Pair Desk</string>
+    <string name="pair_label">Pair with laptop</string>
+    <string name="pair_short">Pair laptop</string>
     <string name="sync_starting">Starting sync…</string>
-    <string name="pair_paste_hint">…or paste the Desk pairing code</string>
+    <string name="pair_paste_hint">…or paste the laptop pairing code</string>
     <string name="laptop_address_hint">Laptop address (Tailscale), e.g. 100.101.102.103</string>
-    <string name="signal_listener_label">VaultFlow money tracker (UPI notifications)</string>
-    <string name="next_action_widget_label">VaultFlow Next action</string>
-    <string name="day_ring_widget_label">VaultFlow Day ring</string>
-    <string name="agenda_widget_label">VaultFlow Agenda</string>
-    <string name="day_overview_widget_label">VaultFlow Day overview</string>
-    <string name="tracker_widget_label">VaultFlow Tracker</string>
-    <string name="habits_widget_label">VaultFlow Habits</string>
-    <string name="health_rationale">VaultFlow reads only daily totals from Health Connect: steps, sleep minutes, resting heart rate and exercise minutes. They stay on your devices (no internet permission), are kept for 30 days, and are used only to shape your day plan and Morning Pack. You can turn this off any time in VaultFlow Settings → Connectors or in Health Connect.</string>
+    <string name="signal_listener_label">Saathi notification counter</string>
+    <string name="next_action_widget_label">Saathi Next action</string>
+    <string name="day_ring_widget_label">Saathi Day ring</string>
+    <string name="agenda_widget_label">Saathi Agenda</string>
+    <string name="day_overview_widget_label">Saathi Day overview</string>
+    <string name="tracker_widget_label">Saathi Tracker</string>
+    <string name="habits_widget_label">Saathi Habits</string>
+    <string name="health_rationale">Saathi reads only daily totals from Health Connect: steps, sleep minutes, resting heart rate and exercise minutes. They stay on your devices (no internet permission), are kept for 30 days, and are used only to shape your day plan and Morning Pack. You can turn this off any time in Saathi Settings → Connectors or in Health Connect.</string>
     <string name="nudge_stop_suggesting">Stop suggesting this</string>
-    <string name="model_install_result">AI model install: %1$s</string>
+    <string name="model_install_result">Model install: %1$s</string>
+    <string name="app_name">Saathi</string>
     <!-- 6-digit pairing (owner decision 2026-12-26) -->
     <string name="pair_sas_question">Do the numbers match the laptop?</string>
     <string name="pair_sas_question_named">Do the numbers match %1$s?</string>

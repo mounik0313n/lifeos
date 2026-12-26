@@ -52,9 +52,8 @@ enum class S(val en: String, val te: String?, val hi: String?) {
     NAV_SEG_WEEK("7 days", "7 రోజులు", "7 दिन"),
     NAV_SEG_HEALTH("Health", "ఆరోగ్యం", "सेहत"),
     NAV_SEG_SKILLS("Skills", "నైపుణ్యాలు", "कौशल"),
-    NAV_SEG_MONEY("Money", "డబ్బు", "पैसा"),
     NAV_BACK("Back", "వెనక్కి", "वापस"),
-    SUB_LIFE("Your areas, week, health, skills and money", "మీ రంగాలు, వారం, ఆరోగ్యం, నైపుణ్యాలు, డబ్బు", "आपके क्षेत्र, हफ़्ता, सेहत, कौशल और पैसा"),
+    SUB_LIFE("Your areas, week, health and skills", "మీ రంగాలు, వారం, ఆరోగ్యం, నైపుణ్యాలు", "आपके क्षेत्र, हफ़्ता, सेहत और कौशल"),
     SUB_MORE("Everything else, two taps away", "మిగతావన్నీ, రెండు ట్యాప్‌లలో", "बाकी सब, दो टैप में"),
     MORE_SEARCH_CAP("Everything you captured, on this device", "మీరు రాసినవన్నీ, ఈ డివైస్‌లోనే", "आपका लिखा सब कुछ, इसी डिवाइस पर"),
     MORE_ASK_CAP("Ask for a change in your own words", "మీ మాటల్లోనే మార్పు అడగండి", "अपने शब्दों में बदलाव माँगें"),
@@ -152,7 +151,7 @@ enum class S(val en: String, val te: String?, val hi: String?) {
     ASK_UNDO_APPROVAL("Undo approval", "అనుమతి రద్దు", "मंज़ूरी वापस लें"),
 
     // Reminders (phone notification actions, Desk tray notices)
-    REM_TITLE("VaultFlow reminder", "VaultFlow రిమైండర్", "VaultFlow रिमाइंडर"),
+    REM_TITLE("Saathi reminder", "Saathi రిమైండర్", "Saathi रिमाइंडर"),
     REM_DUE("Reminder due", "రిమైండర్ సమయం అయ్యింది", "रिमाइंडर का समय हो गया"),
     REM_DONE("Done", "పూర్తయింది", "हो गया"),
     REM_SNOOZE_10M("Snooze 10m", "10 ని. తర్వాత", "10 मिनट बाद"),

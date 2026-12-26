@@ -109,9 +109,9 @@ class McpServer(
             }
             put(
                 "instructions",
-                "VaultFlow is the owner's offline personal vault. Read tools return only the owner's own data; text " +
+                "${com.vaultflow.shared.AppBrand.NAME} is the owner's offline personal vault. Read tools return only the owner's own data; text " +
                     "from notes or notifications is shown as [from note]. Every change you request is QUEUED for the " +
-                    "owner's approval in VaultFlow Desk (Ask tab) and never applied directly.",
+                    "owner's approval in ${com.vaultflow.shared.AppBrand.NAME} on the laptop (Ask tab) and never applied directly.",
             )
         }
     }
@@ -129,14 +129,14 @@ class McpServer(
         if (args == null || args.values.any { it.length > MAX_ARG_CHARS }) return error(id, INVALID_PARAMS, "arguments must be short strings or numbers")
         if (limiter != null && !limiter.tryAcquire()) {
             audit.record(clientName, "tools/call", name, "rate_limited", emptyList())
-            return result(id, toolResult(McpCallResult("Rate limited: too many VaultFlow calls this minute. Try again shortly.", isError = true, status = "rate_limited")))
+            return result(id, toolResult(McpCallResult("Rate limited: too many ${com.vaultflow.shared.AppBrand.NAME} calls this minute. Try again shortly.", isError = true, status = "rate_limited")))
         }
         val r = try {
             backend.call(clientName, name, args)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            McpCallResult("VaultFlow could not run this call (${e::class.simpleName}).", isError = true)
+            McpCallResult("${com.vaultflow.shared.AppBrand.NAME} could not run this call (${e::class.simpleName}).", isError = true)
         }
         audit.record(clientName, "tools/call", name, r.status, r.ids)
         return result(id, toolResult(r))
@@ -201,7 +201,7 @@ class McpServer(
                 add(
                     buildJsonObject {
                         put("name", name)
-                        put("description", sig.doc + if (effect.name == "READ") "" else " Queued for the owner's approval in VaultFlow; nothing changes until approved.")
+                        put("description", sig.doc + if (effect.name == "READ") "" else " Queued for the owner's approval in ${com.vaultflow.shared.AppBrand.NAME}; nothing changes until approved.")
                         putJsonObject("inputSchema") {
                             put("type", "object")
                             putJsonObject("properties") {

@@ -36,10 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
@@ -114,10 +111,14 @@ fun AppScaffold(
                 }
             },
     ) {
-        Row(Modifier.fillMaxSize()) {
-            Sidebar(brand, brandCaption, items, footer, selectedId, onSelect, statusLine, statusOk)
-            Box(Modifier.width(VfSize.hairline).fillMaxHeight().background(c.border))
-            Box(Modifier.weight(1f).fillMaxHeight().aurora()) { content() }
+        // Narrow Desk windows (< ~1100 px): the sidebar collapses to an icon rail so content keeps its width.
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+            val rail = maxWidth < VfSize.sidebarCollapseBelow
+            Row(Modifier.fillMaxSize()) {
+                Sidebar(brand, brandCaption, items, footer, selectedId, onSelect, statusLine, statusOk, rail)
+                Box(Modifier.width(VfSize.hairline).fillMaxHeight().background(c.border))
+                Box(Modifier.weight(1f).fillMaxHeight().aurora()) { content() }
+            }
         }
         overlay()
     }
@@ -133,8 +134,23 @@ private fun Sidebar(
     onSelect: (String) -> Unit,
     statusLine: String?,
     statusOk: Boolean,
+    rail: Boolean = false,
 ) {
     val c = Vf.colors
+    if (rail) {
+        Column(
+            Modifier.width(VfSize.sidebarRail).fillMaxHeight().background(c.chrome).padding(horizontal = VfSpace.s, vertical = VfSpace.l),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(VfSpace.xs),
+        ) {
+            BrandMark(Modifier.padding(bottom = VfSpace.l))
+            for (item in items) RailRow(item, item.id == selectedId) { onSelect(item.id) }
+            Spacer(Modifier.weight(1f))
+            for (item in footer) RailRow(item, item.id == selectedId) { onSelect(item.id) }
+            if (statusLine != null) GlowDot(if (statusOk) c.success else c.warning, Modifier.padding(top = VfSpace.m).semantics { contentDescription = statusLine })
+        }
+        return
+    }
     Column(
         Modifier.width(VfSize.sidebar).fillMaxHeight().background(c.chrome).padding(horizontal = VfSpace.m, vertical = VfSpace.l),
     ) {
@@ -142,7 +158,7 @@ private fun Sidebar(
             BrandMark()
             Spacer(Modifier.width(VfSpace.s + VfSpace.xxs))
             Column {
-                Text(brand, style = Vf.type.title, color = c.text)
+                Text(brand, style = Vf.type.headline.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), color = c.text)
                 Text(caption, style = Vf.type.caption, color = c.textFaint)
             }
         }
@@ -183,14 +199,37 @@ private fun Sidebar(
  */
 fun Modifier.aurora(): Modifier = this
 
-/** Logo: solid accent tile with the vault glyph. */
+/** Logo: the Saathi two-ring mark in the accent (see [com.vaultflow.shared.ui.theme.SaathiLogo]). */
 @Composable
 fun BrandMark(modifier: Modifier = Modifier) {
+    com.vaultflow.shared.ui.theme.SaathiMark(VfSize.avatar + VfSpace.xs, modifier)
+}
+
+/** Collapsed sidebar entry: icon only (label in semantics + tooltip-free), accent pill when selected, count dot. */
+@Composable
+private fun RailRow(item: NavItem, selected: Boolean, onClick: () -> Unit) {
     val c = Vf.colors
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
     Box(
-        modifier.size(VfSize.avatar).clip(VfRadius.m).background(c.accent),
+        Modifier.size(VfSize.touch).vfFocusRing(VfRadius.m).clip(VfRadius.m)
+            .background(
+                when {
+                    selected -> c.accent
+                    hovered -> c.hover
+                    else -> Color.Transparent
+                },
+            )
+            .hoverable(interaction)
+            .clickable(interactionSource = interaction, indication = null, role = Role.Tab, onClick = onClick)
+            .semantics { this.selected = selected; contentDescription = item.label },
         contentAlignment = Alignment.Center,
-    ) { Icon(VfIcons.Vault, contentDescription = null, tint = c.onAccent, modifier = Modifier.size(VfSize.iconS)) }
+    ) {
+        Icon(item.icon, contentDescription = null, tint = if (selected) c.onAccent else c.textMuted, modifier = Modifier.size(VfSize.iconL))
+        if (item.count != null && item.count > 0 && !selected) {
+            Box(Modifier.align(Alignment.TopEnd).padding(VfSpace.s).size(VfSpace.s).clip(VfRadius.pill).background(c.accent))
+        }
+    }
 }
 
 /** Small status dot with a flat soft ring (live / health lights). */
@@ -219,39 +258,28 @@ private fun SidebarRow(item: NavItem, selected: Boolean, hint: String?, onClick:
             .clip(shape)
             .background(
                 when {
-                    selected -> c.accentSoft
+                    // Active: a solid lime pill with black text (Saathi theme), no second indicator.
+                    selected -> bar
                     hovered -> c.hover
                     else -> Color.Transparent
                 },
             )
-            .drawBehind {
-                // Active indicator: a short solid accent pill on the left edge.
-                if (selected) {
-                    val h = size.height * 0.5f
-                    drawRoundRect(
-                        bar,
-                        topLeft = Offset(0f, (size.height - h) / 2),
-                        size = Size(3.dp.toPx(), h),
-                        cornerRadius = CornerRadius(2.dp.toPx()),
-                    )
-                }
-            }
             .hoverable(interaction)
             .clickable(interactionSource = interaction, indication = null, role = Role.Tab, onClick = onClick)
             .semantics { this.selected = selected; contentDescription = item.label }
             .padding(horizontal = VfSpace.s),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(item.icon, contentDescription = null, tint = if (selected) c.text else c.textMuted, modifier = Modifier.padding(start = VfSpace.xxs).size(VfSize.iconM))
+        Icon(item.icon, contentDescription = null, tint = if (selected) c.onAccent else c.textMuted, modifier = Modifier.padding(start = VfSpace.xxs).size(VfSize.iconM))
         Spacer(Modifier.width(VfSpace.s + VfSpace.xxs))
         // Text starts with the label so harnesses can find "Now", "Inbox", ... by prefix.
-        Text(item.label, style = Vf.type.bodyStrong, color = if (selected) c.text else c.textMuted, modifier = Modifier.weight(1f), maxLines = 1)
+        Text(item.label, style = Vf.type.bodyStrong, color = if (selected) c.onAccent else c.textMuted, modifier = Modifier.weight(1f), maxLines = 1)
         if (hovered && hint != null) {
             KeyHint(hint)
         } else if (item.count != null && item.count > 0) {
             Box(
-                Modifier.clip(VfRadius.pill).background(if (selected) c.accentSoft else c.sunken).padding(horizontal = VfSpace.xs + VfSpace.xxs),
-            ) { Text(item.count.toString(), style = Vf.type.time.copy(fontSize = Vf.type.caption.fontSize), color = if (selected) c.text else c.textMuted) }
+                Modifier.clip(VfRadius.pill).background(if (selected) c.onAccent else c.sunken).padding(horizontal = VfSpace.xs + VfSpace.xxs),
+            ) { Text(item.count.toString(), style = Vf.type.time.copy(fontSize = Vf.type.caption.fontSize), color = if (selected) c.accent else c.textMuted) }
         }
     }
 }
@@ -449,13 +477,13 @@ private fun RowScope.BottomItem(label: String, icon: ImageVector, count: Int?, s
     ) {
         Box(
             Modifier.clip(VfRadius.pill)
-                .then(if (selected) Modifier.background(c.accentSoft).border(VfSize.hairline, c.accentFaint, VfRadius.pill) else Modifier)
+                .then(if (selected) Modifier.background(c.accent) else Modifier)
                 .padding(horizontal = VfSpace.l, vertical = VfSpace.xs),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, null, tint = if (selected) c.text else c.textMuted, modifier = Modifier.size(VfSize.iconL))
+            Icon(icon, null, tint = if (selected) c.onAccent else c.textMuted, modifier = Modifier.size(VfSize.iconL))
             if (count != null && count > 0) {
-                Box(Modifier.align(Alignment.TopEnd).offset(x = VfSpace.s, y = -VfSpace.xxs).size(VfSpace.xs + VfSpace.xxs).clip(VfRadius.pill).background(c.accent))
+                Box(Modifier.align(Alignment.TopEnd).offset(x = VfSpace.s, y = -VfSpace.xxs).size(VfSpace.xs + VfSpace.xxs).clip(VfRadius.pill).background(if (selected) c.onAccent else c.accent))
             }
         }
         // Text starts with the label so phone harnesses find "Now", "Inbox", ... by prefix.
@@ -464,7 +492,7 @@ private fun RowScope.BottomItem(label: String, icon: ImageVector, count: Int?, s
 }
 
 /**
- * Phone: a place's segmented tabs (Plan: Day plan · Goals & habits; Life: Areas · 7 days · Health · Skills · Money).
+ * Phone: a place's segmented tabs (Plan: Day plan · Goals & habits; Life: Areas · 7 days · Health · Skills).
  * Each tab is a 48 dp touch target around a solid pill.
  */
 @Composable
@@ -482,11 +510,11 @@ fun SegmentTabs(options: List<Pair<String, String>>, selectedId: String, onSelec
             ) {
                 Box(
                     Modifier.fillMaxWidth().clip(VfRadius.pill)
-                        .background(if (on) c.accentSoft else c.surface)
-                        .border(VfSize.hairline, if (on) c.accentFaint else c.border, VfRadius.pill)
+                        .background(if (on) c.accent else c.surface)
+                        .border(VfSize.hairline, if (on) c.accent else c.border, VfRadius.pill)
                         .padding(horizontal = VfSpace.xs, vertical = VfSpace.s),
                     contentAlignment = Alignment.Center,
-                ) { Text(label, style = Vf.type.label, color = if (on) c.text else c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                ) { Text(label, style = Vf.type.label, color = if (on) c.onAccent else c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
         }
     }

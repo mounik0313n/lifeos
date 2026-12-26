@@ -48,7 +48,6 @@ import com.vaultflow.shared.ui.kit.EmptyArt
 import com.vaultflow.shared.ui.kit.NavItem
 import com.vaultflow.shared.ui.theme.VfIcons
 import com.vaultflow.shared.ui.kit.EmptyState
-import com.vaultflow.shared.money.MONEY_DESTINATION_ID
 import kotlinx.coroutines.cancel
 import com.vaultflow.shared.ui.FactUiModel
 import com.vaultflow.shared.ui.FixedEventUiModel
@@ -116,8 +115,9 @@ internal object UiSelfTest {
         val banners: Boolean = false,
         /** Desk only: render the full-screen setup at this step (synthetic answers, no controller). */
         val onboarding: OnboardingStep? = null,
-        val w: Int = WIDTH,
-        val h: Int = HEIGHT,
+        /** Window size override (Desk px / phone dp); null = the default 1280×800 or 412×915. */
+        val w: Int? = null,
+        val h: Int? = null,
     )
 
     private val shots = listOf(
@@ -135,12 +135,12 @@ internal object UiSelfTest {
         Shot("settings", VaultFlowTab.NOW, extraId = "settings"),
         Shot("scripts", VaultFlowTab.NOW, extraId = DESK_SCRIPTS_ID),
         Shot("sync", VaultFlowTab.NOW, extraId = DESK_SYNC_ID),
-        Shot("dashboard", VaultFlowTab.NOW, extraId = LifeUiPreview.DESK_DASH_ID),
+        Shot("dashboard", VaultFlowTab.NOW, extraId = DESK_DASH_ID),
         Shot("my-health", VaultFlowTab.NOW, extraId = HEALTH_DESTINATION_ID), // Health dashboard (Day) + profile
         Shot("my-health-week", VaultFlowTab.NOW, extraId = HEALTH_WEEK_ID), // Health dashboard, Week
         Shot("my-health-1920", VaultFlowTab.NOW, extraId = HEALTH_DESTINATION_ID, w = 1920, h = 1080),
         Shot("my-health-week-1920", VaultFlowTab.NOW, extraId = HEALTH_WEEK_ID, w = 1920, h = 1080),
-        Shot("dashboard-1920", VaultFlowTab.NOW, extraId = LifeUiPreview.DESK_DASH_ID, w = 1920, h = 1080),
+        Shot("dashboard-1920", VaultFlowTab.NOW, extraId = DESK_DASH_ID, w = 1920, h = 1080),
         Shot("life-1920", VaultFlowTab.NOW, extraId = DESK_LIFE_ID, w = 1920, h = 1080),
         Shot("life-hub", VaultFlowTab.NOW, extraId = DESK_HUB_LIFE_ID), // short sidebar: Life hub
         Shot("more-hub", VaultFlowTab.NOW, extraId = DESK_HUB_MORE_ID), // short sidebar: More hub
@@ -153,6 +153,12 @@ internal object UiSelfTest {
         Shot("onboarding-health", VaultFlowTab.NOW, onboarding = OnboardingStep.HEALTH),
         Shot("onboarding-device", VaultFlowTab.NOW, onboarding = OnboardingStep.DEVICE),
         Shot("commandbar", VaultFlowTab.NOW, commandBar = true),
+        // Fits every screen (owner 2026-12-26): small laptop (icon rail), HD, 4K-class.
+        Shot("now-1024", VaultFlowTab.NOW, w = 1024, h = 640),
+        Shot("dashboard-1024", VaultFlowTab.NOW, extraId = DESK_DASH_ID, w = 1024, h = 640),
+        Shot("now-1920", VaultFlowTab.NOW, w = 1920, h = 1080),
+        Shot("dashboard-1920", VaultFlowTab.NOW, extraId = DESK_DASH_ID, w = 1920, h = 1080),
+        Shot("now-2560", VaultFlowTab.NOW, w = 2560, h = 1440),
     )
 
     fun run(args: Array<String>): Int {
@@ -177,7 +183,7 @@ internal object UiSelfTest {
                         }
                     } else if (shot.onboarding != null) {
                         renderPng(WIDTH, HEIGHT) { VfTheme(mode) { OnboardingScreen(SyntheticUi.onboarding(shot.onboarding), null) } }
-                    } else renderPng(shot.w, shot.h) {
+                    } else renderPng(shot.w ?: WIDTH, shot.h ?: HEIGHT) {
                         VaultFlowApp(
                             state = state,
                             onIntent = {},
@@ -213,7 +219,7 @@ internal object UiSelfTest {
                     // The phone runs Guardian (System) but not Night Mind.
                     val phone = base.copy(night = base.night.copy(available = false), guardian = base.guardian.copy(incidents = emptyList(), probesWired = false))
                     val state = SyntheticUi.lang(shot.name, if (shot.banners) SyntheticUi.withBanners(phone) else phone)
-                    renderPng(PHONE_W * PHONE_SCALE, PHONE_H * PHONE_SCALE, PHONE_SCALE.toFloat(), shot.fontScale) {
+                    renderPng((shot.w ?: PHONE_W) * PHONE_SCALE, (shot.h ?: PHONE_H) * PHONE_SCALE, PHONE_SCALE.toFloat(), shot.fontScale) {
                         VaultFlowApp(
                             state = state, onIntent = {}, themeMode = mode, clockNowMs = { SyntheticUi.NOW_MS }, initialExtraId = shot.extraId,
                             extraDestinations = phoneExtras, bottomNav = PhoneNav.layout,
@@ -325,7 +331,6 @@ internal object UiSelfTest {
         Shot("life-week", VaultFlowTab.NOW, extraId = PHONE_DASH_ID), // Life · 7 days (Dashboard)
         Shot("my-health", VaultFlowTab.NOW, extraId = HEALTH_DESTINATION_ID), // Life · Health
         Shot("life-skills", VaultFlowTab.NOW, extraId = SKILLS_DESTINATION_ID), // Life · Skills
-        Shot("life-money", VaultFlowTab.NOW, extraId = MONEY_DESTINATION_ID), // Life · Money
         Shot("more", VaultFlowTab.NOW, extraId = PHONE_HUB_MORE_ID), // More: Today · Search vault · Ask · Settings · System
         Shot("today", VaultFlowTab.TODAY, guide = true), // More → Today
         Shot("vault", VaultFlowTab.VAULT), // More → Search vault (clarify questions moved to Inbox)
@@ -340,19 +345,26 @@ internal object UiSelfTest {
         Shot("lang-te", VaultFlowTab.NOW),
         Shot("lang-hi", VaultFlowTab.NOW),
         Shot("lang-te-settings", VaultFlowTab.NOW, extraId = "settings"), // Settings → Language row in Telugu
+        // Phone widths 320 / 360 / 480 dp (412 is the default) and 320 dp at font scale 1.3.
+        Shot("now-320", VaultFlowTab.NOW, guide = true, w = 320, h = 720),
+        Shot("now-360", VaultFlowTab.NOW, guide = true, w = 360, h = 800),
+        Shot("now-480", VaultFlowTab.NOW, guide = true, w = 480, h = 960),
+        Shot("life-week-320", VaultFlowTab.NOW, extraId = PHONE_DASH_ID, w = 320, h = 720),
+        Shot("plan-320-font13", VaultFlowTab.PLAN, fontScale = 1.3f, w = 320, h = 720),
+        Shot("inbox-320-font13", VaultFlowTab.INBOX, fontScale = 1.3f, w = 320, h = 720),
     )
 
     /** Pure phone layout checks: 5 places, every old destination reachable within 2 taps, nothing in two places. */
     private fun phoneLayoutChecks(): Int {
         val l = PhoneNav.layout
-        val ids = listOf(PHONE_LIFE_ID, PHONE_DASH_ID, HEALTH_DESTINATION_ID, SKILLS_DESTINATION_ID, MONEY_DESTINATION_ID, "settings") + VaultFlowTab.entries.map { it.name }
+        val ids = listOf(PHONE_LIFE_ID, PHONE_DASH_ID, HEALTH_DESTINATION_ID, SKILLS_DESTINATION_ID, "settings") + VaultFlowTab.entries.map { it.name }
         val reachable = ids.all { id -> id in l.bottom || l.parentOf[id] in l.bottom }
         val ok = l.bottom.size == 5 && reachable
         println("UI_SELFTEST phone-nav=${if (ok) "PASS" else "FAIL"} places=${l.bottom.joinToString(",")} reachable=$reachable")
         return if (ok) 0 else 1
     }
 
-    /** Phone extras: the Life tabs (synthetic Dashboard + Health; Areas / Skills with no DB; Money placeholder). */
+    /** Phone extras: the Life tabs (synthetic Dashboard + Health; Areas / Skills with no DB). */
     private fun phoneExtras(scope: kotlinx.coroutines.CoroutineScope): List<ExtraDestination> {
         val skills = com.vaultflow.shared.ui.SkillsController(scope, { kotlinx.coroutines.awaitCancellation() }, { SyntheticUi.NOW_MS })
         return listOf(
@@ -360,9 +372,6 @@ internal object UiSelfTest {
             LifeUiPreview.lifeDestination(PHONE_LIFE_ID, null),
             healthPreview(),
             skillsDestination(skills, group = null),
-            ExtraDestination(NavItem(MONEY_DESTINATION_ID, "Money", VfIcons.Database), "Money", "Spending from your UPI messages") {
-                EmptyState(EmptyArt.CHECK, "Money (synthetic preview)", "On the phone this tab reads the UPI ledger the notification listener fills.")
-            },
         )
     }
 
@@ -636,7 +645,7 @@ internal object SyntheticUi {
         draft = com.vaultflow.shared.onboarding.OnboardingAnswers(displayName = "Asha"),
         goalInput = if (step == OnboardingStep.GOALS) "Read 12 books" else "",
         facts = listOf(
-            DeviceFactUi("Local AI model", "qwen3-8b-q4 · verified", ok = true),
+            DeviceFactUi("Assistant model", "qwen3-8b-q4 · verified", ok = true),
             DeviceFactUi("Command bar", "Ctrl Shift Space", ok = true),
             DeviceFactUi("Sync", "not paired yet", ok = false),
         ),

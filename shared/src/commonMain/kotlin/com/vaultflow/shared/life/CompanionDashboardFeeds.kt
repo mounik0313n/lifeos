@@ -15,7 +15,7 @@ import com.vaultflow.shared.money.MoneyService
  * nothing here reaches the Planner (money / health consent gates are unchanged).
  */
 object CompanionDashboardFeeds {
-    fun all(hub: LifeHub, workLife: () -> WorkLifeScoreSource?): List<DashboardFeed> = listOf(health(hub), money(hub), workLife(workLife))
+    fun all(hub: LifeHub, workLife: () -> WorkLifeScoreSource?): List<DashboardFeed> = listOf(health(hub), workLife(workLife)) // Money tile removed from the UI (owner 2026-12-26); money() kept for old data
 
     fun health(hub: LifeHub): DashboardFeed = DashboardFeed { now ->
         val v = HealthService(hub.database, hub.eventStore, { now }).view(now)

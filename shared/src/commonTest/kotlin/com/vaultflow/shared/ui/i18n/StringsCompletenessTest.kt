@@ -11,7 +11,7 @@ class StringsCompletenessTest {
     private val devanagari = 0x0900..0x097F
 
     /** ASCII words a Telugu / Hindi string may keep (brand, universal words, app names). */
-    private val asciiAllowlist = setOf("VaultFlow", "OK", "AI", "YouTube")
+    private val asciiAllowlist = setOf("Saathi", "VaultFlow", "OK", "YouTube")
 
     private fun asciiWords(s: String): List<String> = Regex("[A-Za-z]+").findAll(s).map { it.value }.toList()
 

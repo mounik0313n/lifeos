@@ -54,7 +54,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * `rules` drift → SignalBus → rules engine: nudge + card, cooldown, budget, quiet hours, OTP drop (Slice 10, RulesSelfTest.kt) ·
  * `mcp` Local MCP server (direct + relay path) and the skill map on the real encrypted file DB (mcp/McpSelfTest.kt) ·
  * `export` readable export to a temp folder: row counts, sensitive data out by default, no local_* (ExportSelfTest.kt) ·
- * `money` synthetic UPI → ledger → Money summary, category fix + payee rule + undo, consent gate (ExportSelfTest.kt) ·
+ * (`money` phase removed 2026-12-26 with the Money screen; ledger code + OTP drop stay, see `rules`) ·
  * `onboarding` 3-minute setup → profile → planner hours / evening peak, re-run, undo, step renders (OnboardingSelfTest.kt) ·
  * `askrelay` two-process loopback: phone-like node asks → sync → Desk (fake planner) runs gates → answer + approval card back (sync/AskRelaySelfTest.kt) ·
  * `patterns` 21 synthetic days (phone signals + Desk WorkSensor) → insights, accept → habit, hide, Guide hint (PatternsSelfTest.kt) ·
@@ -117,7 +117,6 @@ internal object DeskSelfTest {
                 PHASE_GUARDIAN -> runGuardianSelfTest(profileDir, db, nodeId) // H2 (GuardianSelfTest.kt)
                 PHASE_GUIDE -> runGuideSelfTest(db, nodeId) // GUIDE (GuideSelfTest.kt)
                 PHASE_EXPORT -> runExportSelfTest(profileDir, db, nodeId) // Readable export (ExportSelfTest.kt)
-                PHASE_MONEY -> runMoneySelfTest(db, nodeId) // Money view (ExportSelfTest.kt)
                 PHASE_ONBOARDING -> runBlocking { onboardingSelfTest(db, nodeId, args) } // Onboarding (OnboardingSelfTest.kt)
                 PHASE_PATTERNS -> runPatternsSelfTest(db, nodeId) // Personal patterns (PatternsSelfTest.kt)
                 8 -> runBlocking { deskPhase8(profileDir, nodeId) }
@@ -150,7 +149,6 @@ internal object DeskSelfTest {
     private const val PHASE_MCP = 112 // Local MCP + skill map (2026-12-26, mcp/McpSelfTest.kt)
     private const val PHASE_GUIDE = 113
     private const val PHASE_EXPORT = 115
-    private const val PHASE_MONEY = 116
     private const val PHASE_ONBOARDING = 114
     private const val PHASE_PATTERNS = 117 // Personal patterns (2026-12-26): 100-116 are taken
     private const val PHASE_ASK_RELAY = 118 // Ask relay (proposed 2026-12-26, sync/AskRelaySelfTest.kt)
@@ -175,7 +173,6 @@ internal object DeskSelfTest {
         "mcp" to PHASE_MCP, // Local MCP + skill map (2026-12-26)
         "guide" to PHASE_GUIDE, // GUIDE (GuideSelfTest.kt)
         "export" to PHASE_EXPORT, // Readable export (ExportSelfTest.kt)
-        "money" to PHASE_MONEY, // Money view (ExportSelfTest.kt)
         "onboarding" to PHASE_ONBOARDING, // 3-minute setup (OnboardingSelfTest.kt)
         "patterns" to PHASE_PATTERNS, // 21 synthetic days → insights → accept / hide / guide (PatternsSelfTest.kt)
         "askrelay" to PHASE_ASK_RELAY, // phone ask → sync → Desk fake planner + gates → answer + approval back (two processes)

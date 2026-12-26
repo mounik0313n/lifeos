@@ -1,7 +1,6 @@
 package com.vaultflow.shared.ui
 
 import com.vaultflow.shared.health.HEALTH_DESTINATION_ID
-import com.vaultflow.shared.money.MONEY_DESTINATION_ID
 import com.vaultflow.shared.ui.i18n.S
 import com.vaultflow.shared.ui.kit.Tone
 
@@ -92,7 +91,6 @@ object PhoneNav {
                 NavSegment(PHONE_DASH_ID, S.NAV_SEG_WEEK),
                 NavSegment(HEALTH_DESTINATION_ID, S.NAV_SEG_HEALTH),
                 NavSegment(SKILLS_DESTINATION_ID, S.NAV_SEG_SKILLS),
-                NavSegment(MONEY_DESTINATION_ID, S.NAV_SEG_MONEY),
             ),
         ),
         moreId = PHONE_HUB_MORE_ID,

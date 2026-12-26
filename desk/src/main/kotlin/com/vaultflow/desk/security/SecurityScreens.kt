@@ -38,7 +38,7 @@ internal fun LockScreen(lock: AppLock) {
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text("VaultFlow is locked", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text("${com.vaultflow.shared.AppBrand.NAME} is locked", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(8.dp))
                 Text("Unlock with your Windows password.", style = MaterialTheme.typography.bodyMedium)
                 Text(

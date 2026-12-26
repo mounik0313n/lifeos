@@ -119,7 +119,7 @@ fun LifeTab(model: LifeScreenModel?, message: String?, actions: LifeActions, mod
                 LimitField(cat, model.limits[cat], actions.setLimit, Modifier.width(140.dp))
             }
         }
-        Text("Saathi records what you tell it. It never gives dosing advice.", style = Vf.type.caption, color = c.textMuted)
+        Text("${com.vaultflow.shared.AppBrand.NAME} records what you tell it. It never gives dosing advice.", style = Vf.type.caption, color = c.textMuted)
     }
 }
 

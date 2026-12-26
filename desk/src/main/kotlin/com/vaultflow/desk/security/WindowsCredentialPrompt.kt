@@ -87,7 +87,7 @@ internal class WindowsCredentialPrompt(
     private fun verifyBlocking(reason: String): CredentialResult {
         val info = CredUiInfo().apply {
             hwndParent = parentWindow()?.let { runCatching { Native.getComponentPointer(it) }.getOrNull() }
-            pszCaptionText = WString("VaultFlow")
+            pszCaptionText = WString(com.vaultflow.shared.AppBrand.NAME)
             pszMessageText = WString("$reason: enter your Windows password.")
             cbSize = size()
         }

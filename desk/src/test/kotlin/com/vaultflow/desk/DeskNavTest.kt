@@ -14,8 +14,8 @@ import kotlin.test.assertTrue
 /** Short Desk sidebar: 7 top-level items + Settings, and every old destination is still one click away in a hub. */
 class DeskNavTest {
     private val everyDestination = VaultFlowTab.entries.map { it.name } + listOf(
-        LifeUiPreview.DESK_DASH_ID, DESK_LIFE_ID, DESK_WORK_ID, HEALTH_DESTINATION_ID, DESK_SCRIPTS_ID, DESK_SYNC_ID,
-        DESK_CONNECTORS_ID, SKILLS_DESTINATION_ID, DESK_MCP_ID, MONEY_DESTINATION_ID, DESK_RULES_ID, DESK_SECURITY_ID,
+        DESK_DASH_ID, DESK_LIFE_ID, DESK_WORK_ID, HEALTH_DESTINATION_ID, DESK_SCRIPTS_ID, DESK_SYNC_ID,
+        DESK_CONNECTORS_ID, SKILLS_DESTINATION_ID, DESK_MCP_ID, DESK_RULES_ID, DESK_SECURITY_ID,
         DESK_EXPORT_ID, DESK_VOICE_ID, SETTINGS_ID,
     )
 
@@ -25,6 +25,7 @@ class DeskNavTest {
         assertEquals(7, top.size, "top level: $top (+ Settings in the footer)")
         val inHubs = (DeskNav.life + DeskNav.more).map { it.id }
         assertEquals(inHubs.size, inHubs.toSet().size, "no destination listed twice")
+        assertTrue(MONEY_DESTINATION_ID !in inHubs && MONEY_DESTINATION_ID !in top, "Money is removed from the UI (owner 2026-12-26)")
         val unreachable = everyDestination.filter { it !in top && it !in inHubs }
         assertTrue(unreachable.isEmpty(), "not reachable from the sidebar or a hub: $unreachable")
         // Every hub child highlights its hub (Settings has its own footer row).

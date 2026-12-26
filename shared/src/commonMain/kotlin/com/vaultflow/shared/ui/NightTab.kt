@@ -104,7 +104,7 @@ fun NightTab(night: NightUiState, onIntent: (VaultFlowIntent) -> Unit, pack: Mor
                         title = e.summary,
                         chips = {
                             VfChip(e.day, icon = VfIcons.Plan)
-                            VfChip(if (e.summarizer == "reader") "LLM summary" else "deterministic", tone = if (e.summarizer == "reader") Tone.AI else Tone.NEUTRAL)
+                            VfChip(if (e.summarizer == "reader") "Summary" else "deterministic", tone = if (e.summarizer == "reader") Tone.AI else Tone.NEUTRAL)
                             VfChip("imp ${(e.importance * 100).toInt()}%")
                             if (e.sensitivity != "normal") VfChip(e.sensitivity, tone = Tone.WARNING, icon = VfIcons.Shield)
                             if (e.archived) VfChip("archived" + (e.archiveReason?.let { ": $it" } ?: ""))

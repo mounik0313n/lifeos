@@ -100,7 +100,7 @@ class AppLock(
         if (!promptMutex.tryLock()) return CredentialResult.Error("a prompt is already open")
         try {
             _state.value = LockState.Unlocking
-            val result = runCatching { prompt.verify("Unlock VaultFlow") }
+            val result = runCatching { prompt.verify("Unlock ${com.vaultflow.shared.AppBrand.NAME}") }
                 .getOrElse { CredentialResult.Error(it::class.simpleName ?: "error") }
             if (result == CredentialResult.Verified) {
                 val now = clockNowMs()

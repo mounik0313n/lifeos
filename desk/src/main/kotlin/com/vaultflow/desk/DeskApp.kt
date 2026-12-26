@@ -27,9 +27,6 @@ import com.vaultflow.desk.sync.DeskSyncService
 import com.vaultflow.desk.sync.SyncPanel
 import com.vaultflow.desk.sync.syncDestination
 import com.vaultflow.shared.export.ExportService
-import com.vaultflow.shared.money.MoneyController
-import com.vaultflow.shared.money.MoneyService
-import com.vaultflow.shared.money.moneyDestination
 import com.vaultflow.shared.security.LockState
 import com.vaultflow.shared.store.VaultFlowRuntime
 import com.vaultflow.shared.ui.LocalSensitiveOpenGate
@@ -133,8 +130,8 @@ internal fun ApplicationScope.DeskApp(
     LaunchedEffect(Unit) { androidx.compose.runtime.withFrameNanos { }; println("VF_STARTUP first_frame_ms=${processUptimeMs()}") }
     val extras = remember(controller, voice, sync, security, skills, health) {
         buildList {
-            // Wave 2 dashboard (shared) + health / money / work-life tiles (final audit 2026-12-26: feeds were never passed).
-            add(dashboardDestination(LifeUiPreview.DESK_DASH_ID, "Desk", DESK_LIFE_ID, feeds = { controller.life?.let { CompanionDashboardFeeds.all(it) { workLifeRef.get() } }.orEmpty() }) { controller.life })
+            // Wave 2 dashboard (shared) + health / work-life tiles (final audit 2026-12-26: feeds were never passed).
+            add(dashboardDestination(DESK_DASH_ID, "Desk", DESK_LIFE_ID, feeds = { controller.life?.let { CompanionDashboardFeeds.all(it) { workLifeRef.get() } }.orEmpty() }) { controller.life })
             add(lifeDestination(DESK_LIFE_ID, "Desk") { controller.life }) // Life areas + Coach (shared LifeScreenHost)
             add(workDestination { WorkPanel(controller) })
             add(healthDestination { HealthPanel(health) }) // Health profile + companion
@@ -143,7 +140,6 @@ internal fun ApplicationScope.DeskApp(
             add(takeoutDestination(TakeoutDeskModel(runtime, appScope, java.io.File(controller.state.value.settingsPath).absoluteFile.parentFile, notices))) // Offline Google bridge
             add(com.vaultflow.shared.ui.skillsDestination(skills)) // Skill map + guide (2026-12-26)
             add(com.vaultflow.desk.mcp.mcpDestination { com.vaultflow.desk.mcp.McpPanel(profileDir) }) // Local MCP (2026-12-26)
-            add(moneyDestination(MoneyController(runtime, { System.currentTimeMillis() }) { db, store -> MoneyService(db, store) })) // Money view
             add(
                 ExtraDestination(
                     nav = NavItem(DESK_RULES_ID, "Rules", VfIcons.Flag, group = "Desk"),
@@ -194,7 +190,8 @@ internal fun ApplicationScope.DeskApp(
         onCloseRequest = { if (trayAvailable) mainVisible = false else onQuit() },
         visible = mainVisible,
         state = windowState,
-        title = "VaultFlow",
+        title = com.vaultflow.shared.AppBrand.NAME,
+        icon = VaultFlowTrayIcon,
     ) {
         LaunchedEffect(mainVisible) {
             if (mainVisible) window.toFront()

@@ -28,7 +28,7 @@ internal class DeskOnboardingPlatform(
         val syncOn = syncSettings?.enabled == true
         val tailscaleOn = syncSettings?.tailscale == true
         return listOf(
-            DeviceFactUi("Local AI model", if (brain?.server == ServerStatus.READY) "Ready" else "Not running yet", brain?.server == ServerStatus.READY),
+            DeviceFactUi("Assistant model", if (brain?.server == ServerStatus.READY) "Ready" else "Not running yet", brain?.server == ServerStatus.READY),
             DeviceFactUi(
                 "Quick capture hotkey",
                 when {

@@ -32,7 +32,7 @@ class PhoneSettingsAndGatesTest {
     fun notificationAccessRowShowsGrantStateAndOpensSettings() {
         var opened = 0
         val off = PhoneSettingsRows.notificationAccess(granted = false) { opened++ }
-        assertEquals("Notification access (UPI)", off.title)
+        assertEquals("Notification access", off.title)
         assertEquals("Not granted", off.status)
         assertFalse(off.ok)
         assertEquals(listOf("Allow"), off.actions.map { it.label })
@@ -109,7 +109,7 @@ class PhoneSettingsAndGatesTest {
         assertEquals(PhoneModelText.NOT_INSTALLED, PhoneModelText.initialDetail(anyPinned = true))
         val unpinned = BrainStatus(modelId = "gemma-4-e2b-it", model = ModelStatus.UNPINNED, detail = PhoneModelText.UNPINNED)
         val msg = AskMessages.unavailable(unpinned)
-        assertEquals("On-device AI isn't set up yet — Ask uses the laptop when synced", msg)
+        assertEquals("Ask works through your laptop when synced", msg)
         assertFalse(PhoneModelText.offersInstall(msg))
         assertFalse(PhoneModelText.showsBrainControls(unpinned.detail))
         // Pinned phone manifest (file not yet installed) still offers Install; Desk (no phone detail) keeps Start / Verify.

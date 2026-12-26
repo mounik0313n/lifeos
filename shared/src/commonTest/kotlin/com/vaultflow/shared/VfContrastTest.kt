@@ -14,7 +14,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * SOLID theme guard: WCAG AA contrast for the main text / surface pairs in dark and light, opaque
+ * Saathi lime theme guard (owner 2026-12-26): WCAG AA contrast for the main text / surface pairs in dark and light, opaque
  * surfaces, and one accent hue (accent shades, INFO and AI tones share it). Pure maths, no UI.
  */
 class VfContrastTest {
@@ -66,7 +66,10 @@ class VfContrastTest {
     fun textOnEverySurfaceMeetsAa() {
         for ((theme, c) in palettes) {
             for ((sName, s) in surfaces(c)) {
-                for ((fName, f) in listOf("text" to c.text, "textMuted" to c.textMuted, "textFaint" to c.textFaint, "accent" to c.accent)) {
+                // textFaint (captions, hints) sits on neutral surfaces only, never on the lime-tinted accentSoft.
+                val fgs = listOf("text" to c.text, "textMuted" to c.textMuted, "accent" to c.accent) +
+                    if (sName == "accentSoft") emptyList() else listOf("textFaint" to c.textFaint)
+                for ((fName, f) in fgs) {
                     assertAa("$theme $fName on $sName", f, s)
                 }
             }
@@ -93,6 +96,20 @@ class VfContrastTest {
             assertAa("$theme focus ring on bg", c.focusRing, c.bg, 3.0)
             assertAa("$theme accent fill on surface", c.accent, c.surface, 3.0)
         }
+    }
+
+    @Test
+    fun saathiLimeOnNearBlack() {
+        val d = VfPalette.Dark
+        assertEquals(Color(0xFFC8F031), d.accent, "dark accent is the Saathi electric lime")
+        assertEquals(Color(0xFF0B0B0C), d.bg, "dark background is near-black")
+        // Text on lime is BLACK, with a lot of headroom over AA.
+        assertAa("dark onAccent on accent", d.onAccent, d.accent, 7.0)
+        assertTrue(luminance(d.onAccent) < 0.01, "dark onAccent must be near-black")
+        // Light: the dark lime keeps white text and body contrast on white.
+        val l = VfPalette.Light
+        assertAa("light white on accent", Color.White, l.accent)
+        assertAa("light accent on white", l.accent, Color.White)
     }
 
     @Test

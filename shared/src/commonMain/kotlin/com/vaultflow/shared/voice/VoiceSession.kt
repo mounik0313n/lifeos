@@ -395,7 +395,7 @@ class VoiceSession(
 
         /** User-facing text per failure code (no content). */
         fun messageFor(code: String): String = when {
-            code == LOCKED -> "VaultFlow is locked. Unlock it to use voice."
+            code == LOCKED -> "${com.vaultflow.shared.AppBrand.NAME} is locked. Unlock it to use voice."
             code == "too_short" -> "Too short. Hold to talk, or click the mic and speak."
             code == "no_speech" -> "Didn't catch that. Try again."
             code == "stt_timeout" -> "Speech recognition took too long and was stopped."

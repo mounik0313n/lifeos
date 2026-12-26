@@ -44,7 +44,7 @@ class ReminderReceiver : BroadcastReceiver() {
                 } else {
                     // Direct-boot locked fire: DB is encrypted/unreadable.
                     // Record fire in device-protected storage and post a GENERIC notification.
-                    // If past-due (> 60 s late), label it "Missed VaultFlow reminder" with no title.
+                    // If past-due (> 60 s late), label it "Missed Saathi reminder" with no title.
                     val store = DirectBootAlarmStore(context)
                     val scheduledAt = store.findById(reminderId)?.fireAtMs
                     store.recordFire(reminderId, nowMs)
@@ -98,7 +98,7 @@ class ReminderReceiver : BroadcastReceiver() {
         )
 
         val notif = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_saathi)
             .setContentTitle(S.REM_TITLE.of(lang))
             .setContentText(contentText)
             .setContentIntent(openPi)
@@ -142,7 +142,7 @@ class ReminderReceiver : BroadcastReceiver() {
         private fun ensureChannel(mgr: NotificationManager) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "VaultFlow Reminders",
+                "Saathi reminders",
                 NotificationManager.IMPORTANCE_HIGH,
             ).apply {
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
@@ -167,8 +167,8 @@ class ReminderReceiver : BroadcastReceiver() {
             )
             val timeLabel = IstFormatter.formatShort(scheduledFireAtMs)
             val notif = NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_launcher)
-                .setContentTitle("Missed VaultFlow reminder")
+                .setSmallIcon(R.drawable.ic_stat_saathi)
+                .setContentTitle("Missed Saathi reminder")
                 .setContentText("Was due $timeLabel")
                 .setContentIntent(openPi)
                 .setAutoCancel(true)

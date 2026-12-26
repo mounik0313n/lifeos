@@ -1,6 +1,8 @@
 # VaultFlow — Handoff (read this first in any new chat)
 Last updated: 2026-12-26 04:20 IST · by: Claude Code (overnight run) · reflects `main` @ `e02ecf0` (see `git log -1`)
 
+> **2026-12-26 (afternoon): the apps are now called Saathi** (lime theme, new two-ring logo, `Saathi.exe`); Money and all "AI" wording are gone from the UI (ledger code kept for replay). Internal ids/packages/profile paths still say vaultflow. See CHANGELOG and ARCHITECTURE §18.
+
 ## 0. MORNING REPORT — overnight 2026-12-25 → 26 (read this first)
 main @ `e02ecf0` · every commit below passed the full `gradlew check` in the pre-commit hook · pushed to GitHub.
 

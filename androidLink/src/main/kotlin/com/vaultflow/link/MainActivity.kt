@@ -30,6 +30,6 @@ class MainActivity : ComponentActivity() {
     companion object {
         private const val LOCAL_NETWORK_API = 37
         private const val PERMISSION_LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
-        private const val STATUS_TEXT = "VaultFlow Link is ready. It only carries encrypted sync bytes for VaultFlow; open VaultFlow to use the app."
+        private const val STATUS_TEXT = "Saathi Link is ready. It only carries encrypted sync bytes for Saathi; open Saathi to use the app."
     }
 }

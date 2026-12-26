@@ -662,6 +662,11 @@ UI event ─▶ Intent ─▶ Reducer/UseCase ─▶ Command ─▶ EventStore �
 - **Screens:** Now · Plan · Inbox · Vault (plus Settings/Guardian). Desk mirrors them with a hotkey command bar.
 - Widgets read from a small `widget_state` projection, which is refreshed by `updateAll` after any relevant event.
 - The UI never calls the brain directly. It sends intents, and the brain's results come back as events and cards.
+- **Owner decision (2026-12-26): name.** Both apps are called **Saathi** (CORE "Saathi", LINK "Saathi Link", Desk window/tray/splash/exe `Saathi.exe`), from one `AppBrand.NAME`. Application ids, Kotlin packages, DB names, profile folders, signing and sync strings (`_vaultflow._tcp`) are unchanged so upgrades and pairing keep working.
+- **Owner decision (2026-12-26): logo and theme.** One original two-ring "together" mark, solid lime on near-black (Android adaptive icon + monochrome layer, Desk PNG/ICO, splash). One theme: electric lime `#C8F031` on near-black `#0B0B0C` (light: dark lime `#536E00` on `#F4F5F0`), text on lime is black, 20–24 dp cards, bold numbers; status colours muted and only when needed. `VfContrastTest` keeps WCAG AA.
+- **Owner decision (2026-12-26): no "AI" wording** in any UI string (EN/TE/HI); log tags and identifiers may keep it.
+- **Owner decision (2026-12-26): Money removed from the UI** of both apps (screen, Dashboard tile, export option, phone Life segment, Desk selftest phase). Ledger events, projector and the OTP-drop safety code stay so old events replay; nothing money-related is user-visible.
+- **Owner decision (2026-12-26): no sample data in production paths**; synthetic fixtures live only in tests and selftests. Screens fit 320–480 dp phones (font scale 1.3) and 1024–2560 px Desk windows; the Desk sidebar collapses to an icon rail under ~1100 px.
 
 ---
 

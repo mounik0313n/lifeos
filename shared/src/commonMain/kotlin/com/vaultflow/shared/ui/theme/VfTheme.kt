@@ -36,6 +36,8 @@ data class VfType(
     val mono: TextStyle,
     /** Times / counts: tabular figures so columns line up. */
     val time: TextStyle,
+    /** Big bold dashboard numbers (stat tiles, rings). */
+    val number: TextStyle = TextStyle(),
 )
 
 private const val TNUM = "tnum"
@@ -44,7 +46,7 @@ fun vfType(): VfType {
     val base = TextStyle(fontFamily = FontFamily.Default, letterSpacing = 0.sp)
     val mono = FontFamily.Monospace
     return VfType(
-        display = base.copy(fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.035).em),
+        display = base.copy(fontSize = 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.035).em),
         headline = base.copy(fontSize = 21.sp, lineHeight = 27.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.02).em),
         title = base.copy(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.01).em),
         subtitle = base.copy(fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium),
@@ -56,6 +58,7 @@ fun vfType(): VfType {
         caption = base.copy(fontSize = 11.sp, lineHeight = 14.sp, fontFeatureSettings = TNUM),
         mono = base.copy(fontFamily = mono, fontSize = 12.sp, lineHeight = 16.sp, fontFeatureSettings = TNUM),
         time = base.copy(fontFamily = mono, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = TNUM, letterSpacing = (-0.01).em),
+        number = base.copy(fontSize = 34.sp, lineHeight = 38.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = TNUM, letterSpacing = (-0.03).em),
     )
 }
 val LocalVfColors = staticCompositionLocalOf { VfPalette.Light }

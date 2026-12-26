@@ -44,7 +44,7 @@ internal fun FocusOverlayWindow(focus: FocusSession, state: FocusState, redacted
     Window(
         onCloseRequest = { focus.stop() },
         state = windowState,
-        title = "VaultFlow focus",
+        title = "${com.vaultflow.shared.AppBrand.NAME} focus",
         undecorated = true,
         alwaysOnTop = true,
         resizable = false,

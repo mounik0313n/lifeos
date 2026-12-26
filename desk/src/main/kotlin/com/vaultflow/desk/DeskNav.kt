@@ -13,7 +13,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import com.vaultflow.desk.mcp.DESK_MCP_ID
 import com.vaultflow.desk.sync.DESK_SYNC_ID
 import com.vaultflow.shared.health.HEALTH_DESTINATION_ID
-import com.vaultflow.shared.money.MONEY_DESTINATION_ID
 import com.vaultflow.shared.ui.ExtraDestination
 import com.vaultflow.shared.ui.Labs
 import com.vaultflow.shared.ui.LocalVfLabs
@@ -33,6 +32,7 @@ import com.vaultflow.shared.ui.theme.VfSpace
 internal const val DESK_HUB_LIFE_ID = "desk-hub-life"
 internal const val DESK_HUB_MORE_ID = "desk-hub-more"
 internal const val DESK_LIFE_ID = "desk-life"
+internal const val DESK_DASH_ID = "desk-dashboard"
 
 /**
  * Desk sidebar: 7 top-level items (Now · Plan · Inbox · Ask · Life · Vault · More) + Settings in the footer.
@@ -43,10 +43,9 @@ internal object DeskNav {
     data class Entry(val id: String, val label: String, val caption: String, val icon: ImageVector)
 
     val life = listOf(
-        Entry(LifeUiPreview.DESK_DASH_ID, "Dashboard", "Today across health, money, work and skills", VfIcons.Activity),
+        Entry(DESK_DASH_ID, "Dashboard", "Today across health, work and skills", VfIcons.Activity),
         Entry(DESK_LIFE_ID, "Life", "Areas, routines and the coach", VfIcons.Target),
         Entry(HEALTH_DESTINATION_ID, "My health", "Profile, vitals, medicines and check-ins", VfIcons.Activity),
-        Entry(MONEY_DESTINATION_ID, "Money", "Spending from your UPI messages", VfIcons.Database),
         Entry(VaultFlowTab.GOALS.name, "Goals & habits", "What you are working towards", VfIcons.Target),
         Entry(SKILLS_DESTINATION_ID, "Skills", "Skill map, gaps and this week's practice", VfIcons.Sparkle),
         Entry(DESK_WORK_ID, "Work", "Where your laptop time went today", VfIcons.Clock),
@@ -60,7 +59,7 @@ internal object DeskNav {
         Entry(DESK_SYNC_ID, "Sync", "Phone and laptop, on Wi-Fi or Tailscale · end-to-end encrypted", VfIcons.Link),
         Entry(DESK_RULES_ID, "Rules", "When something happens, do something", VfIcons.Flag),
         Entry(DESK_SCRIPTS_ID, "Scripts", "Laptop scripts the assistant may ask to run", VfIcons.Command),
-        Entry(DESK_MCP_ID, "Local MCP", "Let other apps on this laptop use VaultFlow", VfIcons.Command),
+        Entry(DESK_MCP_ID, "Local MCP", "Let other apps on this laptop use ${com.vaultflow.shared.AppBrand.NAME}", VfIcons.Command),
         Entry(DESK_VOICE_ID, "Voice", "Offline speech in and out", VfIcons.Mic),
         Entry(DESK_EXPORT_ID, "Export my data", "Readable copy of your vault", VfIcons.Archive),
         Entry(DESK_SECURITY_ID, "Security", "App lock and the database key", VfIcons.Shield),
@@ -78,7 +77,7 @@ internal object DeskNav {
 
     /** The two hub pages; [present] = ids this build actually wires (Voice / Export are optional). */
     fun hubs(present: Set<String>): List<ExtraDestination> = listOf(
-        hub(DESK_HUB_LIFE_ID, "Life", "Health, money, goals, skills and work", VfIcons.Sun, life, present),
+        hub(DESK_HUB_LIFE_ID, "Life", "Health, goals, skills and work", VfIcons.Sun, life, present),
         hub(DESK_HUB_MORE_ID, "More", "Today, system, sync, connectors and settings", VfIcons.Command, more, present),
     )
 

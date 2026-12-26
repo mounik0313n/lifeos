@@ -47,8 +47,12 @@ compose.desktop {
             // toolset, which the Compose plugin would download from the internet: owner OK required first.
             modules("java.desktop", "java.instrument", "java.naming", "java.net.http", "java.sql", "jdk.unsupported")
             appResourcesRootDir.set(project.layout.projectDirectory.dir("resources"))
-            packageName = "VaultFlow"
+            // Owner 2026-12-26: user-visible name is Saathi (exe = Saathi.exe); ids, profile dir and sync strings keep "vaultflow".
+            packageName = "Saathi"
             packageVersion = "0.1.0"
+            windows {
+                iconFile.set(project.layout.projectDirectory.file("icons/saathi.ico"))
+            }
         }
     }
 }

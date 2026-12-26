@@ -163,7 +163,7 @@ class ReadableExportBuilder(private val driver: SqlDriver) {
 
     private fun readme(files: Map<String, Int>, skipped: Map<String, String>, options: ExportOptions, excludedRows: Int, excludedEvents: Int, nowMs: Long): String = buildString {
         val nl = "\r\n"
-        append("VaultFlow export (readable)").append(nl)
+        append("${com.vaultflow.shared.AppBrand.NAME} export (readable)").append(nl)
         append("Created: ").append(istText(nowMs)).append(" IST (").append(nowMs).append(" UTC ms)").append(nl).append(nl)
         append("WARNING: these files are NOT encrypted. Anyone who can open this folder can read them.").append(nl)
         append("Keep them somewhere private, and delete them when you no longer need them.").append(nl).append(nl)

@@ -68,7 +68,6 @@ internal fun ExportPanel(export: ExportService, security: DeskSecurity) {
         SectionHeader("Sensitive data", caption = "Left out unless you tick it")
         VfCard {
             for ((cls, label) in listOf(
-                SensitiveClass.MONEY to "Include money (UPI payments, categories, budgets)",
                 SensitiveClass.HEALTH to "Include health (body, medical, sleep, food)",
                 SensitiveClass.INTIMATE to "Include intimate (journal, mood)",
             )) {

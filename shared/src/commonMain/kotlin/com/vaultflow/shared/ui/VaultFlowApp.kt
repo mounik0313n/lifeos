@@ -238,7 +238,7 @@ fun VaultFlowApp(
         val place = phoneNav?.highlight(selectedId)
         androidx.compose.runtime.SideEffect { if (place != null && phoneNav.segments.containsKey(place)) lastSegment[place] = selectedId }
         AppScaffold(
-            brand = "VaultFlow",
+            brand = com.vaultflow.shared.AppBrand.NAME,
             brandCaption = "${state.appLabel} · on-device",
             items = items,
             footer = if (phoneNav != null) emptyList() else listOf(settings.nav),
@@ -354,8 +354,12 @@ private fun CompactTopBar(title: String, subtitle: String?, onBack: (() -> Unit)
         if (onBack != null) {
             com.vaultflow.shared.ui.kit.VfIconButton(VfIcons.ChevronRight, com.vaultflow.shared.ui.i18n.tr(S.NAV_BACK), onBack, size = VfSize.touch, modifier = Modifier.rotate(180f))
         }
+        if (onBack == null) {
+            // Saathi mark on root pages (owner 2026-12-26: logo in the phone top bar).
+            com.vaultflow.shared.ui.theme.SaathiMark(VfSize.avatar + VfSpace.xs, Modifier.padding(end = VfSpace.s))
+        }
         Column(Modifier.weight(1f)) {
-            androidx.compose.material3.Text(title, style = com.vaultflow.shared.ui.theme.Vf.type.display.copy(fontSize = 28.sp, lineHeight = 34.sp), color = c.text, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            androidx.compose.material3.Text(title, style = com.vaultflow.shared.ui.theme.Vf.type.display.copy(fontSize = 26.sp, lineHeight = 32.sp), color = c.text, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             if (subtitle != null) androidx.compose.material3.Text(subtitle, style = com.vaultflow.shared.ui.theme.Vf.type.bodySmall, color = c.textMuted, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
         actions()

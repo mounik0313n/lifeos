@@ -224,3 +224,5 @@ DONE WHEN: final audit passes (no `INTERNET` in CORE, no telemetry, all suites g
 `iosApp` module using shared Compose UI; Now/Inbox/Plan work against local DB.
 Skip on Windows: mark "blocked: needs macOS" and move on.
 DONE WHEN: app runs in iOS simulator on the MacBook.
+
+- **2026-12-26 Saathi rebrand (owner):** name Saathi, lime theme + logo, Money removed from the UI (data kept), no "AI" wording, no sample data in production, responsive phone/Desk. CHANGELOG + ARCHITECTURE §18.

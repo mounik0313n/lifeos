@@ -203,7 +203,7 @@ class LlamaServerManager(
         fun messageFor(code: String): String = when {
             code.startsWith("llama_binary_untrusted") ->
                 "llama-server binaries do not match the pinned SHA-256 (${code.substringAfter(':')}); refusing to start."
-            code == PORT_IN_USE -> "Another program is already listening on the llama-server port; VaultFlow will not use it."
+            code == PORT_IN_USE -> "Another program is already listening on the llama-server port; ${com.vaultflow.shared.AppBrand.NAME} will not use it."
             code == "model_file_missing" -> "Model file missing."
             else -> "llama-server failed to start ($code)."
         }

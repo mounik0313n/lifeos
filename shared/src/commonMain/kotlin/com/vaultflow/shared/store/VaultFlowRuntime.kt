@@ -1692,7 +1692,7 @@ class VaultFlowRuntime(
 
     fun leaveSafeModeNextStart() {
         leaveSafeModeHook?.invoke()
-        guardianEngine?.note("Normal start on next launch. Quit and reopen VaultFlow.")
+        guardianEngine?.note("Normal start on next launch. Quit and reopen ${com.vaultflow.shared.AppBrand.NAME}.")
     }
 
     private var brainDegraded = false

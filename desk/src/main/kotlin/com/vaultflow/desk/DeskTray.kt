@@ -6,9 +6,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.window.ApplicationScope
 import androidx.compose.ui.window.Notification
@@ -17,14 +14,8 @@ import androidx.compose.ui.window.rememberTrayState
 import com.vaultflow.shared.engines.CurrentBlock
 import kotlinx.coroutines.delay
 
-/** Plain drawn tray icon (no bundled image assets). */
-private object VaultFlowTrayIcon : Painter() {
-    override val intrinsicSize: Size = Size(32f, 32f)
-    override fun DrawScope.onDraw() {
-        drawCircle(com.vaultflow.shared.ui.theme.VfPalette.Dark.accent)
-        drawCircle(com.vaultflow.shared.ui.theme.VfPalette.Dark.onAccent, radius = size.minDimension / 5f)
-    }
-}
+/** Drawn tray / window icon: the Saathi two-ring mark on a near-black tile (no bundled image assets). */
+internal val VaultFlowTrayIcon: Painter = com.vaultflow.shared.ui.theme.SaathiLogo.TilePainter()
 
 /** "Write report · 23 min left", or a fallback when no block covers now. */
 internal fun blockSummary(block: CurrentBlock?, nowMs: Long): String {
@@ -37,11 +28,11 @@ internal fun blockSummary(block: CurrentBlock?, nowMs: Long): String {
 internal fun lockedNotice(n: DeskNotice): DeskNotice = DeskNotice(
     title = when (n.kind) {
         DeskNotice.Kind.REMINDER -> "Reminder"
-        DeskNotice.Kind.NUDGE -> "VaultFlow"
-        DeskNotice.Kind.WARNING -> "VaultFlow warning"
-        DeskNotice.Kind.INFO -> "VaultFlow"
+        DeskNotice.Kind.NUDGE -> com.vaultflow.shared.AppBrand.NAME
+        DeskNotice.Kind.WARNING -> "${com.vaultflow.shared.AppBrand.NAME} warning"
+        DeskNotice.Kind.INFO -> com.vaultflow.shared.AppBrand.NAME
     },
-    message = "Unlock VaultFlow to see details",
+    message = "Unlock ${com.vaultflow.shared.AppBrand.NAME} to see details",
     kind = n.kind,
 )
 
@@ -92,7 +83,7 @@ internal fun ApplicationScope.DeskTray(
     Tray(
         icon = VaultFlowTrayIcon,
         state = trayState,
-        tooltip = "VaultFlow · $summary$voiceLine",
+        tooltip = "${com.vaultflow.shared.AppBrand.NAME} · $summary$voiceLine",
         onAction = onOpen,
         menu = {
             Item(summary, enabled = false, onClick = {})

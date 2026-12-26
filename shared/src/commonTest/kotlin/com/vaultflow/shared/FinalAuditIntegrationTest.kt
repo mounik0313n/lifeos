@@ -28,6 +28,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -177,9 +178,9 @@ class FinalAuditIntegrationTest {
         assertEquals(1L, db.vaultFlowQueries.selectReminderById(moved).executeAsOne().cancelled, "the one-shot is acknowledged")
         assertEquals(0L, db.vaultFlowQueries.selectReminderById(r.reminderId).executeAsOne().cancelled, "the series is not")
     }
-    /** Dashboard shows the health / money / work-life tiles from the other lanes (feeds were never wired). */
+    /** Dashboard shows the health / work-life tiles; Money is removed (owner decision 2026-12-26): no money tile even with ledger data. */
     @Test
-    fun dashboardFeedsShowHealthMoneyAndWorkLife() = runBlockingTest {
+    fun dashboardFeedsShowHealthAndWorkLifeButNoMoney() = runBlockingTest {
         val now = at(19)
         val db = createTestDatabase()
         val runtime = VaultFlowRuntime(nodeId = "desk_audit", ioDispatcher = Dispatchers.Unconfined, clockNowMs = { now }, openDatabase = { db })
@@ -195,8 +196,8 @@ class FinalAuditIntegrationTest {
         val workLife = runtime.workLifeSource()
         val tiles = com.vaultflow.shared.life.CompanionDashboardFeeds.all(hub) { workLife }.flatMap { it.tiles(now) }.associateBy { it.key }
         assertEquals("130/85", tiles["health"]?.value, tiles.toString())
-        assertEquals("₹250", tiles["money"]?.value, tiles.toString())
-        assertTrue(tiles["money"]!!.lines.none { "Demo Cafe" in it }, "payee text (NOTIF provenance) is not on the tile")
+        assertNull(tiles["money"], "Money is removed from the UI: no money tile, " + tiles.keys)
+        assertTrue(tiles.values.none { t -> t.lines.any { "Demo Cafe" in it } }, "payee text is on no tile")
     }
     /** Errands / future times with a workout or study word stay tasks; real logs still parse. */
     @Test

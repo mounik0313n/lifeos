@@ -13,7 +13,7 @@ import kotlin.test.assertTrue
 class PhoneNavTest {
     private val l = PhoneNav.layout
     private val core = VaultFlowTab.entries.map { it.name }
-    private val phoneExtras = listOf(PHONE_DASH_ID, PHONE_LIFE_ID, SKILLS_DESTINATION_ID, HEALTH_DESTINATION_ID, MONEY_DESTINATION_ID)
+    private val phoneExtras = listOf(PHONE_DASH_ID, PHONE_LIFE_ID, SKILLS_DESTINATION_ID, HEALTH_DESTINATION_ID)
 
     @Test
     fun fivePlacesInOrder() {
@@ -36,11 +36,13 @@ class PhoneNavTest {
     fun segmentsAndResolve() {
         val present = (core + phoneExtras + SETTINGS_ID).toSet()
         assertEquals(listOf("PLAN", "GOALS"), l.segmentsFor("GOALS", present).map { it.id })
-        assertEquals(listOf(PHONE_LIFE_ID, PHONE_DASH_ID, HEALTH_DESTINATION_ID, SKILLS_DESTINATION_ID, MONEY_DESTINATION_ID), l.segmentsFor(PHONE_DASH_ID, present).map { it.id })
+        assertEquals(listOf(PHONE_LIFE_ID, PHONE_DASH_ID, HEALTH_DESTINATION_ID, SKILLS_DESTINATION_ID), l.segmentsFor(PHONE_DASH_ID, present).map { it.id })
+        // Owner 2026-12-26: Money is gone from the phone UI (no Life segment, not under More).
+        assertTrue(l.segments.values.flatten().none { it.id == MONEY_DESTINATION_ID } && l.moreRows.none { it.id == MONEY_DESTINATION_ID })
         assertTrue(l.segmentsFor("INBOX", present).isEmpty())
         assertTrue(l.segmentsFor("PLAN", present - "GOALS").isEmpty(), "one segment = no tab row")
         assertEquals(PHONE_LIFE_ID, l.resolve(PHONE_HUB_LIFE_ID, present))
-        assertEquals(MONEY_DESTINATION_ID, l.resolve(PHONE_HUB_LIFE_ID, present, last = MONEY_DESTINATION_ID))
+        assertEquals(SKILLS_DESTINATION_ID, l.resolve(PHONE_HUB_LIFE_ID, present, last = SKILLS_DESTINATION_ID))
         assertEquals(PHONE_DASH_ID, l.resolve(PHONE_HUB_LIFE_ID, present - PHONE_LIFE_ID))
         assertEquals("PLAN", l.resolve("PLAN", present))
         assertEquals("GOALS", l.resolve("PLAN", present, last = "GOALS"))
@@ -95,7 +97,7 @@ class PhoneNavTest {
         assertEquals(VaultFlowTab.NOW.name, l.backFrom(VaultFlowTab.INBOX.name))
         assertEquals(VaultFlowTab.NOW.name, l.backFrom(VaultFlowTab.PLAN.name))
         assertEquals(VaultFlowTab.NOW.name, l.backFrom(VaultFlowTab.GOALS.name)) // Plan segment: peer, not a child
-        assertEquals(VaultFlowTab.NOW.name, l.backFrom(MONEY_DESTINATION_ID)) // Life tab
+        assertEquals(VaultFlowTab.NOW.name, l.backFrom(SKILLS_DESTINATION_ID)) // Life tab
         assertEquals(VaultFlowTab.NOW.name, l.backFrom(PHONE_HUB_MORE_ID))
         assertEquals(PHONE_HUB_MORE_ID, l.backFrom(SETTINGS_ID))
         assertEquals(PHONE_HUB_MORE_ID, l.backFrom(VaultFlowTab.TODAY.name))

@@ -122,7 +122,7 @@ internal fun VoiceStrip(voice: DeskVoice) {
             Text("“${s.text.take(160)}”", style = Vf.type.body, color = c.text)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
                 Segmented(
-                    listOf(VoiceRoute.CAPTURE to "Save as capture", VoiceRoute.ASK to "Ask VaultFlow"),
+                    listOf(VoiceRoute.CAPTURE to "Save as capture", VoiceRoute.ASK to "Ask ${com.vaultflow.shared.AppBrand.NAME}"),
                     s.route,
                     { if (it != s.route) voice.session.switchRoute() },
                     description = "Voice route",

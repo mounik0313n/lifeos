@@ -60,10 +60,10 @@ class McpToolService(
         val runIds = listOf("run=" + result.runId.value)
         return when {
             result.outcome == "static_check_failed" -> McpCallResult("Rejected: " + (step?.note ?: "invalid arguments"), isError = true, status = "invalid", ids = runIds)
-            step?.decision == "gate_reject" -> McpCallResult("Rejected by VaultFlow gates: ${step.note}", isError = true, status = "gate_reject", ids = runIds)
-            step?.decision == "deny" -> McpCallResult("Denied by VaultFlow policy: ${step.note}", isError = true, status = "denied", ids = runIds)
+            step?.decision == "gate_reject" -> McpCallResult("Rejected by ${com.vaultflow.shared.AppBrand.NAME} gates: ${step.note}", isError = true, status = "gate_reject", ids = runIds)
+            step?.decision == "deny" -> McpCallResult("Denied by ${com.vaultflow.shared.AppBrand.NAME} policy: ${step.note}", isError = true, status = "denied", ids = runIds)
             result.queuedActionIds.isNotEmpty() -> McpCallResult(
-                "Queued for the owner's approval in VaultFlow Desk (Ask tab → Approvals). Nothing has changed yet; it " +
+                "Queued for the owner's approval in ${com.vaultflow.shared.AppBrand.NAME} on the laptop (Ask tab → Approvals). Nothing has changed yet; it " +
                     "expires in 48 h if not approved. action_id=${result.queuedActionIds.joinToString(",")}",
                 status = "pending_approval",
                 ids = runIds + result.queuedActionIds.map { "action=$it" },

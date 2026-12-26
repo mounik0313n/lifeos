@@ -15,7 +15,7 @@ class AndroidNudgeSink(private val context: Context) : NudgeSink {
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Nudges", NotificationManager.IMPORTANCE_DEFAULT))
         val id = nudge.nudgeId.hashCode()
         val n = NotificationCompat.Builder(context, CHANNEL)
-            .setSmallIcon(R.drawable.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_saathi)
             .setContentTitle(nudge.title)
             .setContentText(nudge.text)
             .setAutoCancel(true)

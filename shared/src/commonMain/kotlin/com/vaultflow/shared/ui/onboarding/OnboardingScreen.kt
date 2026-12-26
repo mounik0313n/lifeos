@@ -104,7 +104,7 @@ private fun subtitle(step: OnboardingStep, phone: Boolean): String = when (step)
     OnboardingStep.DAY -> "Plans start when you wake and stop before you sleep. Deep work goes where you're sharpest."
     OnboardingStep.GOALS -> "Pick a few to start with, or write your own. You can add more any time."
     OnboardingStep.HEALTH -> "Add your height, weight and conditions so suggestions fit you. Skip if you like."
-    OnboardingStep.DEVICE -> if (phone) "Allow what you want VaultFlow to use. Each one is optional." else "What this laptop can do right now."
+    OnboardingStep.DEVICE -> if (phone) "Allow what you want ${com.vaultflow.shared.AppBrand.NAME} to use. Each one is optional." else "What this laptop can do right now."
 }
 
 @Composable
@@ -223,7 +223,7 @@ private fun PhoneStep(state: OnboardingUiState, controller: OnboardingController
     if (state.canPair) {
         VfCard {
             Text("Pair with your laptop", style = Vf.type.bodyStrong, color = Vf.colors.text)
-            Text("Scan the QR code from VaultFlow Desk (Sync). Your phone and laptop then sync over your Wi-Fi only.", style = Vf.type.bodySmall, color = Vf.colors.textMuted)
+            Text("Scan the QR code from ${com.vaultflow.shared.AppBrand.NAME} on your laptop (Sync). Your phone and laptop then sync over your Wi-Fi only.", style = Vf.type.bodySmall, color = Vf.colors.textMuted)
             Gap()
             VfButton("Pair with laptop", { controller?.pairWithLaptop() }, icon = VfIcons.Link, touch = true)
         }

@@ -216,7 +216,7 @@ object SkillEngine {
             ),
         ),
         SkillTargetProfile(
-            "On-device AI engineer",
+            "On-device ML engineer",
             listOf(
                 SkillTargetEntry("Kotlin", 4), SkillTargetEntry("LLM inference", 4), SkillTargetEntry("Prompt & eval design", 4),
                 SkillTargetEntry("Security & privacy", 4), SkillTargetEntry("System design", 4), SkillTargetEntry("Python", 3),

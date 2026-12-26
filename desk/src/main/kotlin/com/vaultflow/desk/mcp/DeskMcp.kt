@@ -80,7 +80,7 @@ internal class McpFileAudit(profileDir: File) : McpAudit {
  */
 internal object DeskMcp {
     const val FLAG = "--mcp"
-    const val OFF_MESSAGE = "VaultFlow Local MCP is OFF for this profile. Turn it on in VaultFlow Desk -> Local MCP."
+    const val OFF_MESSAGE = "Saathi Local MCP is OFF for this profile. Turn it on in Saathi on the laptop -> Local MCP."
 
     fun run(args: Array<String>, profileDir: File): Int {
         val protocolOut = System.out
@@ -116,13 +116,13 @@ internal object DeskMcp {
     }
 
     const val EXIT_DISABLED = 3
-    const val BUSY_MESSAGE = "VaultFlow Desk is running with this profile but did not answer. Keep Desk open (Local MCP on) or close it, then retry."
+    const val BUSY_MESSAGE = "Saathi is running with this profile but did not answer. Keep Saathi open (Local MCP on) or close it, then retry."
 }
 
 /** Direct (lock held by us) or relayed (Desk running) execution of one call. */
 internal class DeskMcpBackend(private val profileDir: File, private val clock: () -> Long = System::currentTimeMillis) : McpBackend {
     override suspend fun call(client: String, tool: String, args: Map<String, String>): McpCallResult {
-        if (!File(profileDir, DESK_DB_FILE).isFile) return McpCallResult("No vault in this profile yet: start VaultFlow Desk once first.", isError = true, status = "no_vault")
+        if (!File(profileDir, DESK_DB_FILE).isFile) return McpCallResult("No vault in this profile yet: start Saathi on the laptop once first.", isError = true, status = "no_vault")
         val lock = ProfileLock.tryAcquire(profileDir)
             ?: return McpRelay.Client(profileDir).call(client, tool, args) ?: McpCallResult(DeskMcp.BUSY_MESSAGE, isError = true, status = "busy")
         try {

@@ -9,8 +9,6 @@ import com.vaultflow.shared.export.ReadableExportBuilder
 import com.vaultflow.shared.export.SensitiveClass
 import com.vaultflow.shared.model.Actor
 import com.vaultflow.shared.model.Id
-import com.vaultflow.shared.money.MoneyService
-import com.vaultflow.shared.money.PayeeCategorizer
 import com.vaultflow.shared.store.Command
 import com.vaultflow.shared.store.DesktopDbFactory
 import com.vaultflow.shared.store.EventStore
@@ -75,28 +73,4 @@ internal fun runExportSelfTest(profileDir: File, db: VaultFlowDatabase, nodeId: 
     } finally {
         out.deleteRecursively()
     }
-}
-
-/**
- * `--selftest --phase money` (temp profile only): synthetic UPI notification → ConnectorService → ledger →
- * MoneyService summary; category correction → payee rule → undo. Prints amounts in paise and counts only.
- */
-internal fun runMoneySelfTest(db: VaultFlowDatabase, nodeId: String): Int = runBlocking {
-    val clock = { System.currentTimeMillis() }
-    val store = EventStore(db, node = nodeId, clockNowMs = clock, ioDispatcher = Dispatchers.IO)
-    seedSynthetic(db, store, clock)
-    val money = MoneyService(db, store)
-    val s = money.summary(clock())
-    val cafe = s.recent.firstOrNull { it.amountPaise == 25_000L }
-    val guessed = cafe?.category == PayeeCategorizer.FOOD
-    val ids = cafe?.let { money.categorize(it.id, PayeeCategorizer.ENTERTAINMENT, applyToPayee = true) }.orEmpty()
-    val corrected = cafe?.let { money.entry(it.id)?.category } == PayeeCategorizer.ENTERTAINMENT
-    val undone = money.undo(ids) && cafe?.let { money.entry(it.id)?.category } == PayeeCategorizer.FOOD
-    val consentOff = money.plannerRows(clock()).isEmpty()
-    val ok = s.today.spentPaise >= 145_000L && guessed && ids.size == 2 && corrected && undone && consentOff
-    println(
-        "DESK_SELFTEST_MONEY=${if (ok) "PASS" else "FAIL"} today_spent_paise=${s.today.spentPaise} debits=${s.today.debits} " +
-            "guess_ok=$guessed correction_events=${ids.size} corrected=$corrected undone=$undone planner_rows_without_consent=${!consentOff}",
-    )
-    if (ok) 0 else 1
 }

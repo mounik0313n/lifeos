@@ -121,10 +121,11 @@ internal fun GuideTodaySection(g: GuideUiState, onIntent: (VaultFlowIntent) -> U
 private fun ButtonsRow(a: GuideAction, primary: Boolean, onIntent: (VaultFlowIntent) -> Unit) {
     // Phone: primary + at most 2 secondary buttons (1 at large text), the rest behind "⋯"; Desk: all inline.
     val (inline, overflow) = splitGuideButtons(a.buttons, Vf.compact, guideSecondarySlots(LocalDensity.current.fontScale))
-    Row(
+    // Wraps on narrow phones (320 dp) instead of clipping the last button.
+    androidx.compose.foundation.layout.FlowRow(
         Modifier.fillMaxWidth().padding(top = VfSpace.m),
         horizontalArrangement = Arrangement.spacedBy(VfSpace.s),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(VfSpace.s),
     ) {
         inline.forEachIndexed { i, b ->
             VfButton(guideLabel(b), { onIntent(GuideIntent.Act(a, b)) }, kind = if (primary && i == 0) ButtonKind.PRIMARY else ButtonKind.SECONDARY, compact = i > 0, icon = if (i == 0) VfIcons.Check else null)

@@ -5,3 +5,5 @@
 #
 # Format: <ClassName> # <one-line justification>
 FakePlanner # Test-only LLM boundary fake (commonTest + Slice 6 tests); app roots use LlmPlanner or UnconfiguredPlanner, never FakePlanner.
+MoneyController # Owner 2026-12-26: Money removed from both apps' UI; kept (with MoneyScreen) so the ledger code and old events still replay; no root wires it.
+MoneyService # Owner 2026-12-26: Money removed from the UI; kept for ledger replay, consent gate and the readable export's (never-ticked) money class.

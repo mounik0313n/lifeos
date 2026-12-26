@@ -19,9 +19,10 @@ class DeskSelfTestPhaseTest {
     @Test
     fun everyKnownNameResolvesToADistinctNonDefaultPhase() {
         val names = DeskSelfTest.KNOWN_PHASE_NAMES
-        for (expected in listOf("brain", "vault", "night", "voice", "evals", "security", "guardian", "rules", "sync", "sync-peer", "ui", "guide", "export", "money", "onboarding")) {
+        for (expected in listOf("brain", "vault", "night", "voice", "evals", "security", "guardian", "rules", "sync", "sync-peer", "ui", "guide", "export", "onboarding")) {
             assertTrue(expected in names, "missing phase name $expected")
         }
+        assertTrue("money" !in names, "the money phase left with the Money screen (owner 2026-12-26)")
         val ids = names.map { assertNotNull(DeskSelfTest.resolvePhase(it), it) }
         assertEquals(ids.size, ids.toSet().size, "phase ids must be distinct")
         assertTrue(ids.none { it in 1..9 }, "a named phase must not alias a numeric phase")
