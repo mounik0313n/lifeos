@@ -44,7 +44,6 @@ class ConnectorHub(private val app: VaultFlowApplication, private val scope: Cor
                     onFixedEventsChanged = { app.runtime.replanToday(DayPlanService.TRIGGER_FIXED_ADDED) },
                 ),
             )
-            app.contentResolver.registerContentObserver(CalendarContract.CONTENT_URI, true, calendarObserver)
             ConnectorWorker.schedule(app)
             pull(all.map { it.id })
         }
@@ -60,6 +59,7 @@ class ConnectorHub(private val app: VaultFlowApplication, private val scope: Cor
     /** Pulls the enabled, permitted connectors among [ids]; returns content-free counts for logs / harness. */
     suspend fun pull(ids: List<String>): Map<String, String> {
         val svc = service.await()
+        watchCalendarIfPermitted()
         val out = linkedMapOf<String, String>()
         for (c in all.filter { it.id in ids && isEnabled(it.id) }) {
             val r = runCatching { svc.pull(c) }.getOrNull()
@@ -94,6 +94,16 @@ class ConnectorHub(private val app: VaultFlowApplication, private val scope: Cor
     }
 
     /** Calendar changed (Google Calendar sync, a new invite): debounced 5 s, then a calendar pull. */
+    @Volatile private var calendarWatched = false
+
+    /** Registering a CalendarContract observer without READ_CALENDAR throws SecurityException (crashed the app). */
+    private fun watchCalendarIfPermitted() {
+        if (calendarWatched || !calendar.hasPermission()) return
+        calendarWatched = runCatching {
+            app.contentResolver.registerContentObserver(CalendarContract.CONTENT_URI, true, calendarObserver)
+        }.isSuccess
+    }
+
     private val calendarObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
             observerJob?.cancel()
