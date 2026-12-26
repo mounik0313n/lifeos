@@ -85,8 +85,8 @@ internal fun WorkScreen(s: DeskWorkState, nowMs: Long, onMute: (String) -> Unit,
         item(key = "stats") {
             Row(horizontalArrangement = Arrangement.spacedBy(VfSpace.m)) {
                 Stat("Active", view?.activeSeconds?.let(::mins) ?: "–", Tone.ACCENT, Modifier.weight(1f))
-                Stat("Distraction", view?.distractionSeconds?.let(::mins) ?: "–", Tone.DANGER, Modifier.weight(1f))
-                Stat("Nudges", "${s.nudgesToday}/${s.settings?.settings?.maxNudgesPerDay ?: 3}", Tone.WARNING, Modifier.weight(1f))
+                Stat("Distraction", view?.distractionSeconds?.let(::mins) ?: "–", Tone.WARNING, Modifier.weight(1f))
+                Stat("Nudges", "${s.nudgesToday}/${s.settings?.settings?.maxNudgesPerDay ?: 3}", Tone.NEUTRAL, Modifier.weight(1f))
                 VfCard(Modifier.weight(1.4f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(VfSize.dot).clip(VfRadius.pill).background(if (s.ready && s.sensorOk) c.success else c.warning))
@@ -161,9 +161,9 @@ private fun Stat(label: String, value: String, tone: Tone, modifier: Modifier) {
 @Composable
 private fun spanColor(w: WorkSpan, all: List<WorkSpan>): Color {
     val c = Vf.colors
-    if (w.distractionSeconds > w.seconds / 2) return c.danger
+    if (w.distractionSeconds > w.seconds / 2) return c.warning
     val apps = all.map { it.repo ?: it.app }.distinct()
-    // Lanes are accent shades and greys (SOLID theme); only distraction is red.
+    // Lanes are accent shades and greys (SOLID theme); only distraction uses the warning shade (same as the Drift banner).
     val lanes = listOf(c.accent, c.textMuted, c.accentStrong, c.textFaint, c.borderStrong)
     return lanes[apps.indexOf(w.repo ?: w.app).coerceAtLeast(0) % lanes.size]
 }
@@ -221,7 +221,7 @@ private fun SpanRow(w: WorkSpan, all: List<WorkSpan>) {
             Box(Modifier.fillMaxWidth(w.seconds.toFloat() / maxSec).height(VfSpace.xs + VfSpace.xxs).clip(VfRadius.pill).background(spanColor(w, all)))
         }
         Text(mins(w.seconds), style = Vf.type.time, color = c.textMuted, maxLines = 1, modifier = Modifier.width(VfSpace.huge + VfSpace.l).padding(start = VfSpace.s))
-        if (w.distractionSeconds > 0) VfChip("${mins(w.distractionSeconds)} off-plan", tone = Tone.DANGER)
+        if (w.distractionSeconds > 0) VfChip("${mins(w.distractionSeconds)} off-plan", tone = Tone.WARNING)
     }
 }
 
@@ -230,8 +230,8 @@ private fun PlannedRow(p: PlannedVsActual) {
     val c = Vf.colors
     val total = (p.activeSeconds + p.distractionSeconds).coerceAtLeast(1)
     val verdictTone = when {
-        p.verdict.contains("on", ignoreCase = true) && !p.verdict.contains("off", ignoreCase = true) -> Tone.SUCCESS
-        p.verdict.contains("drift", ignoreCase = true) || p.verdict.contains("off", ignoreCase = true) -> Tone.DANGER
+        p.verdict.contains("on", ignoreCase = true) && !p.verdict.contains("off", ignoreCase = true) -> Tone.ACCENT
+        p.verdict.contains("drift", ignoreCase = true) || p.verdict.contains("off", ignoreCase = true) -> Tone.WARNING
         else -> Tone.NEUTRAL
     }
     VfCard(padding = VfSpace.m) {
@@ -245,7 +245,7 @@ private fun PlannedRow(p: PlannedVsActual) {
         }
         Row(Modifier.fillMaxWidth().padding(top = VfSpace.s).height(VfSpace.xs + VfSpace.xxs).clip(VfRadius.pill).background(c.sunken)) {
             if (p.activeSeconds > 0) Box(Modifier.weight(p.activeSeconds.toFloat() / total).height(VfSpace.xs + VfSpace.xxs).background(c.accent))
-            if (p.distractionSeconds > 0) Box(Modifier.weight(p.distractionSeconds.toFloat() / total).height(VfSpace.xs + VfSpace.xxs).background(c.danger))
+            if (p.distractionSeconds > 0) Box(Modifier.weight(p.distractionSeconds.toFloat() / total).height(VfSpace.xs + VfSpace.xxs).background(c.warning))
         }
         Text("active ${mins(p.activeSeconds)} · distraction ${mins(p.distractionSeconds)}", style = Vf.type.caption, color = c.textFaint, modifier = Modifier.padding(top = VfSpace.xs))
     }

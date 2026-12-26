@@ -190,7 +190,7 @@ private fun HabitRow(h: HabitUiModel, onIntent: (VaultFlowIntent) -> Unit) {
         Box(contentAlignment = Alignment.Center) {
             ProgressRing(
                 progress = (h.streak.coerceAtMost(7)) / 7f,
-                color = c.success,
+                color = c.accent,
                 label = "${h.streak}",
                 description = "${h.title} streak ${h.streak}",
             )

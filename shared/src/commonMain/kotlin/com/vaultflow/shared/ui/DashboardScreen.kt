@@ -304,7 +304,7 @@ private fun MedsCard(m: DashboardModel, modifier: Modifier, onClick: () -> Unit)
             Empty("No doses due this week. Add medications on the Life screen.")
             return@DashCard
         }
-        Bars(m.medDaily, if (m.medPctWeek >= 80) Vf.colors.success else Vf.colors.warning, 100, maxOverride = 100)
+        Bars(m.medDaily, if (m.medPctWeek >= 80) Vf.colors.accent else Vf.colors.warning, 100, maxOverride = 100)
         DayAxis(m.dayLabels)
     }
 }
@@ -346,7 +346,7 @@ private fun SkillsCard(m: DashboardModel, modifier: Modifier, onClick: () -> Uni
         if (m.streaks.isNotEmpty()) {
             Gap(VfSpace.xs)
             Row(horizontalArrangement = Arrangement.spacedBy(VfSpace.xs)) {
-                for ((t, n) in m.streaks) VfChip("$t · $n days", tone = Tone.SUCCESS)
+                for ((t, n) in m.streaks) VfChip("$t · $n days", tone = Tone.ACCENT)
             }
         }
     }
@@ -380,7 +380,7 @@ private fun SlotsCard(m: DashboardModel, modifier: Modifier, onClick: () -> Unit
             Empty("Add slots on the Life screen, e.g. \"gym mon wed fri 07:00-08:00\". The planner keeps them for you.")
             return@DashCard
         }
-        HBar(m.slotsKeptWeek.toFloat() / m.slotsDueWeek, null, c.success, Modifier.fillMaxWidth())
+        HBar(m.slotsKeptWeek.toFloat() / m.slotsDueWeek, null, c.accent, Modifier.fillMaxWidth())
         if (m.slotsMissedToday.isNotEmpty()) {
             Gap(VfSpace.xs)
             Text("Missed today: " + m.slotsMissedToday.joinToString(), style = Vf.type.bodySmall, color = c.warning)

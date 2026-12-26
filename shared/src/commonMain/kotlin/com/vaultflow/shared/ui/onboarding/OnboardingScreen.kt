@@ -5,7 +5,9 @@ import com.vaultflow.shared.ui.i18n.LocalUiLang
 import com.vaultflow.shared.ui.i18n.S
 import com.vaultflow.shared.ui.i18n.UiLang
 import com.vaultflow.shared.ui.i18n.tr
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,7 +39,6 @@ import com.vaultflow.shared.ui.kit.VfCard
 import com.vaultflow.shared.ui.kit.VfChip
 import com.vaultflow.shared.ui.kit.VfDivider
 import com.vaultflow.shared.ui.kit.VfTextField
-import com.vaultflow.shared.ui.kit.aurora
 import com.vaultflow.shared.ui.theme.Vf
 import com.vaultflow.shared.ui.theme.VfIcons
 import com.vaultflow.shared.ui.theme.VfSize
@@ -57,7 +58,7 @@ fun OnboardingScreen(state: OnboardingUiState, controller: OnboardingController?
 @Composable
 private fun OnboardingBody(state: OnboardingUiState, controller: OnboardingController?) {
     val c = Vf.colors
-    Box(Modifier.fillMaxSize().aurora(), contentAlignment = Alignment.TopCenter) {
+    Box(Modifier.fillMaxSize().background(c.bg), contentAlignment = Alignment.TopCenter) {
         Column(
             Modifier.widthIn(max = 640.dp).fillMaxSize().padding(horizontal = VfSpace.l, vertical = VfSpace.xl),
             verticalArrangement = Arrangement.spacedBy(VfSpace.m),
@@ -143,7 +144,7 @@ private fun DayStep(state: OnboardingUiState, controller: OnboardingController?)
         ChipRow {
             for ((i, name) in DAY_NAMES.withIndex()) {
                 val day = i + 1
-                VfChip(name, selected = day in d.workDays, tone = Tone.ACCENT, onClick = {
+                VfChip(name, selected = day in d.workDays, tone = if (day in d.workDays) Tone.ACCENT else Tone.NEUTRAL, outlined = true, onClick = {
                     controller?.edit { a -> a.copy(workDays = if (day in a.workDays) a.workDays - day else a.workDays + day) }
                 })
             }
@@ -168,7 +169,7 @@ private fun GoalsStep(state: OnboardingUiState, controller: OnboardingController
         Column(verticalArrangement = Arrangement.spacedBy(VfSpace.xs)) {
             for (g in OnboardingService.STARTER_GOALS) {
                 val on = picked.any { it.title.equals(g.title, true) }
-                VfChip(g.title, selected = on, tone = Tone.ACCENT, icon = if (on) VfIcons.Check else VfIcons.Target, onClick = { controller?.toggleGoal(g) })
+                VfChip(g.title, selected = on, tone = if (on) Tone.ACCENT else Tone.NEUTRAL, outlined = true, icon = if (on) VfIcons.Check else VfIcons.Target, onClick = { controller?.toggleGoal(g) })
             }
         }
         Gap()
@@ -236,7 +237,7 @@ private fun DeskStep(state: OnboardingUiState) {
             if (i > 0) VfDivider(Modifier.padding(vertical = VfSpace.s))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(f.label, style = Vf.type.bodyStrong, color = Vf.colors.text, modifier = Modifier.weight(1f))
-                VfChip(f.value, tone = if (f.ok) Tone.SUCCESS else Tone.WARNING)
+                VfChip(f.value, tone = if (f.ok) Tone.NEUTRAL else Tone.WARNING)
             }
         }
         if (state.facts.isEmpty()) Text("Everything runs on this laptop. Open Settings any time to change your setup.", style = Vf.type.bodySmall, color = Vf.colors.textMuted)
@@ -251,16 +252,18 @@ private fun Label(text: String) {
 @Composable
 private fun Gap() = Spacer(Modifier.size(VfSpace.m))
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ChipRow(content: @Composable () -> Unit) {
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(VfSpace.xs)) { content() }
+    // Wraps instead of scrolling sideways, so no option is cut off at the card edge.
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(VfSpace.xs), verticalArrangement = Arrangement.spacedBy(VfSpace.xs)) { content() }
 }
 
 @Composable
 private fun TimeChips(options: List<Int>, selected: Int, onSelect: (Int) -> Unit) {
     ChipRow {
         val all = if (selected in options) options else (options + selected).sorted()
-        for (m in all) VfChip(RescheduleOptions.clock12(m), selected = m == selected, tone = Tone.ACCENT, onClick = { onSelect(m) })
+        for (m in all) VfChip(RescheduleOptions.clock12(m), selected = m == selected, tone = if (m == selected) Tone.ACCENT else Tone.NEUTRAL, outlined = true, onClick = { onSelect(m) })
     }
 }
 

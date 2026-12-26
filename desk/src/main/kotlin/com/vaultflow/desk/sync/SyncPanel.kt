@@ -142,7 +142,8 @@ internal fun SyncScreen(s: DeskSyncUiState, nowMs: Long, actions: SyncActions) {
                                 VfChip(
                                     "${ni.address}  ${ni.displayName}",
                                     selected = address == ni.address,
-                                    tone = Tone.ACCENT,
+                                    // Choice chip: picked = accent-soft, others = neutral outline (not two accent pills).
+                                    outlined = address != ni.address,
                                     onClick = { address = ni.address },
                                 )
                             }

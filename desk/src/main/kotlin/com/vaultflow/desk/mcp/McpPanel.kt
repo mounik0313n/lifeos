@@ -1,16 +1,19 @@
 package com.vaultflow.desk.mcp
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -18,10 +21,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import com.vaultflow.shared.mcp.McpServer
 import com.vaultflow.shared.ui.ExtraDestination
+import com.vaultflow.shared.ui.kit.ButtonKind
+import com.vaultflow.shared.ui.kit.Gap
 import com.vaultflow.shared.ui.kit.NavItem
+import com.vaultflow.shared.ui.kit.SectionHeader
+import com.vaultflow.shared.ui.kit.VfButton
+import com.vaultflow.shared.ui.kit.VfCard
+import com.vaultflow.shared.ui.kit.readableWidth
+import com.vaultflow.shared.ui.theme.Vf
+import com.vaultflow.shared.ui.theme.VfRadius
+import com.vaultflow.shared.ui.theme.VfSize
+import com.vaultflow.shared.ui.theme.VfSpace
 import com.vaultflow.shared.ui.theme.VfIcons
 import java.awt.Toolkit
 import java.awt.datatransfer.StringSelection
@@ -55,37 +67,59 @@ internal fun McpPanel(profileDir: File) {
     val cmd = remember(profileDir) { mcpCommandLine(profileDir) }
     val config = remember(cmd) { mcpClientConfigJson(cmd) }
     var log by remember { mutableStateOf(readLog(profileDir)) }
-    Column(Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Local MCP server", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    "OFF by default. When on, a local MCP client may start VaultFlow with --mcp (stdin/stdout only, no network " +
-                        "socket). It sees only your own data (text from notes / notifications shows as [from note]) and every change " +
-                        "it asks for waits in Ask → Approvals until you approve it.",
-                    style = MaterialTheme.typography.bodySmall,
-                )
+    val c = Vf.colors
+    val cmdText = cmd.joinToString(" ") { if (it.contains(' ')) "\"$it\"" else it }
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).readableWidth(), verticalArrangement = Arrangement.spacedBy(VfSpace.m)) {
+        VfCard {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Server", style = Vf.type.title, color = c.text)
+                    Text(
+                        "OFF by default. When on, a local MCP client may start VaultFlow with --mcp (stdin/stdout only, no network " +
+                            "socket). It sees only your own data (text from notes / notifications shows as [from note]) and every change " +
+                            "it asks for waits in Ask → Approvals until you approve it.",
+                        style = Vf.type.bodySmall,
+                        color = c.textMuted,
+                    )
+                }
+                Spacer(Modifier.width(VfSpace.l))
+                Switch(checked = enabled, onCheckedChange = { on ->
+                    store.save(McpSettings(enabled = on))
+                    enabled = on
+                })
             }
-            Switch(checked = enabled, onCheckedChange = { on ->
-                store.save(McpSettings(enabled = on))
-                enabled = on
-            })
         }
-        Text("Command line", style = MaterialTheme.typography.titleSmall)
-        Text(cmd.joinToString(" ") { if (it.contains(' ')) "\"$it\"" else it }, style = MaterialTheme.typography.bodySmall)
-        Row {
-            TextButton(onClick = { copy(cmd.joinToString(" ") { if (it.contains(' ')) "\"$it\"" else it }) }) { Text("Copy command") }
-            TextButton(onClick = { copy(config) }) { Text("Copy client config (JSON)") }
+        VfCard {
+            SectionHeader("Command line") {
+                VfButton("Copy command", { copy(cmdText) }, compact = true)
+                VfButton("Copy client config (JSON)", { copy(config) }, kind = ButtonKind.GHOST, compact = true)
+            }
+            CodeBlock(cmdText)
+            Gap(VfSpace.s)
+            CodeBlock(config)
+            Gap(VfSpace.s)
+            Text("Tools: ${com.vaultflow.shared.brain.SkillRegistry.MCP_TOOLS.joinToString(", ")} · protocol ${McpServer.SUPPORTED_VERSIONS.first()}", style = Vf.type.caption, color = c.textFaint)
         }
-        Text(config, style = MaterialTheme.typography.bodySmall)
-        Text("Tools: ${com.vaultflow.shared.brain.SkillRegistry.MCP_TOOLS.joinToString(", ")} · protocol ${McpServer.SUPPORTED_VERSIONS.first()}", style = MaterialTheme.typography.bodySmall)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Recent calls (ids only)", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-            TextButton(onClick = { log = readLog(profileDir) }) { Text("Refresh") }
+        VfCard {
+            SectionHeader("Recent calls", caption = "ids only") {
+                VfButton("Refresh", { log = readLog(profileDir) }, kind = ButtonKind.GHOST, icon = VfIcons.Refresh, compact = true)
+            }
+            if (log.isEmpty()) Text("No MCP calls yet.", style = Vf.type.bodySmall, color = c.textMuted)
+            for (l in log) Text(l, style = Vf.type.mono, color = c.textMuted)
         }
-        if (log.isEmpty()) Text("No MCP calls yet.", style = MaterialTheme.typography.bodySmall)
-        for (l in log) Text(l, style = MaterialTheme.typography.bodySmall)
     }
+}
+
+/** Monospace text on the sunken surface (command line, JSON config). */
+@Composable
+private fun CodeBlock(text: String) {
+    val c = Vf.colors
+    Text(
+        text,
+        style = Vf.type.mono,
+        color = c.text,
+        modifier = Modifier.fillMaxWidth().clip(VfRadius.m).background(c.sunken).border(VfSize.hairline, c.border, VfRadius.m).padding(VfSpace.m),
+    )
 }
 
 private fun copy(text: String) {

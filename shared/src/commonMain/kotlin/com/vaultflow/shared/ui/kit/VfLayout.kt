@@ -304,6 +304,9 @@ fun CommandEntry(label: String, hint: String, onClick: () -> Unit, modifier: Mod
     }
 }
 
+/** True inside [VfCard] content (SectionHeader trims its top gap there). */
+private val LocalInVfCard = androidx.compose.runtime.staticCompositionLocalOf { false }
+
 /** Section title with optional count and trailing action. */
 @Composable
 fun SectionHeader(
@@ -314,7 +317,9 @@ fun SectionHeader(
     action: @Composable RowScope.() -> Unit = {},
 ) {
     val c = Vf.colors
-    Row(modifier.fillMaxWidth().padding(top = VfSpace.l, bottom = VfSpace.s), verticalAlignment = Alignment.CenterVertically) {
+    // Inside a VfCard the card padding already spaces the header; the full top gap would double it.
+    val top = if (LocalInVfCard.current) VfSpace.xs else VfSpace.l
+    Row(modifier.fillMaxWidth().padding(top = top, bottom = VfSpace.s), verticalAlignment = Alignment.CenterVertically) {
         Text(title.uppercase(), style = Vf.type.overline, color = c.textMuted)
         if (count != null) {
             Spacer(Modifier.width(VfSpace.s))
@@ -322,9 +327,11 @@ fun SectionHeader(
         }
         if (caption != null) {
             Spacer(Modifier.width(VfSpace.s))
-            Text(caption, style = Vf.type.caption, color = c.textFaint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            // The caption takes all the free width (a second weighted spacer used to halve it and clip short captions).
+            Text(caption, style = Vf.type.caption, color = c.textFaint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        } else {
+            Spacer(Modifier.weight(1f))
         }
-        Spacer(Modifier.weight(1f))
         Row(horizontalArrangement = Arrangement.spacedBy(VfSpace.xs), verticalAlignment = Alignment.CenterVertically, content = action)
     }
 }
@@ -338,7 +345,9 @@ fun VfCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     VfSurface(modifier.fillMaxWidth(), raised = raised) {
-        Column(Modifier.fillMaxWidth().padding(padding), content = content)
+        androidx.compose.runtime.CompositionLocalProvider(LocalInVfCard provides true) {
+            Column(Modifier.fillMaxWidth().padding(padding), content = content)
+        }
     }
 }
 

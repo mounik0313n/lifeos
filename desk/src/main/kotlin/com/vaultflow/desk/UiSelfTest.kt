@@ -40,6 +40,11 @@ import com.vaultflow.shared.ui.PhoneNav
 import com.vaultflow.shared.ui.SKILLS_DESTINATION_ID
 import com.vaultflow.shared.ui.lifeDestination
 import com.vaultflow.shared.ui.skillsDestination
+import com.vaultflow.desk.mcp.DESK_MCP_ID
+import com.vaultflow.shared.ui.onboarding.DeviceFactUi
+import com.vaultflow.shared.ui.onboarding.OnboardingScreen
+import com.vaultflow.shared.ui.onboarding.OnboardingStep
+import com.vaultflow.shared.ui.onboarding.OnboardingUiState
 import com.vaultflow.shared.ui.kit.EmptyArt
 import com.vaultflow.shared.ui.kit.NavItem
 import com.vaultflow.shared.ui.theme.VfIcons
@@ -110,6 +115,8 @@ internal object UiSelfTest {
         val guide: Boolean = false,
         val fontScale: Float = 1f,
         val banners: Boolean = false,
+        /** Desk only: render the full-screen setup at this step (synthetic answers, no controller). */
+        val onboarding: OnboardingStep? = null,
     )
 
     private val shots = listOf(
@@ -131,6 +138,14 @@ internal object UiSelfTest {
         Shot("my-health", VaultFlowTab.NOW, extraId = HEALTH_DESTINATION_ID), // Health profile + companion
         Shot("life-hub", VaultFlowTab.NOW, extraId = DESK_HUB_LIFE_ID), // short sidebar: Life hub
         Shot("more-hub", VaultFlowTab.NOW, extraId = DESK_HUB_MORE_ID), // short sidebar: More hub
+        Shot("life", VaultFlowTab.NOW, extraId = DESK_LIFE_ID), // Life hub → Life (areas + coach; no DB here = its empty state)
+        Shot("skills", VaultFlowTab.NOW, extraId = SKILLS_DESTINATION_ID), // Life hub → Skills (no DB here)
+        Shot("mcp", VaultFlowTab.NOW, extraId = DESK_MCP_ID), // More hub → Local MCP
+        Shot("onboarding-about", VaultFlowTab.NOW, onboarding = OnboardingStep.ABOUT),
+        Shot("onboarding-day", VaultFlowTab.NOW, onboarding = OnboardingStep.DAY),
+        Shot("onboarding-goals", VaultFlowTab.NOW, onboarding = OnboardingStep.GOALS),
+        Shot("onboarding-health", VaultFlowTab.NOW, onboarding = OnboardingStep.HEALTH),
+        Shot("onboarding-device", VaultFlowTab.NOW, onboarding = OnboardingStep.DEVICE),
         Shot("commandbar", VaultFlowTab.NOW, commandBar = true),
     )
 
@@ -140,6 +155,9 @@ internal object UiSelfTest {
         val onlyIdx = args.indexOf("--only")
         val only = if (onlyIdx >= 0 && onlyIdx + 1 < args.size) args[onlyIdx + 1] else null
         var failures = 0
+        val deskScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob())
+        val mcpDir = java.nio.file.Files.createTempDirectory("vf-ui-mcp").toFile().also { it.deleteOnExit() }
+        val deskExtras = previewExtras(deskScope, mcpDir)
         for (shot in shots.filter { only == null || it.name == only }) {
             for (mode in listOf(ThemeMode.LIGHT, ThemeMode.DARK)) {
                 val label = "${shot.name}-${mode.name.lowercase()}"
@@ -151,13 +169,15 @@ internal object UiSelfTest {
                                 CommandBarContent("/pl", {}, "Hold the hotkey to talk", busy = false, focusRequester = null, onPick = {}, onSubmit = {})
                             }
                         }
+                    } else if (shot.onboarding != null) {
+                        renderPng(WIDTH, HEIGHT) { VfTheme(mode) { OnboardingScreen(SyntheticUi.onboarding(shot.onboarding), null) } }
                     } else renderPng(WIDTH, HEIGHT) {
                         VaultFlowApp(
                             state = state,
                             onIntent = {},
                             themeMode = mode,
                             clockNowMs = { SyntheticUi.NOW_MS },
-                            extraDestinations = previewExtras(),
+                            extraDestinations = deskExtras,
                             initialExtraId = shot.extraId,
                             sidebar = DeskNav.layout, // the live Desk sidebar (7 items + Settings)
                         )
@@ -208,7 +228,7 @@ internal object UiSelfTest {
             val result = runCatching {
                 val state = SyntheticUi.lang(lang, SyntheticUi.state(VaultFlowTab.NOW))
                 renderPng(WIDTH, HEIGHT) {
-                    VaultFlowApp(state = state, onIntent = {}, themeMode = ThemeMode.DARK, clockNowMs = { SyntheticUi.NOW_MS }, extraDestinations = previewExtras(), sidebar = DeskNav.layout)
+                    VaultFlowApp(state = state, onIntent = {}, themeMode = ThemeMode.DARK, clockNowMs = { SyntheticUi.NOW_MS }, extraDestinations = deskExtras, sidebar = DeskNav.layout)
                 }
             }
             val png = result.getOrNull()
@@ -223,14 +243,15 @@ internal object UiSelfTest {
             if (png != null && out != null) File(out, "$lang-dark.png").writeBytes(png)
             println("UI_SELFTEST $lang=${if (ok) "PASS" else "FAIL"}")
         }
+        deskScope.cancel()
         println("DESK_SELFTEST_UI=${if (failures == 0) "PASS" else "FAIL"} failures=$failures" + (out?.let { " out=${it.absolutePath}" } ?: ""))
         return if (failures == 0) 0 else 1
     }
 
     /** Desk extras with synthetic content (the live app wires the real controller in [DeskApp]). */
-    private fun previewExtras(): List<ExtraDestination> = previewScreens().let { it + DeskNav.hubs(it.map { d -> d.nav.id }.toSet() + DeskNav.alwaysPresent) }
+    private fun previewExtras(scope: kotlinx.coroutines.CoroutineScope, mcpDir: File): List<ExtraDestination> = previewScreens(scope, mcpDir).let { it + DeskNav.hubs(it.map { d -> d.nav.id }.toSet() + DeskNav.alwaysPresent) }
 
-    private fun previewScreens(): List<ExtraDestination> = listOf(
+    private fun previewScreens(scope: kotlinx.coroutines.CoroutineScope, mcpDir: File): List<ExtraDestination> = listOf(
         workDestination { WorkScreen(SyntheticWork.state(SyntheticUi.NOW_MS), SyntheticUi.NOW_MS, onMute = {}, onUnmute = {}, onReload = {}) },
         scriptsDestination {
             ScriptsScreen(
@@ -245,6 +266,10 @@ internal object UiSelfTest {
         syncDestination { SyncScreen(syntheticSync(), SyntheticUi.NOW_MS, SyncActions()) },
         LifeUiPreview.destination(LifeUiPreview.DESK_DASH_ID, "Desk"),
         healthPreview(),
+        // No DB in the self-test: Life / Skills render their loading or empty states, as on a fresh profile.
+        lifeDestination(DESK_LIFE_ID, "Desk") { null },
+        skillsDestination(com.vaultflow.shared.ui.SkillsController(scope, { kotlinx.coroutines.awaitCancellation() }, { SyntheticUi.NOW_MS })),
+        com.vaultflow.desk.mcp.mcpDestination { com.vaultflow.desk.mcp.McpPanel(mcpDir) },
     )
 
     private val healthState by lazy { SyntheticHealth.state(SyntheticUi.NOW_MS) }
@@ -575,6 +600,21 @@ internal object SyntheticUi {
             undoSagaId = "saga-synthetic",
         )
     }
+
+    /** The Desk 3-minute setup at [step], with synthetic answers (all five steps, so the step dots show). */
+    fun onboarding(step: OnboardingStep): OnboardingUiState = OnboardingUiState(
+        loaded = true,
+        visible = true,
+        steps = OnboardingStep.entries.toList(),
+        step = step,
+        draft = com.vaultflow.shared.onboarding.OnboardingAnswers(displayName = "Asha"),
+        goalInput = if (step == OnboardingStep.GOALS) "Read 12 books" else "",
+        facts = listOf(
+            DeviceFactUi("Local AI model", "qwen3-8b-q4 · verified", ok = true),
+            DeviceFactUi("Command bar", "Ctrl Shift Space", ok = true),
+            DeviceFactUi("Sync", "not paired yet", ok = false),
+        ),
+    )
 
     /** Three shell banners: an info card, a warning and a danger card (phone shows only the danger one + "+2 more"). */
     fun withBanners(s: VaultFlowUiState): VaultFlowUiState = s.copy(

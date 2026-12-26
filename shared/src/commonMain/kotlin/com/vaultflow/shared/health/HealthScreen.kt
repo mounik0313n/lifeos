@@ -158,7 +158,8 @@ private fun BmiGauge(bmi: BmiResult) {
     val hi = 35.0
     Canvas(Modifier.fillMaxWidth().height(14.dp)) {
         fun x(b: Double) = (((b - lo) / (hi - lo)).coerceIn(0.0, 1.0) * size.width).toFloat()
-        val bands = listOf(lo to bmi.healthyMin to c.accent, bmi.healthyMin to bmi.healthyMax to c.success, bmi.healthyMax to bmi.overweightMax to c.warning, bmi.overweightMax to hi to c.danger)
+        // Solid theme: healthy = accent, under = grey; only the ranges above healthy use status colours.
+        val bands = listOf(lo to bmi.healthyMin to c.borderStrong, bmi.healthyMin to bmi.healthyMax to c.accent, bmi.healthyMax to bmi.overweightMax to c.warning, bmi.overweightMax to hi to c.danger)
         for ((range, color) in bands) {
             drawRoundRect(color.copy(alpha = 0.55f), Offset(x(range.first), size.height * 0.3f), Size(x(range.second) - x(range.first), size.height * 0.4f), CornerRadius(4f, 4f))
         }

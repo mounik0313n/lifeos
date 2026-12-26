@@ -217,14 +217,22 @@ fun VfChip(
     val c = Vf.colors
     val t = c.tone(tone)
     val shape = VfRadius.pill
+    // A selected NEUTRAL chip (choice / toggle chips) uses the accent-soft "selected" surface, not a bright grey pill.
+    val softSelected = selected && tone == Tone.NEUTRAL
     val bg = when {
+        softSelected -> c.accentSoft
         selected -> t.fg
         outlined -> Color.Transparent
         else -> t.bg
     }
-    val fg = if (selected) (if (tone == Tone.NEUTRAL) c.bg else c.onAccent) else t.fg
+    val fg = when {
+        softSelected -> c.accent
+        selected -> c.onAccent
+        else -> t.fg
+    }
     var m = modifier.clip(shape).background(bg)
-    if (outlined && !selected) m = m.border(VfSize.hairline, c.borderStrong, shape)
+    if (softSelected) m = m.border(VfSize.hairline, c.accentFaint, shape)
+    else if (outlined && !selected) m = m.border(VfSize.hairline, c.borderStrong, shape)
     if (onClick != null) m = m.vfFocusRing(shape).clickable(role = Role.Button, onClick = onClick)
     Row(
         m.heightIn(min = 22.dp).padding(horizontal = VfSpace.s, vertical = VfSpace.xxs),

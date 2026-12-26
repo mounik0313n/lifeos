@@ -51,7 +51,7 @@ fun PatternsSection(model: PatternsUi?, actions: PatternActions, message: String
                 }
                 ins.suggestedAction?.let { a ->
                     Gap(VfSpace.xs)
-                    VfButton(a.label, { actions.accept(ins.id) }, kind = ButtonKind.PRIMARY, compact = true)
+                    VfButton(a.label, { actions.accept(ins.id) }, kind = ButtonKind.AI, compact = true) // soft: up to 3 per card, so none is a solid primary
                 }
             }
         }

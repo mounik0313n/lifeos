@@ -163,7 +163,7 @@ internal fun <T> splitGuideButtons(buttons: List<T>, compact: Boolean, maxSecond
 private fun OverloadCard(o: OverloadReport, g: GuideUiState, onIntent: (VaultFlowIntent) -> Unit) {
     val c = Vf.colors
     VfCard {
-        Text(o.headline.uppercase(), style = Vf.type.overline, color = c.danger)
+        Text(o.headline.uppercase(), style = Vf.type.overline, color = c.warning)
         Text(o.summary, style = Vf.type.bodyStrong, color = c.text)
         for (iss in o.issues) Text("• " + iss.text, style = Vf.type.caption, color = c.textMuted)
         o.fixText?.let { Text("Proposed fix: $it", style = Vf.type.body, color = c.text, modifier = Modifier.padding(top = VfSpace.xs)) }
@@ -192,8 +192,8 @@ private fun CloseDayCard(cd: GuideService.CloseDay, tomorrowDay: String, onInten
                 VfChip(tr(S.G_TOMORROW), onClick = { onIntent(GuideIntent.Leftover(t.id, LeftoverChoice.TOMORROW)) })
                 VfChip(tr(S.G_PICK_DAY), selected = picking == t.id, onClick = { picking = if (picking == t.id) null else t.id })
                 VfChip(tr(S.G_SOMEDAY), onClick = { onIntent(GuideIntent.Leftover(t.id, LeftoverChoice.SOMEDAY)) })
-                VfChip(tr(S.G_DONE), tone = Tone.SUCCESS, onClick = { onIntent(GuideIntent.Leftover(t.id, LeftoverChoice.DONE)) })
-                VfChip(tr(S.G_DROP), tone = Tone.DANGER, onClick = { onIntent(GuideIntent.Leftover(t.id, LeftoverChoice.DROP)) })
+                VfChip(tr(S.G_DONE), tone = Tone.ACCENT, onClick = { onIntent(GuideIntent.Leftover(t.id, LeftoverChoice.DONE)) })
+                VfChip(tr(S.G_DROP), outlined = true, onClick = { onIntent(GuideIntent.Leftover(t.id, LeftoverChoice.DROP)) })
             }
             if (picking == t.id) {
                 val base = runCatching { LocalDate.parse(tomorrowDay) }.getOrNull()
