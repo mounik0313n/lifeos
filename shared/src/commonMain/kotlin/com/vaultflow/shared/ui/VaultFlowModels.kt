@@ -14,6 +14,7 @@ enum class VaultFlowTab {
     VAULT, // Slice 9a
     NIGHT, // Slice 9b
     HEALTH, // H2 Guardian / Repair (shown only where Guardian runs)
+    TODAY, // Calm Now (2026-12-26): "More for today" (everything that left Now)
 }
 
 data class ItemUiModel(

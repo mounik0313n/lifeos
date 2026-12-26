@@ -56,71 +56,92 @@ import com.vaultflow.shared.ui.i18n.LocalUiLang
 import com.vaultflow.shared.ui.i18n.S
 import com.vaultflow.shared.ui.i18n.tr
 
-/** Max "Up next" rows on Now; the rest stays one tap away in Inbox. */
-internal const val NOW_NEXT_MAX = 5
-
 /**
- * Now (minimal, Desk + phone): hero "next action", a compact Today strip, up to [NOW_NEXT_MAX] next items,
- * and the Morning briefing as a collapsed card. One column; secondary detail sits behind disclosure.
+ * Calm Now (Desk + phone; owner 2026-12-26: "one next action, a short day strip, capture; the rest moves to More"):
+ * at most one banner, ONE primary card (the guide's action, else the hero task), the day strip (≤ [NOW_STRIP_MAX]
+ * pills) and one quiet "More for today · N" row that opens [TodayTab]. What goes where is [NowLayout.of].
  */
 @Composable
 internal fun NowTab(state: VaultFlowUiState, onIntent: (VaultFlowIntent) -> Unit) {
-    val open = state.nowItems.filter { it.status != "done" }
-    // GUIDE (docs/plans/guide-agentic.md): when the guide has a primary action it replaces the old hero card.
-    val guideOn = state.guide.primary != null
-    val hero = if (guideOn) null else open.firstOrNull()
-    // nowItems is already ranked and capped by the runtime; nowMoreCount is what stayed in Inbox.
-    val rest = open.filter { it.id != hero?.id }
-    val shown = rest.take(NOW_NEXT_MAX)
-    val more = state.nowMoreCount + (rest.size - shown.size)
+    val layout = NowLayout.of(state)
+    LazyColumn(
+        Modifier.readableWidth().fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(VfSpace.m),
+        contentPadding = PaddingValues(bottom = VfSpace.huge),
+    ) {
+        when (layout.banner) {
+            NowBanner.GOALS_DANGER -> state.goals.message?.let { msg ->
+                item(key = "msg") {
+                    com.vaultflow.shared.ui.kit.Banner(msg, tone = Tone.DANGER) {
+                        VfButton(tr(S.C_OK), { onIntent(GoalsIntent.DismissGoalsMessage) }, kind = ButtonKind.GHOST, compact = true)
+                    }
+                }
+            }
+            NowBanner.GUIDE_MESSAGE -> item(key = "guide-msg") { com.vaultflow.shared.guide.GuideMessageBanner(state.guide, onIntent) }
+            null -> Unit
+        }
+        when (layout.primary) {
+            NowPrimary.GUIDE -> item(key = "guide") { com.vaultflow.shared.guide.GuidePrimaryCard(state.guide, onIntent) }
+            NowPrimary.HERO -> layout.hero?.let { hero ->
+                item(key = "hero") { HeroCard(hero, state.goals.projects, state.nowItems.count { it.status == "done" }, state.nowItems.size, onIntent) }
+            }
+            NowPrimary.NONE -> item(key = "empty") { EmptyState(EmptyArt.CHECK, tr(S.NOW_EMPTY_TITLE), tr(S.NOW_EMPTY_BODY)) }
+        }
+        item(key = "today") { TodayStrip(state.plan, layout.stripMax, onIntent) }
+        if (layout.moreCount > 0) {
+            item(key = "more-today") {
+                VfButton(
+                    tr(S.NOW_MORE_FOR_TODAY, layout.moreCount),
+                    { onIntent(VaultFlowIntent.SelectTab(VaultFlowTab.TODAY)) },
+                    kind = ButtonKind.GHOST,
+                    icon = VfIcons.ChevronRight,
+                    compact = true,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * "More for today" (phone More sheet, Desk More hub, the Now ghost row): everything that left Now: the guide's
+ * alternatives / work-life / overload / close-the-day / routine cards, the Up next list + "N more in Inbox", and the
+ * Morning briefing.
+ */
+@Composable
+internal fun TodayTab(state: VaultFlowUiState, onIntent: (VaultFlowIntent) -> Unit) {
+    val t = NowLayout.of(state).today
     LazyColumn(
         Modifier.readableWidth().fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(VfSpace.s),
         contentPadding = PaddingValues(bottom = VfSpace.huge),
     ) {
-        state.goals.message?.let { msg ->
-            item(key = "msg") {
-                com.vaultflow.shared.ui.kit.Banner(msg, tone = Tone.DANGER) {
-                    VfButton(tr(S.C_OK), { onIntent(GoalsIntent.DismissGoalsMessage) }, kind = ButtonKind.GHOST, compact = true)
-                }
-            }
-        }
-        if (guideOn) {
-            item(key = "guide") { com.vaultflow.shared.guide.GuideSection(state.guide, onIntent) }
-        }
-        if (hero != null) {
-            item(key = "hero") { HeroCard(hero, state.goals.projects, state.nowItems.count { it.status == "done" }, state.nowItems.size, onIntent) }
-        }
-        item(key = "today") { TodayStrip(state.plan, onIntent) }
-        if (shown.isNotEmpty()) {
-            item(key = "up-next") { SectionHeader(tr(S.NOW_UP_NEXT), count = rest.size) }
-            items(shown, key = { it.id }) { item ->
+        item(key = "guide-today") { com.vaultflow.shared.guide.GuideTodaySection(state.guide, onIntent) }
+        if (t.upNext.isNotEmpty()) {
+            item(key = "up-next") { SectionHeader(tr(S.NOW_UP_NEXT), count = t.upNextTotal) }
+            items(t.upNext, key = { it.id }) { item ->
                 Box(Modifier.animateItem(fadeInSpec = VfMotion.base(), placementSpec = VfMotion.listPlacement, fadeOutSpec = VfMotion.fast())) {
                     TaskItemCard(item, state.goals.projects, onIntent)
                 }
             }
         }
-        if (more > 0) {
+        if (t.moreInInbox > 0) {
             item(key = "more") {
-                VfButton(tr(S.NOW_MORE_IN_INBOX, more), { onIntent(VaultFlowIntent.SelectTab(VaultFlowTab.INBOX)) }, kind = ButtonKind.GHOST, icon = VfIcons.Inbox, compact = true)
+                VfButton(tr(S.NOW_MORE_IN_INBOX, t.moreInInbox), { onIntent(VaultFlowIntent.SelectTab(VaultFlowTab.INBOX)) }, kind = ButtonKind.GHOST, icon = VfIcons.Inbox, compact = true)
             }
         }
-        if (hero == null && rest.isEmpty()) {
-            item(key = "empty") { EmptyState(EmptyArt.CHECK, tr(S.NOW_EMPTY_TITLE), tr(S.NOW_EMPTY_BODY)) }
+        t.pack?.let { pack -> item(key = "pack") { MorningPackCard(pack, onIntent, collapsible = true) } } // Slice 9b
+        if (t.count == 0 && t.workLife == null && t.moreInInbox == 0) {
+            item(key = "empty") { EmptyState(EmptyArt.CHECK, tr(S.TODAY_EMPTY_TITLE), tr(S.NOW_EMPTY_BODY)) }
         }
-        state.morningPack?.let { pack -> item(key = "pack") { MorningPackCard(pack, onIntent, collapsible = true) } } // Slice 9b
     }
 }
 
-/** Compact Today strip: the next few blocks as glass pills (time + title); "Plan" opens the timeline. */
+/** Compact Today strip: the next [max] blocks as glass pills (time + title); "Plan" opens the timeline. */
 @Composable
-private fun TodayStrip(plan: PlanUiState, onIntent: (VaultFlowIntent) -> Unit) {
+private fun TodayStrip(plan: PlanUiState, max: Int, onIntent: (VaultFlowIntent) -> Unit) {
     val c = Vf.colors
     val nowMs = LocalVfNowMs.current
-    val rows = (plan.blocks.map { Triple(it.startAt, it.endAt, it) } + plan.fixedEvents.map { Triple(it.startAt, it.endAt, it) })
-        .sortedBy { it.first }
-        .filter { nowMs == null || it.second > nowMs }
-        .take(6)
+    val rows = todayStripRows(plan, nowMs, max)
     Column(Modifier.fillMaxWidth().padding(top = VfSpace.xs)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(tr(S.NOW_TODAY), style = Vf.type.overline, color = c.textMuted)
@@ -174,90 +195,58 @@ private fun HeroCard(item: ItemUiModel, projects: List<ProjectUiModel>, done: In
             .gradientBorder(shape),
     ) {
         val compact = Vf.compact
-        Row(Modifier.fillMaxWidth().padding(if (compact) VfSpace.l else VfSpace.xxl), verticalAlignment = Alignment.Top) {
-            Column(Modifier.weight(1f)) {
-                Text(tr(S.NOW_NEXT_ACTION), style = Vf.type.overline.copy(brush = Vf.gradientH), color = c.accent)
-                Spacer(Modifier.height(VfSpace.m))
-                Text(item.title, style = Vf.type.headline.copy(fontSize = if (compact) 22.sp else 24.sp, lineHeight = if (compact) 28.sp else 30.sp), color = c.text, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                if (item.body.isNotBlank() && item.body != item.title) {
-                    Text(item.body, style = Vf.type.body, color = c.textMuted, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = VfSpace.xs))
-                }
-                // At most two chips: project (or area), priority.
-                Row(Modifier.padding(top = VfSpace.m), horizontalArrangement = Arrangement.spacedBy(VfSpace.xs + VfSpace.xxs)) {
-                    val project = item.projectId?.let { pid -> projects.firstOrNull { it.id == pid }?.title }
-                    if (project != null) VfChip(project, icon = VfIcons.Target, tone = Tone.ACCENT) else item.area?.let { VfChip(it, tone = Tone.INFO) }
-                    HumanFormat.priority(item.priority)?.let { VfChip(it, tone = Tone.WARNING, icon = VfIcons.Flag) }
-                }
-                if (compact) HeroStats(item, done, total, compact = true)
-                // One primary action per screen.
-                if (!item.isPending) {
-                    VfButton(
-                        tr(S.NOW_MARK_DONE),
-                        { onIntent(GoalsIntent.SetTaskDone(item.id, true)) },
-                        kind = ButtonKind.PRIMARY,
-                        icon = VfIcons.Check,
-                        touch = compact,
-                        modifier = Modifier.padding(top = if (compact) VfSpace.l else VfSpace.xl).then(if (compact) Modifier.fillMaxWidth() else Modifier),
-                    )
-                }
+        Column(Modifier.fillMaxWidth().padding(if (compact) VfSpace.l else VfSpace.xxl)) {
+            Text(tr(S.NOW_NEXT_ACTION), style = Vf.type.overline.copy(brush = Vf.gradientH), color = c.accent)
+            Spacer(Modifier.height(VfSpace.m))
+            Text(item.title, style = Vf.type.headline.copy(fontSize = if (compact) 22.sp else 24.sp, lineHeight = if (compact) 28.sp else 30.sp), color = c.text, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            if (item.body.isNotBlank() && item.body != item.title) {
+                Text(item.body, style = Vf.type.body, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = VfSpace.xs))
             }
-            if (!compact) {
-                Spacer(Modifier.width(VfSpace.xxl))
-                HeroStats(item, done, total, compact = false)
+            // At most two chips: project (or area), priority.
+            Row(Modifier.padding(top = VfSpace.m), horizontalArrangement = Arrangement.spacedBy(VfSpace.xs + VfSpace.xxs)) {
+                val project = item.projectId?.let { pid -> projects.firstOrNull { it.id == pid }?.title }
+                if (project != null) VfChip(project, icon = VfIcons.Target, tone = Tone.ACCENT) else item.area?.let { VfChip(it, tone = Tone.INFO) }
+                HumanFormat.priority(item.priority)?.let { VfChip(it, tone = Tone.WARNING, icon = VfIcons.Flag) }
+            }
+            HeroStats(item, done, total)
+            // One primary action per screen.
+            if (!item.isPending) {
+                VfButton(
+                    tr(S.NOW_MARK_DONE),
+                    { onIntent(GoalsIntent.SetTaskDone(item.id, true)) },
+                    kind = ButtonKind.PRIMARY,
+                    icon = VfIcons.Check,
+                    touch = compact,
+                    modifier = Modifier.padding(top = if (compact) VfSpace.l else VfSpace.xl).then(if (compact) Modifier.fillMaxWidth() else Modifier),
+                )
             }
         }
     }
 }
 
-/** Countdown + day ring. Desk: right column; phone: one row under the title. */
+/** One quiet row under the title: due countdown (or estimate) on the left, "2/6 done" on the right. No ring. */
 @Composable
-private fun HeroStats(item: ItemUiModel, done: Int, total: Int, compact: Boolean) {
+private fun HeroStats(item: ItemUiModel, done: Int, total: Int) {
     val c = Vf.colors
     val nowMs = LocalVfNowMs.current
-    val big = Vf.type.time.copy(fontSize = if (compact) 28.sp else 34.sp, lineHeight = if (compact) 34.sp else 40.sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.04).em)
-    val countdownCol: @Composable () -> Unit = {
-        Column(horizontalAlignment = if (compact) Alignment.Start else Alignment.End) {
-                val due = item.dueAt
-                if (due != null && nowMs != null) {
-                    val overdue = HumanFormat.isOverdue(due, nowMs)
-                    Text(if (overdue) tr(S.NOW_OVERDUE_BY) else tr(S.NOW_DUE_IN), style = Vf.type.overline, color = if (overdue) c.danger else c.textFaint)
-                    Text(countdown(kotlin.math.abs(due - nowMs)), style = big, color = if (overdue) c.danger else c.text)
-                    Text(HumanFormat.friendly(due, nowMs, LocalUiLang.current), style = Vf.type.caption, color = c.textMuted)
-                } else {
-                    item.estimateMin?.let {
-                        Text(tr(S.NOW_ESTIMATE), style = Vf.type.overline, color = c.textFaint)
-                        Text("${it}m", style = big, color = c.text)
-                    }
+    Row(Modifier.fillMaxWidth().padding(top = VfSpace.m), verticalAlignment = Alignment.CenterVertically) {
+        val due = item.dueAt
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            if (due != null && nowMs != null) {
+                val overdue = HumanFormat.isOverdue(due, nowMs)
+                Text(if (overdue) tr(S.NOW_OVERDUE_BY) else tr(S.NOW_DUE_IN), style = Vf.type.overline, color = if (overdue) c.danger else c.textFaint)
+                Spacer(Modifier.width(VfSpace.s))
+                Text(countdown(kotlin.math.abs(due - nowMs)), style = Vf.type.time, color = if (overdue) c.danger else c.text)
+                Text(" · " + HumanFormat.friendly(due, nowMs, LocalUiLang.current), style = Vf.type.caption, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            } else {
+                item.estimateMin?.let {
+                    Text(tr(S.NOW_ESTIMATE), style = Vf.type.overline, color = c.textFaint)
+                    Spacer(Modifier.width(VfSpace.s))
+                    Text("${it}m", style = Vf.type.time, color = c.text)
                 }
+            }
         }
-    }
-    val ringRow: @Composable () -> Unit = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(tr(S.NOW_TODAY), style = Vf.type.overline, color = c.textFaint)
-                        Text(tr(S.NOW_DONE_COUNT, done, total), style = Vf.type.time, color = c.textMuted)
-                    }
-                    Spacer(Modifier.width(VfSpace.s + VfSpace.xxs))
-                    com.vaultflow.shared.ui.kit.ProgressRing(
-                        if (total == 0) 0f else done.toFloat() / total,
-                        size = VfSize.ring,
-                        stroke = 3.dp,
-                        label = if (total == 0) "0%" else "${done * 100 / total}%",
-                        description = "$done of $total done today",
-                    )
-                }
-    }
-    if (compact) {
-        Row(Modifier.fillMaxWidth().padding(top = VfSpace.l), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) { countdownCol() }
-            ringRow()
-        }
-    } else {
-        Column(horizontalAlignment = Alignment.End) {
-            countdownCol()
-            Spacer(Modifier.height(VfSpace.l))
-            ringRow()
-        }
+        if (total > 0) Text(tr(S.NOW_DONE_COUNT, done, total), style = Vf.type.time, color = c.textMuted)
     }
 }
 
@@ -288,4 +277,3 @@ internal fun blockStatusLabel(b: PlanBlockUiModel): String? = when (b.status) {
     else -> if (b.kind == "habit") "habit" else null
 }
 
-/** Up-next rows on Now (hero not counted); the rest is reachable from Inbox. */

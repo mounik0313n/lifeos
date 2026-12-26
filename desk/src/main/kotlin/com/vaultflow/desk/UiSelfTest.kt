@@ -11,6 +11,15 @@ import com.vaultflow.shared.brain.llm.ModelStatus
 import com.vaultflow.shared.brain.llm.ServerStatus
 import com.vaultflow.shared.jobs.JobStatus
 import com.vaultflow.shared.model.CapSource
+import com.vaultflow.shared.guide.GuideAction
+import com.vaultflow.shared.guide.GuideButton
+import com.vaultflow.shared.guide.GuideKind
+import com.vaultflow.shared.guide.GuideService
+import com.vaultflow.shared.guide.GuideTask
+import com.vaultflow.shared.guide.GuideUiState
+import com.vaultflow.shared.guide.OverloadIssue
+import com.vaultflow.shared.guide.OverloadReport
+import com.vaultflow.shared.guide.WorkLifeScoreView
 import com.vaultflow.shared.night.NightRunView
 import com.vaultflow.shared.night.NightStepView
 import com.vaultflow.shared.night.PackEntry
@@ -76,10 +85,13 @@ internal object UiSelfTest {
     const val CMD_H = 400
     private const val MIN_COLOURS = 24
 
-    data class Shot(val name: String, val tab: VaultFlowTab, val extraId: String? = null, val commandBar: Boolean = false)
+    /** [guide] = Now with a synthetic GUIDE state (primary + alternatives + overload + close day + cards + message). */
+    data class Shot(val name: String, val tab: VaultFlowTab, val extraId: String? = null, val commandBar: Boolean = false, val guide: Boolean = false)
 
     private val shots = listOf(
         Shot("now", VaultFlowTab.NOW),
+        Shot("now-guide", VaultFlowTab.NOW, guide = true), // calm Now: one guide card, strip, "More for today"
+        Shot("today", VaultFlowTab.TODAY, guide = true), // everything that left Now
         Shot("plan", VaultFlowTab.PLAN),
         Shot("inbox", VaultFlowTab.INBOX),
         Shot("ask", VaultFlowTab.ASK),
@@ -108,7 +120,7 @@ internal object UiSelfTest {
             for (mode in listOf(ThemeMode.LIGHT, ThemeMode.DARK)) {
                 val label = "${shot.name}-${mode.name.lowercase()}"
                 val result = runCatching {
-                    val state = SyntheticUi.state(shot.tab)
+                    val state = SyntheticUi.state(shot.tab, guide = shot.guide)
                     if (shot.commandBar) {
                         renderPng(CMD_W, CMD_H) {
                             VfTheme(mode) {
@@ -143,7 +155,7 @@ internal object UiSelfTest {
                 if (mode == ThemeMode.LIGHT && shot.name !in PHONE_LIGHT) continue
                 val label = "${shot.name}-${mode.name.lowercase()}"
                 val result = runCatching {
-                    val base = SyntheticUi.state(shot.tab)
+                    val base = SyntheticUi.state(shot.tab, guide = shot.guide)
                     val state = SyntheticUi.lang(shot.name, base.copy(guardian = base.guardian.copy(available = false)))
                     renderPng(PHONE_W * PHONE_SCALE, PHONE_H * PHONE_SCALE, PHONE_SCALE.toFloat()) {
                         VaultFlowApp(
@@ -235,6 +247,8 @@ internal object UiSelfTest {
     private val PHONE_LIGHT = setOf("now", "plan")
     private val phoneShots = listOf(
         Shot("now", VaultFlowTab.NOW),
+        Shot("now-guide", VaultFlowTab.NOW, guide = true),
+        Shot("today", VaultFlowTab.TODAY, guide = true),
         Shot("plan", VaultFlowTab.PLAN),
         Shot("inbox", VaultFlowTab.INBOX),
         Shot("ask", VaultFlowTab.ASK),
@@ -472,6 +486,33 @@ internal object SyntheticUi {
             language = code, // UI chrome in the same language (docs/plans/ui-language.md)
         )
     }
+
+    /** Synthetic GUIDE state: primary + 2 alternatives, work-life, overload, close day, a routine card, a message with Undo. */
+    private val guideState by lazy {
+        fun act(key: String, kind: GuideKind, label: String, why: String, vararg b: GuideButton) =
+            GuideAction(key, kind, label, why, 50, itemId = key.substringAfter(':'), buttons = b.toList())
+        GuideUiState(
+            primary = act("task:i1", GuideKind.TASK, "Finish sync tests", "Due today at 5 PM · 45 min fits before your call", GuideButton.START, GuideButton.DONE, GuideButton.SNOOZE, GuideButton.MOVE_TOMORROW),
+            alternatives = listOf(
+                act("task:i2", GuideKind.TASK, "Draft beta launch email", "Small, 20 min", GuideButton.START),
+                act("break", GuideKind.BREAK, "Take a 10-minute walk", "90 min at the desk", GuideButton.BREAK),
+            ),
+            overload = OverloadReport(plannedMin = 540, freeMin = 380, issues = listOf(OverloadIssue("over", "2h 40m more planned than free")), moveToTomorrow = emptyList()),
+            closeDay = GuideService.CloseDay(
+                leftovers = listOf(GuideTask("i3", "Call the plumber", null), GuideTask("i4", "Pay electricity bill", null)),
+                tomorrowTop = listOf(GuideTask("i2", "Draft beta launch email", null)),
+                pinned = emptySet(),
+                doneToday = 3,
+            ),
+            tomorrowDay = "2026-12-26",
+            cards = listOf(GuideService.RoutineCardRow("rc1", "midday", "Midday check", "Two of five done. Lunch away from the screen?")),
+            workLife = WorkLifeScoreView("2026-12-25", 72, emptyList(), emptyList()),
+            message = "Moved \"Call the plumber\" to tomorrow",
+            undoSagaId = "saga-synthetic",
+        )
+    }
+
+    fun state(tab: VaultFlowTab, guide: Boolean = false): VaultFlowUiState = state(tab).let { if (guide) it.copy(guide = guideState) else it }
 
     fun state(tab: VaultFlowTab): VaultFlowUiState = VaultFlowUiState(
         appLabel = "DESK",

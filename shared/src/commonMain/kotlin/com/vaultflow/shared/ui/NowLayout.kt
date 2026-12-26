@@ -1,0 +1,102 @@
+package com.vaultflow.shared.ui
+
+import com.vaultflow.shared.guide.GuideAction
+import com.vaultflow.shared.guide.GuideService
+import com.vaultflow.shared.guide.OverloadReport
+import com.vaultflow.shared.guide.WorkLifeScoreView
+
+/** Max "Up next" rows on the Today page; the rest stays one tap away in Inbox. */
+internal const val NOW_NEXT_MAX = 5
+
+/** Max pills in the Now day strip. */
+internal const val NOW_STRIP_MAX = 4
+
+/** The single banner Now may show: danger first, else the guide message (with Undo). */
+enum class NowBanner { GOALS_DANGER, GUIDE_MESSAGE }
+
+/** The single primary card on Now. */
+enum class NowPrimary { GUIDE, HERO, NONE }
+
+/** Everything that left Now for the Today page ("More for today"). */
+data class TodayContent(
+    val alternatives: List<GuideAction>,
+    val workLife: WorkLifeScoreView?,
+    val overload: OverloadReport?,
+    val closeDay: GuideService.CloseDay?,
+    val cards: List<GuideService.RoutineCardRow>,
+    /** Up-next rows shown (at most [NOW_NEXT_MAX]) and the size of the full list they come from. */
+    val upNext: List<ItemUiModel>,
+    val upNextTotal: Int,
+    /** "+N more in Inbox". */
+    val moreInInbox: Int,
+    val pack: MorningPackUiModel?,
+) {
+    /** N in "More for today · N": alternatives + overload/close-day/guide cards + up-next rows + the morning pack. */
+    val count: Int get() = alternatives.size + (if (overload != null) 1 else 0) + (if (closeDay != null) 1 else 0) +
+        cards.size + upNext.size + (if (pack != null) 1 else 0)
+}
+
+/**
+ * Calm Now (owner, 2026-12-26: "Now shows one next action, a short day strip, capture; the rest moves to More").
+ * A pure "what goes where" split of [VaultFlowUiState]: Now keeps at most one banner, one primary card, the strip
+ * (≤ [NOW_STRIP_MAX] pills) and one ghost row; everything else is [today].
+ */
+data class NowLayout(
+    val banner: NowBanner?,
+    val primary: NowPrimary,
+    /** The hero item when [primary] is [NowPrimary.HERO]. */
+    val hero: ItemUiModel?,
+    val stripMax: Int,
+    val today: TodayContent,
+) {
+    /** The "More for today · N" ghost row; hidden when 0. */
+    val moreCount: Int get() = today.count
+
+    /** Nothing to do right now: no primary card. */
+    val empty: Boolean get() = primary == NowPrimary.NONE
+
+    companion object {
+        fun of(state: VaultFlowUiState): NowLayout {
+            val g = state.guide
+            val open = state.nowItems.filter { it.status != "done" }
+            val guideOn = g.primary != null
+            val hero = if (guideOn) null else open.firstOrNull()
+            // nowItems is already ranked and capped by the runtime; nowMoreCount is what stayed in Inbox.
+            val rest = open.filter { it.id != hero?.id }
+            val shown = rest.take(NOW_NEXT_MAX)
+            val banner = when {
+                state.goals.message != null -> NowBanner.GOALS_DANGER
+                g.message != null -> NowBanner.GUIDE_MESSAGE
+                else -> null
+            }
+            return NowLayout(
+                banner = banner,
+                primary = when {
+                    guideOn -> NowPrimary.GUIDE
+                    hero != null -> NowPrimary.HERO
+                    else -> NowPrimary.NONE
+                },
+                hero = hero,
+                stripMax = NOW_STRIP_MAX,
+                today = TodayContent(
+                    alternatives = if (guideOn) g.alternatives else emptyList(),
+                    workLife = g.workLife,
+                    overload = g.overload,
+                    closeDay = g.closeDay,
+                    cards = g.cards,
+                    upNext = shown,
+                    upNextTotal = rest.size,
+                    moreInInbox = state.nowMoreCount + (rest.size - shown.size),
+                    pack = state.morningPack,
+                ),
+            )
+        }
+    }
+}
+
+/** The Now strip's pills: blocks + fixed events not yet over at [nowMs], by start time, at most [max]. */
+internal fun todayStripRows(plan: PlanUiState, nowMs: Long?, max: Int = NOW_STRIP_MAX): List<Triple<Long, Long, Any>> =
+    (plan.blocks.map { Triple<Long, Long, Any>(it.startAt, it.endAt, it) } + plan.fixedEvents.map { Triple<Long, Long, Any>(it.startAt, it.endAt, it) })
+        .sortedBy { it.first }
+        .filter { nowMs == null || it.second > nowMs }
+        .take(max)

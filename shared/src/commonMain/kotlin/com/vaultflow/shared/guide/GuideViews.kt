@@ -38,49 +38,62 @@ import kotlinx.datetime.LocalDate
 import kotlinx.datetime.plus
 
 /**
- * Now-tab GUIDE section (replaces the old "NEXT ACTION" hero; note for the UI owner in docs/plans/guide-agentic.md):
- * the primary action + why + one-tap buttons, up to 2 alternatives, "I'm stuck", the overload card, the Close-the-day
- * card, routine cards, the work-life line and the routine toggles. Pure rendering of [GuideUiState] → [GuideIntent]s.
+ * GUIDE on the calm Now (owner, 2026-12-26): Now shows at most one banner ([GuideMessageBanner]) and ONE primary card
+ * ([GuidePrimaryCard]: action + why + one-tap buttons + "I'm stuck"). Everything else (alternatives, the work-life
+ * line, the overload card, the Close-the-day card, routine cards and toggles) is [GuideTodaySection] on the Today page.
+ * Pure rendering of [GuideUiState] → [GuideIntent]s; no logic change.
  */
 @Composable
-internal fun GuideSection(g: GuideUiState, onIntent: (VaultFlowIntent) -> Unit) {
+internal fun GuideMessageBanner(g: GuideUiState, onIntent: (VaultFlowIntent) -> Unit) {
+    val msg = g.message ?: return
+    Banner(msg, tone = Tone.INFO) {
+        if (g.undoSagaId != null) VfButton(tr(S.C_UNDO), { onIntent(GuideIntent.Undo) }, kind = ButtonKind.GHOST, compact = true, icon = VfIcons.Undo)
+        VfButton(tr(S.C_OK), { onIntent(GuideIntent.DismissMessage) }, kind = ButtonKind.GHOST, compact = true)
+    }
+}
+
+@Composable
+internal fun GuidePrimaryCard(g: GuideUiState, onIntent: (VaultFlowIntent) -> Unit) {
     val c = Vf.colors
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(VfSpace.s)) {
-        g.message?.let { msg ->
-            Banner(msg, tone = Tone.INFO) {
-                if (g.undoSagaId != null) VfButton(tr(S.C_UNDO), { onIntent(GuideIntent.Undo) }, kind = ButtonKind.GHOST, compact = true, icon = VfIcons.Undo)
-                VfButton(tr(S.C_OK), { onIntent(GuideIntent.DismissMessage) }, kind = ButtonKind.GHOST, compact = true)
+    val p = g.primary ?: return
+    VfCard(raised = true) {
+        Text(tr(S.NOW_DO_THIS), style = Vf.type.overline.copy(brush = Vf.gradientH), color = c.accent)
+        Spacer(Modifier.height(VfSpace.s))
+        Text(p.label, style = Vf.type.headline, color = c.text, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        if (p.why.isNotBlank()) Text(p.why, style = Vf.type.body, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = VfSpace.xs))
+        ButtonsRow(p, primary = true, onIntent)
+        VfButton(if (g.stuckOpen) tr(S.G_HIDE_STUCK) else tr(S.G_STUCK), { onIntent(GuideIntent.ToggleStuck) }, kind = ButtonKind.GHOST, compact = true, icon = VfIcons.Sparkle, modifier = Modifier.padding(top = VfSpace.s))
+        if (g.stuckOpen && g.stuck.isNotEmpty()) {
+            Column(Modifier.padding(top = VfSpace.s)) {
+                Text(tr(S.G_NEXT_HOUR), style = Vf.type.overline, color = c.textMuted)
+                g.stuck.forEachIndexed { i, st ->
+                    Text("${i + 1}. ${st.text}" + if (st.minutes > 0) " · ${st.minutes}m" else "", style = Vf.type.body, color = c.text)
+                }
+                val split = p.itemId.takeIf { p.kind == GuideKind.TASK || p.kind == GuideKind.BLOCK }
+                if (split != null) VfButton(tr(S.G_SPLIT), { onIntent(GuideIntent.SplitTask(split)) }, kind = ButtonKind.AI, compact = true, icon = VfIcons.Plus)
             }
         }
-        val p = g.primary ?: return@Column
-        VfCard(raised = true) {
-            Text(tr(S.NOW_DO_THIS), style = Vf.type.overline.copy(brush = Vf.gradientH), color = c.accent)
-            Spacer(Modifier.height(VfSpace.s))
-            Text(p.label, style = Vf.type.headline, color = c.text, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            if (p.why.isNotBlank()) Text(p.why, style = Vf.type.body, color = c.textMuted, modifier = Modifier.padding(top = VfSpace.xs))
-            ButtonsRow(p, primary = true, onIntent)
-            for (a in g.alternatives) {
-                Row(Modifier.fillMaxWidth().padding(top = VfSpace.s), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(tr(S.G_OR) + "  " + a.label, style = Vf.type.bodyStrong, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (a.why.isNotBlank()) Text(a.why, style = Vf.type.caption, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** Today page: the guide's secondary pieces. [alternatives] are only offered while there is a primary action. */
+@Composable
+internal fun GuideTodaySection(g: GuideUiState, onIntent: (VaultFlowIntent) -> Unit) {
+    val c = Vf.colors
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(VfSpace.s)) {
+        val alternatives = if (g.primary != null) g.alternatives else emptyList()
+        if (alternatives.isNotEmpty() || g.workLife != null) {
+            VfCard {
+                for (a in alternatives) {
+                    Row(Modifier.fillMaxWidth().padding(vertical = VfSpace.xxs), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(tr(S.G_OR) + "  " + a.label, style = Vf.type.bodyStrong, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (a.why.isNotBlank()) Text(a.why, style = Vf.type.caption, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        a.buttons.firstOrNull()?.let { b -> VfButton(guideLabel(b), { onIntent(GuideIntent.Act(a, b)) }, kind = ButtonKind.GHOST, compact = true) }
                     }
-                    a.buttons.firstOrNull()?.let { b -> VfButton(guideLabel(b), { onIntent(GuideIntent.Act(a, b)) }, kind = ButtonKind.GHOST, compact = true) }
                 }
-            }
-            Row(Modifier.padding(top = VfSpace.s), horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
-                VfButton(if (g.stuckOpen) tr(S.G_HIDE_STUCK) else tr(S.G_STUCK), { onIntent(GuideIntent.ToggleStuck) }, kind = ButtonKind.GHOST, compact = true, icon = VfIcons.Sparkle)
-                g.workLife?.let { VfChip(it.headline, tone = Tone.INFO, icon = VfIcons.Activity) }
-            }
-            if (g.stuckOpen && g.stuck.isNotEmpty()) {
-                Column(Modifier.padding(top = VfSpace.s)) {
-                    Text(tr(S.G_NEXT_HOUR), style = Vf.type.overline, color = c.textMuted)
-                    g.stuck.forEachIndexed { i, st ->
-                        Text("${i + 1}. ${st.text}" + if (st.minutes > 0) " · ${st.minutes}m" else "", style = Vf.type.body, color = c.text)
-                    }
-                    val split = p.itemId.takeIf { p.kind == GuideKind.TASK || p.kind == GuideKind.BLOCK }
-                    if (split != null) VfButton(tr(S.G_SPLIT), { onIntent(GuideIntent.SplitTask(split)) }, kind = ButtonKind.AI, compact = true, icon = VfIcons.Plus)
-                }
+                g.workLife?.let { VfChip(it.headline, tone = Tone.INFO, icon = VfIcons.Activity, modifier = if (alternatives.isEmpty()) Modifier else Modifier.padding(top = VfSpace.s)) }
             }
         }
         g.overload?.let { o -> OverloadCard(o, g, onIntent) }

@@ -51,6 +51,7 @@ internal object DeskNav {
     )
 
     val more = listOf(
+        Entry(VaultFlowTab.TODAY.name, "More for today", "Other options, up next and the Morning briefing", VfIcons.Sun),
         Entry(VaultFlowTab.HEALTH.name, "System", "Checks, problems and repairs", VfIcons.System),
         Entry(VaultFlowTab.NIGHT.name, "Night", "Overnight prep, Morning Pack and backups", VfIcons.Moon),
         Entry(DESK_CONNECTORS_ID, "Connectors", "Google Takeout and other imports", VfIcons.Database),
@@ -76,7 +77,7 @@ internal object DeskNav {
     /** The two hub pages; [present] = ids this build actually wires (Voice / Export are optional). */
     fun hubs(present: Set<String>): List<ExtraDestination> = listOf(
         hub(DESK_HUB_LIFE_ID, "Life", "Health, money, goals, skills and work", VfIcons.Sun, life, present),
-        hub(DESK_HUB_MORE_ID, "More", "System, sync, connectors and settings", VfIcons.Command, more, present),
+        hub(DESK_HUB_MORE_ID, "More", "Today, system, sync, connectors and settings", VfIcons.Command, more, present),
     )
 
     private fun hub(id: String, title: String, subtitle: String, icon: ImageVector, entries: List<Entry>, present: Set<String>) = ExtraDestination(

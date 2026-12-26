@@ -309,6 +309,7 @@ private fun TabContent(state: VaultFlowUiState, tab: VaultFlowTab, onIntent: (Va
         VaultFlowTab.VAULT -> VaultTab(state.vault, state.goals.projects, onIntent) // Slice 9a
         VaultFlowTab.NIGHT -> NightTab(state.night, onIntent, pack = state.morningPack) // Slice 9b
         VaultFlowTab.HEALTH -> GuardianTab(state, onIntent) // H2
+        VaultFlowTab.TODAY -> TodayTab(state, onIntent) // Calm Now: "More for today"
     }
 }
 
@@ -327,6 +328,8 @@ private fun navItems(state: VaultFlowUiState, lang: UiLang = UiLang.EN): List<Na
     NavItem(VaultFlowTab.PLAN.name, S.NAV_PLAN.of(lang), VfIcons.Plan, state.plan.blocks.size),
     NavItem(VaultFlowTab.INBOX.name, S.NAV_INBOX.of(lang), VfIcons.Inbox, state.inboxItems.size),
     NavItem(VaultFlowTab.ASK.name, S.NAV_ASK.of(lang), VfIcons.Sparkle, state.ask.approvals.size),
+    // Calm Now: first row of the phone More sheet; on Desk it sits in the More hub (DeskNav).
+    NavItem(VaultFlowTab.TODAY.name, S.NAV_TODAY.of(lang), VfIcons.Sun, group = "Library"),
     NavItem(VaultFlowTab.GOALS.name, S.NAV_GOALS.of(lang), VfIcons.Target, group = "Library"),
     NavItem(VaultFlowTab.VAULT.name, S.NAV_VAULT.of(lang), VfIcons.Vault, group = "Library"),
     NavItem(VaultFlowTab.NIGHT.name, S.NAV_NIGHT.of(lang), VfIcons.Moon, group = "Library"),
@@ -347,6 +350,7 @@ private fun tabTitle(tab: VaultFlowTab, lang: UiLang): String = when (tab) {
     VaultFlowTab.VAULT -> S.NAV_VAULT.of(lang)
     VaultFlowTab.NIGHT -> S.NAV_NIGHT.of(lang)
     VaultFlowTab.HEALTH -> S.NAV_SYSTEM.of(lang)
+    VaultFlowTab.TODAY -> S.NAV_TODAY.of(lang)
 }
 
 private fun tabSubtitle(state: VaultFlowUiState, nowMs: Long?, lang: UiLang): String = when (state.selectedTab) {
@@ -359,6 +363,7 @@ private fun tabSubtitle(state: VaultFlowUiState, nowMs: Long?, lang: UiLang): St
     VaultFlowTab.VAULT -> "Everything you've captured, searchable on this device"
     VaultFlowTab.NIGHT -> "Night Mind, Morning Pack, backups and memory"
     VaultFlowTab.HEALTH -> if (state.guardian.safeMode) "Safe mode · core features only until repaired" else "Guardian checks, incidents and repairs"
+    VaultFlowTab.TODAY -> (nowMs?.let { HumanFormat.longDate(it, lang) + " · " } ?: "") + S.SUB_TODAY.of(lang)
 }
 
 /** "Friday, 25 December" in IST. */

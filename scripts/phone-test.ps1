@@ -777,6 +777,8 @@ Add-Result "Meds reminder: Done logs dose, series kept" "MANUAL" "DEVICE-PENDING
 Add-Result "Dashboard renders and cards open Life" "MANUAL" "DEVICE-PENDING: More -> Dashboard; tap Food card -> Life screen (phone-size render PASS in Desk --phase ui)"
 Add-Result "Food quick log + undo" "MANUAL" "DEVICE-PENDING: capture box: lunch 2 roti dal -> snackbar shows ~380 kcal estimate; Undo -> Life Food shows 0"
 Add-Result "Ideal-week slot in plan" "MANUAL" "DEVICE-PENDING: More -> Life -> Add slot: gym mon wed fri 07:00-08:00; replan on a Monday -> gym habit at 07:00"
+# ---- Calm Now (shared path: NowLayoutTest + Desk `--phase ui` now / now-guide / today at 412x915) ----
+Add-Result "Calm Now: one card, 4-pill strip, More for today" "MANUAL" "DEVICE-PENDING: Now shows one next action + strip + capture; tap More for today (or More -> Today) -> alternatives, up next, Morning briefing"
 
 if ($JsonOut) {
     $Results | ConvertTo-Json -Depth 4 | Set-Content -Path $JsonOut -Encoding UTF8

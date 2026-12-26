@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — Calm Now (2026-12-26)
+- Now (phone + Desk) shows at most one banner (danger first, else the guide message with Undo), ONE primary card (the guide's action with its buttons and "I'm stuck", else the next task with one quiet due/done row, no ring), the day strip (4 pills max) and a quiet "More for today · N" row. Capture is unchanged.
+- New Today page ("More for today", tab id `TODAY`): the guide's alternatives, work-life, overload, close-the-day and routine cards, Up next + "N more in Inbox", and the Morning briefing. Phone: More sheet; Desk: More hub; both: the Now row. Pure split in `ui/NowLayout.kt` (`NowLayoutTest`). Guide logic and ids unchanged; no new dependency, no migration.
+
 ## Unreleased — Telugu / Hindi UI language switch (2026-12-26)
 - Settings → Language (English / తెలుగు / हिन्दी), also step 1 of setup: one Undoable `profile.set` of `language` (USER). Nav, Now hero + guide buttons, capture box, snackbar Undo, Plan headers, Inbox empty state, Ask approvals, reminder notification actions (phone) and notices (Desk), onboarding titles and friendly dates switch language; task text never changes.
 - Pure commonMain string table `ui/i18n/VfStrings.kt` (about 130 ids, English fallback) + `LocalUiLang`; `HumanFormat` takes a language. Translations are machine-drafted and need a native speaker's review (`docs/plans/ui-language.md`). No new dependency, no migration, system fonts (no bundled font).

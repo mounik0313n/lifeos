@@ -36,12 +36,14 @@ enum class S(val en: String, val te: String?, val hi: String?) {
     NAV_GOALS("Goals", "లక్ష్యాలు", "लक्ष्य"),
     NAV_NIGHT("Night", "రాత్రి", "रात"),
     NAV_SYSTEM("System", "సిస్టమ్", "सिस्टम"),
+    NAV_TODAY("Today", "ఈరోజు", "आज"),
     TITLE_GOALS("Goals & habits", "లక్ష్యాలు, అలవాట్లు", "लक्ष्य और आदतें"),
     SUB_NOW_OPEN("{0} open", "{0} మిగిలాయి", "{0} बाकी"),
     SUB_PLAN_BLOCKS("{0} blocks", "{0} బ్లాక్‌లు", "{0} ब्लॉक"),
     SUB_PLAN_NONE("no plan yet", "ఇంకా ప్లాన్ లేదు", "अभी प्लान नहीं"),
     SUB_INBOX("{0} captured · triage, edit or mark done", "{0} సేవ్ అయ్యాయి · సరిచూడండి, మార్చండి లేదా పూర్తి చేయండి", "{0} सेव हुए · छाँटें, बदलें या पूरा करें"),
     SUB_ASK("Your on-device companion · changes need your approval", "మీ డివైస్‌లోనే ఉండే తోడు · మార్పులకు మీ అనుమతి కావాలి", "आपके डिवाइस पर आपका साथी · बदलाव के लिए आपकी मंज़ूरी चाहिए"),
+    SUB_TODAY("Everything else for today", "ఈరోజుకి మిగతావన్నీ", "आज का बाकी सब"),
     SUB_SETTINGS("Appearance, device and storage", "రూపం, డివైస్, స్టోరేజ్", "रूप, डिवाइस और स्टोरेज"),
     SEARCH_VAULT("Search vault", "వాల్ట్‌లో వెతకండి", "वॉल्ट में खोजें"),
 
@@ -69,6 +71,8 @@ enum class S(val en: String, val te: String?, val hi: String?) {
     NOW_ESTIMATE("ESTIMATE", "అంచనా", "अनुमान"),
     NOW_DONE_COUNT("{0}/{1} done", "{0}/{1} పూర్తి", "{0}/{1} पूरे"),
     NOW_MORE_IN_INBOX("+{0} more in Inbox", "ఇన్‌బాక్స్‌లో ఇంకా {0}", "इनबॉक्स में {0} और"),
+    NOW_MORE_FOR_TODAY("More for today · {0}", "ఈరోజుకి ఇంకా · {0}", "आज के लिए और · {0}"),
+    TODAY_EMPTY_TITLE("Nothing else for today", "ఈరోజుకి ఇంకేమీ లేదు", "आज के लिए और कुछ नहीं"),
     NOW_EMPTY_TITLE("You're clear for now", "ప్రస్తుతానికి ఏమీ లేదు", "अभी कुछ बाकी नहीं"),
     NOW_EMPTY_BODY("Capture something, or open Plan to see your day.", "ఏదైనా రాయండి, లేదా ప్లాన్‌లో మీ రోజు చూడండి.", "कुछ लिखें, या प्लान में अपना दिन देखें।"),
 
