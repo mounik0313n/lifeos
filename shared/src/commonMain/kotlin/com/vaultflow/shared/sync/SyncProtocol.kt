@@ -54,17 +54,23 @@ data class SyncAckWire(
     val quarantined: Boolean,
 )
 
+/**
+ * The Desk pairing code (QR / text). [tsHint] (owner decision 2026-12-26) is the Desk's Tailscale
+ * listener "host:port" when it is bound; optional, omitted from the JSON when null, so codes from older
+ * Desks (no `tsHint` key) still parse and old-format codes are byte-identical when Tailscale is absent.
+ */
 @Serializable
 data class PairingQrPayload(
     val nodeId: String,
     val pubkeyHex: String,
     val pskHex: String,
     val lanHint: String,
+    val tsHint: String? = null,
 ) {
     fun encode(): String = json.encodeToString(this)
 
     /** Never prints the one-time PSK (Slice 7b: PSKs and keys are never logged). */
-    override fun toString(): String = "PairingQrPayload(nodeId=$nodeId, pubkey=${pubkeyHex.take(8)}..., lanHint=$lanHint)"
+    override fun toString(): String = "PairingQrPayload(nodeId=$nodeId, pubkey=${pubkeyHex.take(8)}..., lanHint=$lanHint, tsHint=$tsHint)"
 
     companion object {
         private val json = Json { ignoreUnknownKeys = false }
@@ -74,6 +80,11 @@ data class PairingQrPayload(
             require(p.nodeId.isNotBlank()) { "nodeId must not be blank" }
             require(p.pubkeyHex.length == 64) { "pubkeyHex must be 32-byte hex" }
             require(p.pskHex.length == 64) { "pskHex must be 32-byte hex" }
+            p.tsHint?.let { ts ->
+                val hp = SyncAddresses.parseHostPort(ts)
+                // Loopback is accepted only so the in-process selftests can stand in for the tailnet.
+                require(hp != null && (SyncAddresses.isTailnet(hp.first) || hp.first.startsWith("127."))) { "tsHint must be a Tailscale address" }
+            }
             return p
         }
     }

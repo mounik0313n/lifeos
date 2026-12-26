@@ -25,6 +25,8 @@ internal class DeskSyncNode(
     offerTtlMs: Long = com.vaultflow.shared.sync.PairingOfferBook.DEFAULT_TTL_MS,
     interfaces: () -> List<LanInterface> = LanInterfaces::list,
     loopbackMode: Boolean = true,
+    /** Stand-in Tailscale address (tests: a second loopback address); null = no Tailscale listener. */
+    tailnet: (() -> String?)? = null,
 ) {
     val nodeId: String = DeskProfile.loadOrCreateNodeId(profileDir)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -50,6 +52,7 @@ internal class DeskSyncNode(
         autoTick = autoTick,
         backoff = backoff,
         offerTtlMs = offerTtlMs,
+        tailnet = tailnet,
     )
 
     suspend fun start(enable: Boolean = true, port: Int = 0) {

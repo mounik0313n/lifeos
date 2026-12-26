@@ -28,6 +28,8 @@ class PairActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var code: EditText
     private lateinit var preview: TextureView
+    private lateinit var laptopAddress: EditText
+    private lateinit var laptopAddressRow: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -36,6 +38,14 @@ class PairActivity : Activity() {
         status = TextView(this).apply { setText(R.string.sync_starting) }
         code = EditText(this).apply { setHint(R.string.pair_paste_hint); minLines = 2 }
         preview = TextureView(this)
+        // "Laptop address (Tailscale)": shown ONLY when the paired Desk's code had no Tailscale hint.
+        laptopAddress = EditText(this).apply { setHint(R.string.laptop_address_hint); isSingleLine = true }
+        laptopAddressRow = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = android.view.View.GONE
+            addView(laptopAddress)
+            addView(button("Save laptop address") { saveLaptopAddress() })
+        }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, pad, pad, pad)
@@ -44,6 +54,7 @@ class PairActivity : Activity() {
             addView(preview, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (280 * resources.displayMetrics.density).toInt()))
             addView(code)
             addView(button("Pair") { pair(code.text.toString()) })
+            addView(laptopAddressRow)
             addView(button("Sync now") { syncNow() })
             addView(button("Unpair all") { act { it.sync.unpairAll() } })
         }
@@ -57,7 +68,11 @@ class PairActivity : Activity() {
                     s.lastSession?.let { append("\nLast sync: ${if (it.ok) "ok" else "failed"} · sent ${it.sent} · received ${it.received}") }
                     s.message?.let { append("\n$it") }
                     if (!c.pipes.linkInstalled()) append("\nInstall VaultFlow LINK (same signing key) to sync.")
+                    s.peers.forEach { p -> (p.tailnetHint ?: p.manualAddress)?.let { append("\nApart: ${p.node} via $it") } }
                 }
+                val needs = s.peers.firstOrNull { it.needsLaptopAddress }
+                laptopAddressRow.visibility = if (needs != null) android.view.View.VISIBLE else android.view.View.GONE
+                if (needs != null && laptopAddress.text.isEmpty()) needs.manualAddress?.let(laptopAddress::setText)
             }
         }
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera()
@@ -86,6 +101,14 @@ class PairActivity : Activity() {
     }
 
     private fun syncNow() = act { it.sync.syncNow("manual") }
+
+    private fun saveLaptopAddress() {
+        val text = laptopAddress.text.toString()
+        act { c ->
+            val peer = c.sync.state.value.peers.firstOrNull { it.needsLaptopAddress } ?: return@act
+            c.sync.setLaptopAddress(peer.node, text)
+        }
+    }
 
     private fun act(block: suspend (PhoneComposition) -> Unit) {
         scope.launch(Dispatchers.IO) { runCatching { block((application as VaultFlowApplication).awaitComposition()) } }

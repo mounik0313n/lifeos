@@ -153,6 +153,32 @@ class SocketPipeEngineTest {
     }
 
     @Test
+    fun deadLanHintFallsBackToTailnetOrManualAddressAfterNsd() {
+        val dead = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).also { it.close() }.localPort
+        val order = mutableListOf<String>()
+        val engine = SocketPipeEngine(resolver = { _, _ ->
+            order += "nsd"
+            emptyList()
+        })
+        // Public / DNS fallbacks are ignored; the loopback fallback stands in for the tailnet hint.
+        val h = engine.open("127.0.0.1", dead, "desknode1", 1_000, listOf("8.8.8.8:443", "example.com:1", "127.0.0.1:$port"))
+        order += "connected"
+        assertTrue(h > 0, "expected the fallback to connect, got $h")
+        assertEquals(listOf("nsd", "connected"), order, "NSD runs before the tailnet / manual fallbacks")
+        engine.closeAll()
+    }
+
+    @Test
+    fun onlyPublicFallbacksAreBadArgs() {
+        val engine = SocketPipeEngine()
+        assertEquals(PipeCodes.BAD_ARGS, engine.open("", 0, "", 500, listOf("8.8.8.8:443", "example.ts.net:47811")))
+        assertNotNull(SocketPipeEngine.literalAddress("100.101.102.103"))
+        assertNotNull(SocketPipeEngine.literalAddress("fd7a:115c:a1e0::1"))
+        assertNull(SocketPipeEngine.literalAddress("2001:db8::1"))
+        assertNull(SocketPipeEngine.literalAddress("8.8.8.8"))
+    }
+
+    @Test
     fun nsdInstanceNameMatching() {
         assertTrue(NsdLanResolver.matches("abc123", "abc123"))
         assertTrue(NsdLanResolver.matches("abc123 (2)", "abc123"))

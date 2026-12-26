@@ -161,6 +161,7 @@ internal fun SyncScreen(s: DeskSyncUiState, nowMs: Long, actions: SyncActions) {
                             VfButton("Turn off", { actions.applySettings(s.settings.copy(enabled = false)) }, kind = ButtonKind.GHOST)
                         }
                     }
+                    TailnetRow(s, actions)
                     Text("Windows may ask once to allow Java on private networks: allow it for Private only.", style = Vf.type.caption, color = c.textFaint)
                 }
             }
@@ -211,6 +212,7 @@ internal fun SyncScreen(s: DeskSyncUiState, nowMs: Long, actions: SyncActions) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(row.peer.lanHint.ifEmpty { "Phone (dials this Desk)" }, style = Vf.type.bodyStrong, color = c.text)
+                        row.peer.tailnetHint?.let { Text("Tailscale $it", style = Vf.type.caption, color = c.textMuted) }
                         Text(
                             "${row.peer.node} · last seen ${time(row.peer.lastSeenMs)} · last ack seq ${row.peer.lastAckSeq} · paired ${time(row.peer.pairedAtMs)}",
                             style = Vf.type.caption,
@@ -221,7 +223,7 @@ internal fun SyncScreen(s: DeskSyncUiState, nowMs: Long, actions: SyncActions) {
                     if (st?.inFlight == true) VfChip("Syncing…", tone = Tone.ACCENT)
                     else st?.last?.let { VfChip(if (it.ok) "Last sync ok" else "Last sync failed", tone = if (it.ok) Tone.SUCCESS else Tone.DANGER) }
                     Spacer(Modifier.width(VfSpace.s))
-                    VfButton("Sync now", actions.syncNow, icon = VfIcons.Refresh, enabled = row.peer.lanHint.isNotEmpty() && s.settings.enabled, compact = true)
+                    VfButton("Sync now", actions.syncNow, icon = VfIcons.Refresh, enabled = (row.peer.lanHint.isNotEmpty() || row.peer.tailnetHint != null) && s.settings.enabled, compact = true)
                     VfButton("Unpair", { actions.unpair(row.peer.node) }, kind = ButtonKind.GHOST, compact = true)
                 }
                 row.state?.let { st ->
@@ -250,5 +252,29 @@ internal fun SyncScreen(s: DeskSyncUiState, nowMs: Long, actions: SyncActions) {
                 VfButton("Dismiss", { actions.dismissHeld(h) }, kind = ButtonKind.GHOST, compact = true)
             }
         }
+    }
+}
+
+/**
+ * "Reachable over Tailscale: 100.x.y.z" while the Tailscale listener is bound (owner decision 2026-12-26),
+ * with an on/off switch. Tailscale itself is installed and signed in by the owner (docs/sync-tailscale.md).
+ */
+@Composable
+private fun TailnetRow(s: DeskSyncUiState, actions: SyncActions) {
+    val c = Vf.colors
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
+        val text = when {
+            s.tailnet != null -> "Reachable over Tailscale: ${s.tailnet.substringBeforeLast(':').removePrefix("[").removeSuffix("]")}"
+            !s.settings.tailscale -> "Tailscale: off"
+            s.settings.enabled -> "Tailscale: not detected (install it and sign in to sync when apart)"
+            else -> "Tailscale: used when sync is on and Tailscale is running"
+        }
+        Text(text, style = Vf.type.bodySmall, color = if (s.tailnet != null) c.text else c.textMuted, modifier = Modifier.weight(1f))
+        VfButton(
+            if (s.settings.tailscale) "Tailscale off" else "Tailscale on",
+            { actions.applySettings(s.settings.copy(tailscale = !s.settings.tailscale)) },
+            kind = ButtonKind.GHOST,
+            compact = true,
+        )
     }
 }

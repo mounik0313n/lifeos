@@ -429,6 +429,8 @@ Conflict UX: if same field changed on both within 60s with different values →
 ```
 **Triggers:** every 15 minutes while both are on the same LAN, after any user write (debounced 5 s), and at the start of a night run.
 
+**Owner decision (2026-12-26): sync also over the owner's Tailscale tailnet; Desk binds LAN + Tailscale interfaces only; LINK tries LAN then the tailnet hint; CORE unchanged, no INTERNET.** The pairing code gains an optional `tsHint` (Desk's Tailscale `ip:port`; codes without it still parse). LINK's connect order (`PipeDialOrder`, IP literals only, no DNS): LAN hint (short timeout) → NSD → `tsHint` → owner-typed "Laptop address (Tailscale)" (asked for on the pairing screen only when the code has no `tsHint`). The same Noise XXpsk3 session runs unchanged over the tailnet; the 15-min / write triggers fire whenever a tailnet route exists, not only on the same LAN. Setup: `docs/sync-tailscale.md`.
+
 ---
 
 ## 10. Flow G: connectors → signal bus
@@ -645,6 +647,7 @@ UI event ─▶ Intent ─▶ Reducer/UseCase ─▶ Command ─▶ EventStore �
 - **Models:** CORE loads only files whose SHA-256 matches the pinned `models.json` (§3.1).
 - **Build:** Gradle dependency verification (`verification-metadata.xml`), pinned versions, no Firebase/analytics/crash SDKs, an SBOM generated per build, and checks that the build is reproducible.
 - **Desk:** binds to the LAN interface only. An OS firewall denies outbound traffic for Desk except to its paired peer subnet. llama.cpp is bound to `127.0.0.1`.
+- **Owner decision (2026-12-26): sync also over the owner's Tailscale tailnet; Desk binds LAN + Tailscale interfaces only; LINK tries LAN then the tailnet hint; CORE unchanged, no INTERNET.** Tailscale addresses = 100.64.0.0/10 or fd7a:115c:a1e0::/48 (or a private address on the adapter named "Tailscale"); never `0.0.0.0` or a public interface. LINK dials only LAN / Tailscale IP literals. Firewall: `scripts/sync-firewall.ps1` allows the sync port on the Private LAN profile and on the Tailscale adapter only.
 - **Logs:** a structured local ring buffer with no content in logs (IDs and codes only), encrypted at rest.
 - **Database encryption:** SQLCipher from Slice 2 behind `DbFactory` with a fixed dev passphrase; H1 adds key wrapping (Keystore/StrongBox, DPAPI/Keychain), biometric/device-credential lock, 15-min auto-lock, and `FLAG_SECURE`. Owner decision (2026-12-25): app lock and sensitive re-auth are opt-in and OFF by default; encryption at rest unchanged.
 - **Provenance & isolation:** `items`, `episodes`, `facts`, few-shot examples, and Morning Pack entries carry `caps`; planner context builder accepts only `USER` provenance. Device-local `local_*` tables are never synced.

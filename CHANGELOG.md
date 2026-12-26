@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — Sync when apart, over Tailscale (2026-12-26)
+- Owner decision: Desk also listens on the Tailscale interface (100.64.0.0/10, fd7a:115c:a1e0::/48, or a private address on the adapter named "Tailscale"); never 0.0.0.0 or a public address. Same port, same Noise XXpsk3 responder. Sync screen: "Reachable over Tailscale: 100.x.y.z" + on/off.
+- Pairing code: optional `tsHint` (old codes without it still parse; codes without Tailscale are unchanged). LINK connect order (shared `PipeDialOrder`, IP literals only): LAN hint (2.5 s) → NSD → tailnet hint → owner-typed "Laptop address (Tailscale)" (pairing screen, only when the code has no hint). Binder TX_OPEN gains an optional trailing fallback list (backward compatible both ways).
+- Triggers no longer need the LAN: a peer with only a tailnet route is dialable; Desk keeps sync on with Tailscale alone. Routes are stored in the existing `lan_hint` column (`"<lan> ts=… addr=…"`): no migration. `scripts/sync-firewall.ps1` (dry run by default), `docs/sync-tailscale.md`. CORE manifest unchanged (no INTERNET).
+
 ## Unreleased — Calm Now (2026-12-26)
 - Now (phone + Desk) shows at most one banner (danger first, else the guide message with Undo), ONE primary card (the guide's action with its buttons and "I'm stuck", else the next task with one quiet due/done row, no ring), the day strip (4 pills max) and a quiet "More for today · N" row. Capture is unchanged.
 - New Today page ("More for today", tab id `TODAY`): the guide's alternatives, work-life, overload, close-the-day and routine cards, Up next + "N more in Inbox", and the Morning briefing. Phone: More sheet; Desk: More hub; both: the Now row. Pure split in `ui/NowLayout.kt` (`NowLayoutTest`). Guide logic and ids unchanged; no new dependency, no migration.

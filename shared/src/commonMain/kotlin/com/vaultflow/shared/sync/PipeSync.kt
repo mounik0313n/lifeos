@@ -66,7 +66,7 @@ class PipeFrameChannel(
 /** In-process [BytePipe] over a [BytePipeServer] (host tests; same semantics as the Binder proxy). */
 class LocalBytePipe(private val server: BytePipeServer) : BytePipe, BytePipeProvider {
     override suspend fun open(target: PipeTarget, connectTimeoutMs: Int): Int {
-        val h = server.open(target.host, target.port, target.serviceName, connectTimeoutMs)
+        val h = server.open(target.host, target.port, target.serviceName, connectTimeoutMs, target.fallbacks)
         if (h <= 0) throw PipeException(h, "open failed: ${PipeCodes.name(h)}")
         return h
     }
@@ -91,10 +91,16 @@ class LocalBytePipe(private val server: BytePipeServer) : BytePipe, BytePipeProv
     override suspend fun <T> withPipe(block: suspend (BytePipe) -> T): T = block(this)
 }
 
-private suspend fun <T> BytePipeProvider.withStream(lanHint: String, node: String, nowMs: () -> Long, block: suspend (SyncFrameChannel) -> T): T =
+private suspend fun <T> BytePipeProvider.withStream(
+    lanHint: String,
+    node: String,
+    nowMs: () -> Long,
+    fallbacks: List<String> = emptyList(),
+    block: suspend (SyncFrameChannel) -> T,
+): T =
     withPipe { pipe ->
-        val (host, port) = parseLanHint(lanHint)
-        val h = pipe.open(PipeTarget(host, port, node), CONNECT_TIMEOUT_MS)
+        val (host, port) = pipeTargetHost(lanHint, fallbacks)
+        val h = pipe.open(PipeTarget(host, port, node, fallbacks), CONNECT_TIMEOUT_MS)
         try {
             block(PipeFrameChannel(pipe, h, nowMs = nowMs))
         } finally {
@@ -103,6 +109,18 @@ private suspend fun <T> BytePipeProvider.withStream(lanHint: String, node: Strin
     }
 
 private const val CONNECT_TIMEOUT_MS = 10_000
+
+/**
+ * The LAN `host:port` for [PipeTarget]. A blank LAN hint (only a tailnet / manual route is known) yields
+ * ("", 0): LINK then skips the LAN-hint step and dials [fallbacks] (still after NSD).
+ */
+internal fun pipeTargetHost(lanHint: String, fallbacks: List<String>): Pair<String, Int> {
+    if (lanHint.isBlank()) {
+        require(fallbacks.isNotEmpty()) { "bad lan_hint" }
+        return "" to 0
+    }
+    return SyncAddresses.parseHostPort(lanHint) ?: parseLanHint(lanHint)
+}
 
 /** Phone dialer (§9): session PSK from [SyncKeyring], bytes through LINK; all crypto stays in CORE. */
 class PipeSyncPeerConnector(
@@ -113,14 +131,28 @@ class PipeSyncPeerConnector(
 ) : SyncPeerConnector {
     override suspend fun syncOnce(peer: SyncPeerTarget): SyncRoundStats {
         val psk = keyring.sessionPskForNode(peer.node) ?: throw SyncSecurityException("peer not paired")
-        val r = pipes.withStream(peer.lanHint, peer.node, nowMs) { ch ->
+        val r = pipes.withStream(peer.lanHint, peer.node, nowMs, peer.fallbacks) { ch ->
             SyncInitiator.syncRound(ch, peer.node, keyring.staticKey(), psk, session)
         }
         return SyncRoundStats(sent = r.sent, received = r.received, heldByUs = r.myAck.heldCount, heldByPeer = r.peerAck.heldCount)
     }
 }
 
-data class PhoneSyncPeer(val node: String, val lanHint: String, val state: PeerSyncState?)
+/**
+ * [tailnetHint] = the Desk's Tailscale address from the pairing code; [manualAddress] = the owner-typed
+ * "Laptop address (Tailscale)". The pairing screen asks for the latter ONLY when [needsLaptopAddress].
+ */
+data class PhoneSyncPeer(
+    val node: String,
+    val lanHint: String,
+    val state: PeerSyncState?,
+    val tailnetHint: String? = null,
+    val manualAddress: String? = null,
+) {
+    /** No tailnet route from the code: neither a `tsHint` nor a Tailscale-only Desk (its LAN hint is then 100.x). */
+    val needsLaptopAddress: Boolean
+        get() = tailnetHint.isNullOrBlank() && SyncAddresses.parseHostPort(lanHint)?.first?.let(SyncAddresses::isTailnet) != true
+}
 
 data class PhoneSyncUiState(
     val ready: Boolean = false,
@@ -160,7 +192,7 @@ class PhoneSyncService(
         val session = runtime.getSyncSession()
         val ring = SyncKeyring(ready.database, nodeId, clockNowMs).also { it.staticKey() }
         val coord = SyncCoordinator(
-            peers = { ring.pairedPeers().map { SyncPeerTarget(it.node, it.lanHint) } },
+            peers = { ring.pairedPeers().map { SyncPeerTarget(it.node, it.lanHint, it.routes.fallbacks()) } },
             connector = PipeSyncPeerConnector(pipes, ring, session, clockNowMs),
             locks = locks,
             clockNowMs = clockNowMs,
@@ -186,7 +218,7 @@ class PhoneSyncService(
         val result = runCatching {
             val payload = PairingQrPayload.decode(code.trim())
             SyncInitiator.checkPairable(nodeId, ring, payload)
-            pipes.withStream(payload.lanHint, payload.nodeId, clockNowMs) { ch ->
+            pipes.withStream(payload.lanHint, payload.nodeId, clockNowMs, listOfNotNull(payload.tsHint)) { ch ->
                 SyncInitiator.pair(ch, nodeId, ring, payload, myLanHint = "") // phone never listens
             }
         }
@@ -198,6 +230,19 @@ class PhoneSyncService(
     suspend fun syncNow(reason: String): SyncNowReport {
         start()
         return coordinator?.syncNow(reason) ?: SyncNowReport.disabled(reason)
+    }
+
+    /**
+     * Owner-typed "Laptop address (Tailscale)" for a paired Desk whose code had no `tsHint` (blank clears).
+     * LAN / Tailscale IP literals only; LINK tries it after the LAN and the tailnet hint.
+     */
+    suspend fun setLaptopAddress(node: String, address: String): Boolean {
+        start()
+        val ring = keyring ?: return false
+        val ok = locks.forPeer(node).withLock { ring.setManualAddress(node, address) }
+        _state.update { it.copy(message = if (ok) (if (address.isBlank()) "Laptop address cleared" else "Laptop address saved") else "Not a LAN or Tailscale IP address") }
+        refresh()
+        return ok
     }
 
     suspend fun unpair(node: String) {
@@ -222,7 +267,7 @@ class PhoneSyncService(
     fun refresh() {
         val ring = keyring ?: return
         val statuses = coordinator?.status?.value.orEmpty()
-        val peers = runCatching { ring.pairedPeers() }.getOrDefault(emptyList()).map { PhoneSyncPeer(it.node, it.lanHint, statuses[it.node]) }
+        val peers = runCatching { ring.pairedPeers() }.getOrDefault(emptyList()).map { PhoneSyncPeer(it.node, it.lanHint, statuses[it.node], it.tailnetHint, it.manualAddress) }
         _state.update { it.copy(ready = true, peers = peers) }
     }
 

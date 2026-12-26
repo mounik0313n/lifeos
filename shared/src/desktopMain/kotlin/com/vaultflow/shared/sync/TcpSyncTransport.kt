@@ -9,7 +9,9 @@ import com.vaultflow.shared.sync.SyncSession.Companion.toDomain
 import com.vaultflow.shared.sync.SyncSession.Companion.toWire
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.io.IOException
 import java.net.Inet4Address
+import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -232,7 +234,10 @@ class DesktopTcpSyncServer(
 
     init {
         require(!bindAddress.isAnyLocalAddress) { "sync listener must bind a specific interface address, never the wildcard" }
-        require(bindAddress is Inet4Address) { "sync listener binds IPv4 only" }
+        // IPv4 (LAN / Tailscale 100.64/10), or IPv6 ONLY inside Tailscale's fd7a:115c:a1e0::/48 (owner decision 2026-12-26).
+        require(bindAddress is Inet4Address || (bindAddress is Inet6Address && SyncAddresses.isTailnetV6(bindAddress.hostAddress.substringBefore('%')))) {
+            "sync listener binds IPv4 (or Tailscale IPv6) only"
+        }
     }
 
     private val serverSocket = ServerSocket(port, 8, bindAddress)
@@ -421,17 +426,50 @@ class DesktopTcpSyncClient(
         tcpSyncRound(host, port, peerNode, staticKey, psk, session).peerAck
 }
 
-/** Slice 7b dialer: session PSK from [SyncKeyring], target from the peer's `lan_hint`. */
+/**
+ * Slice 7b dialer: session PSK from [SyncKeyring], target from the peer's `lan_hint`, then (owner decision
+ * 2026-12-26) its tailnet hint / manual address ([SyncPeerTarget.fallbacks]) when the LAN does not answer.
+ */
 class TcpSyncPeerConnector(
     private val keyring: SyncKeyring,
     private val session: SyncSession,
 ) : SyncPeerConnector {
     override suspend fun syncOnce(peer: SyncPeerTarget): SyncRoundStats = withContext(Dispatchers.IO) {
         val psk = keyring.sessionPskForNode(peer.node) ?: throw SecurityException("peer not paired")
-        val (host, port) = parseLanHint(peer.lanHint)
-        val r = tcpSyncRound(host, port, peer.node, keyring.staticKey(), psk, session)
-        SyncRoundStats(sent = r.sent, received = r.received, heldByUs = r.myAck.heldCount, heldByPeer = r.peerAck.heldCount)
+        connectSyncPeer(peer.lanHint, peer.fallbacks).use { socket ->
+            socket.soTimeout = SYNC_SOCKET_TIMEOUT_MS
+            val r = asJavaSecurity { SyncInitiator.syncRound(SocketFrameChannel(socket), peer.node, keyring.staticKey(), psk, session) }
+            SyncRoundStats(sent = r.sent, received = r.received, heldByUs = r.myAck.heldCount, heldByPeer = r.peerAck.heldCount)
+        }
     }
+}
+
+/**
+ * Desk-side dial: the LAN hint first (full timeout when it is the only route, short when a tailnet /
+ * manual fallback exists), then each fallback that is a LAN / Tailscale literal ([PipeDialOrder]).
+ */
+internal fun connectSyncPeer(lanHint: String, fallbacks: List<String>): Socket {
+    val candidates = mutableListOf<Pair<Pair<String, Int>, Int>>()
+    if (lanHint.isNotBlank()) {
+        val hp = SyncAddresses.parseHostPort(lanHint) ?: parseLanHint(lanHint)
+        candidates += hp to if (fallbacks.isEmpty()) SYNC_SOCKET_TIMEOUT_MS else PipeDialOrder.LAN_TIMEOUT_MS
+    }
+    for (c in PipeDialOrder.candidates("", 0, fallbacks, SYNC_SOCKET_TIMEOUT_MS)) {
+        if (candidates.none { it.first == (c.host to c.port) }) candidates += (c.host to c.port) to c.timeoutMs
+    }
+    require(candidates.isNotEmpty()) { "bad lan_hint" }
+    var last: IOException? = null
+    for ((hp, timeout) in candidates) {
+        val socket = Socket()
+        try {
+            socket.connect(InetSocketAddress(InetAddress.getByName(hp.first), hp.second), timeout)
+            return socket
+        } catch (e: IOException) {
+            runCatching { socket.close() }
+            last = e
+        }
+    }
+    throw last ?: IOException("connect failed")
 }
 
 /**
@@ -443,9 +481,7 @@ object TcpSyncPairing {
     suspend fun pair(localNode: String, keyring: SyncKeyring, payload: PairingQrPayload, myLanHint: String): String =
         withContext(Dispatchers.IO) {
             SyncInitiator.checkPairable(localNode, keyring, payload)
-            val (host, port) = parseLanHint(payload.lanHint)
-            Socket().use { socket ->
-                socket.connect(InetSocketAddress(host, port), SYNC_SOCKET_TIMEOUT_MS)
+            connectSyncPeer(payload.lanHint, listOfNotNull(payload.tsHint)).use { socket ->
                 socket.soTimeout = SYNC_SOCKET_TIMEOUT_MS
                 asJavaSecurity { SyncInitiator.pair(SocketFrameChannel(socket), localNode, keyring, payload, myLanHint) }
             }

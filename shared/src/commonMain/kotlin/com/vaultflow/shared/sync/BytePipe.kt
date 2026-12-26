@@ -3,9 +3,11 @@ package com.vaultflow.shared.sync
 /**
  * Where the LINK app should dial (ARCHITECTURE §3, §9). [host] is the IPv4 literal from the peer's
  * `lan_hint`; [serviceName] is the NSD instance-name hint (the peer's node id) LINK may use to find
- * the peer via `_vaultflow._tcp` discovery when the hint is stale. Carries no secrets.
+ * the peer via `_vaultflow._tcp` discovery when the hint is stale. [fallbacks] ("host:port", owner
+ * decision 2026-12-26) are tried AFTER the LAN steps, in order: the Desk's Tailscale hint, then the
+ * owner-typed laptop address ([PipeDialOrder]). Carries no secrets.
  */
-data class PipeTarget(val host: String, val port: Int, val serviceName: String)
+data class PipeTarget(val host: String, val port: Int, val serviceName: String, val fallbacks: List<String> = emptyList())
 
 /** A pipe-level failure. [code] is one of [PipeCodes]; the message never contains payload bytes. */
 class PipeException(val code: Int, message: String) : Exception(message)
@@ -71,6 +73,13 @@ interface BytePipeProvider {
 interface BytePipeServer {
     /** Handle > 0 or a negative [PipeCodes] error. */
     fun open(host: String, port: Int, serviceName: String, connectTimeoutMs: Int): Int
+
+    /**
+     * Same, with tailnet / manual [fallbacks] tried after the LAN steps ([PipeDialOrder]). Servers that
+     * predate the Tailscale decision ignore them (default), so old LINK builds keep working LAN-only.
+     */
+    fun open(host: String, port: Int, serviceName: String, connectTimeoutMs: Int, fallbacks: List<String>): Int =
+        open(host, port, serviceName, connectTimeoutMs)
 
     fun send(handle: Int, bytes: ByteArray): Int
 

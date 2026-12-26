@@ -40,11 +40,12 @@ class PairingOfferBook(
     private var consumed: Boolean = false
     private var nextId = 1L
 
-    suspend fun create(nodeId: String, pubkeyHex: String, lanHint: String): PairingOffer = mutex.withLock {
+    /** [tsHint] = the Desk's Tailscale listener "host:port" when bound (owner decision 2026-12-26), else null. */
+    suspend fun create(nodeId: String, pubkeyHex: String, lanHint: String, tsHint: String? = null): PairingOffer = mutex.withLock {
         val now = clockNowMs()
         val offer = PairingOffer(
             id = nextId++,
-            payload = PairingQrPayload(nodeId, pubkeyHex, SyncSession.bytesToHex(randomPsk()), lanHint),
+            payload = PairingQrPayload(nodeId, pubkeyHex, SyncSession.bytesToHex(randomPsk()), lanHint, tsHint?.takeIf { it != lanHint }),
             createdAtMs = now,
             expiresAtMs = now + ttlMs,
         )

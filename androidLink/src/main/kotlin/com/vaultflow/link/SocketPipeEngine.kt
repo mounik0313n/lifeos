@@ -2,7 +2,10 @@ package com.vaultflow.link
 
 import com.vaultflow.shared.sync.BytePipe
 import com.vaultflow.shared.sync.BytePipeServer
+import com.vaultflow.shared.sync.DialCandidate
 import com.vaultflow.shared.sync.PipeCodes
+import com.vaultflow.shared.sync.PipeDialOrder
+import com.vaultflow.shared.sync.SyncAddresses
 import java.io.IOException
 import java.net.Inet4Address
 import java.net.InetAddress
@@ -19,8 +22,10 @@ fun interface LanResolver {
 
 /**
  * LINK's dumb TCP byte pipe (ARCHITECTURE §3, §9). Opaque bytes only: never parsed, stored or logged
- * (this class has no logger at all). LAN-only: targets must be IPv4 literals in loopback, site-local or
- * link-local ranges (no DNS, no internet hosts). Every read/connect has a timeout; idle streams are reaped.
+ * (this class has no logger at all). Targets must be IP literals (no DNS, no internet hosts): LAN IPv4
+ * (loopback, site-local, link-local) or, owner decision 2026-12-26, the owner's Tailscale tailnet
+ * (100.64.0.0/10, fd7a:115c:a1e0::/48). Connect order ([PipeDialOrder]): LAN hint (short timeout) →
+ * NSD → tailnet hint → manual laptop address. Every read/connect has a timeout; idle streams are reaped.
  */
 class SocketPipeEngine(
     private val resolver: LanResolver? = null,
@@ -36,23 +41,26 @@ class SocketPipeEngine(
 
     val openStreams: Int get() = streams.size
 
-    override fun open(host: String, port: Int, serviceName: String, connectTimeoutMs: Int): Int {
+    override fun open(host: String, port: Int, serviceName: String, connectTimeoutMs: Int): Int =
+        open(host, port, serviceName, connectTimeoutMs, emptyList())
+
+    override fun open(host: String, port: Int, serviceName: String, connectTimeoutMs: Int, fallbacks: List<String>): Int {
         reapIdle()
-        if (port !in 1..65535) return PipeCodes.BAD_ARGS
-        val hint = lanAddress(host) ?: return PipeCodes.BAD_ARGS
+        if (!PipeDialOrder.hasAnyTarget(host, port, fallbacks)) return PipeCodes.BAD_ARGS
         if (streams.size >= maxStreams) return PipeCodes.TOO_MANY
-        val timeout = connectTimeoutMs.coerceIn(500, 30_000)
-        connect(InetSocketAddress(hint, port), timeout)?.let { return register(it) }
         val nsd = resolver
-        if (nsd != null && serviceName.isNotBlank()) {
-            val found = runCatching { nsd.resolve(serviceName, nsdTimeoutMs) }.getOrDefault(emptyList())
-            for (addr in found) {
-                val a = addr.address ?: continue
-                if (!isLan(a)) continue
-                connect(addr, timeout)?.let { return register(it) }
-            }
-        }
-        return PipeCodes.CONNECT_FAILED
+        val socket = PipeDialOrder.dial(
+            host = host,
+            port = port,
+            serviceName = serviceName,
+            fallbacks = fallbacks,
+            connectTimeoutMs = connectTimeoutMs,
+            nsd = nsd?.let { r ->
+                { name, _ -> r.resolve(name, nsdTimeoutMs).mapNotNull { a -> a.address?.hostAddress?.let { it to a.port } } }
+            },
+            connect = ::connect,
+        )
+        return socket?.let(::register) ?: PipeCodes.CONNECT_FAILED
     }
 
     override fun send(handle: Int, bytes: ByteArray): Int {
@@ -105,11 +113,12 @@ class SocketPipeEngine(
         return h
     }
 
-    private fun connect(addr: InetSocketAddress, timeoutMs: Int): Socket? {
+    private fun connect(c: DialCandidate): Socket? {
+        val addr = literalAddress(c.host) ?: return null
         val s = Socket()
         return try {
             s.tcpNoDelay = true
-            s.connect(addr, timeoutMs)
+            s.connect(InetSocketAddress(addr, c.port), c.timeoutMs)
             s
         } catch (_: IOException) {
             runCatching { s.close() }
@@ -136,5 +145,15 @@ class SocketPipeEngine(
 
         fun isLan(a: InetAddress): Boolean =
             a is Inet4Address && (a.isLoopbackAddress || a.isSiteLocalAddress || a.isLinkLocalAddress)
+
+        /**
+         * A dialable literal ([SyncAddresses.isDialable]: LAN IPv4 or Tailscale) as an [InetAddress] WITHOUT
+         * DNS: IPv4 from octets, IPv6 only after the strict literal check (getByName never resolves a literal).
+         */
+        fun literalAddress(host: String): InetAddress? {
+            if (!SyncAddresses.isDialable(host)) return null
+            SyncAddresses.parseIpv4(host)?.let { o -> return InetAddress.getByAddress(ByteArray(4) { o[it].toByte() }) }
+            return if (SyncAddresses.isTailnetV6(host)) InetAddress.getByName(host) else null
+        }
     }
 }

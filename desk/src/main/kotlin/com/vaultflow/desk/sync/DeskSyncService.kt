@@ -10,6 +10,7 @@ import com.vaultflow.shared.sync.PairingOffer
 import com.vaultflow.shared.sync.PairingOfferBook
 import com.vaultflow.shared.sync.PairingQrPayload
 import com.vaultflow.shared.sync.PeerSyncState
+import com.vaultflow.shared.sync.SyncAddresses
 import com.vaultflow.shared.sync.SyncBackoff
 import com.vaultflow.shared.sync.SyncCoordinator
 import com.vaultflow.shared.sync.SyncKeyring
@@ -24,6 +25,7 @@ import com.vaultflow.shared.sync.WarningHeldSyncResolver
 import java.net.InetAddress
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -40,8 +42,10 @@ internal data class DeskSyncUiState(
     val settings: DeskSyncSettings = DeskSyncSettings(),
     val loopbackMode: Boolean = false,
     val interfaces: List<LanInterface> = emptyList(),
-    /** "ip:port" while the listener is bound, else null. */
+    /** "ip:port" while the listener is bound (the LAN one, or the Tailscale one when there is no LAN), else null. */
     val listening: String? = null,
+    /** "ip:port" of the Tailscale listener while bound, else null (owner decision 2026-12-26). */
+    val tailnet: String? = null,
     val listenerStatus: String = "off",
     val peers: List<SyncPeerRow> = emptyList(),
     val offer: PairingOffer? = null,
@@ -54,6 +58,8 @@ internal data class DeskSyncUiState(
 /**
  * Desk in-app sync (Slice 7b, ARCHITECTURE §9/§19): the LAN listener bound to ONE owner-chosen
  * site-local IPv4 interface (never the wildcard; [loopbackMode] = 127.0.0.1 for selftests/tests only),
+ * plus (owner decision 2026-12-26) a second listener on the Tailscale interface when one is up
+ * ([TailnetInterfaces]; same port, same responder policy), so the phone can sync when the devices are apart,
  * QR / text-code pairing with one-time PSKs, [SyncCoordinator] triggers (15 min, 5 s after writes,
  * [syncNow] for Night Mind) and the status state for the Sync tab. Remote events are applied only via
  * the shared `SyncSession` -> `EventStore.applyRemote`. No PSK, key or payload is ever logged.
@@ -69,7 +75,10 @@ internal class DeskSyncService(
     private val autoTick: Boolean = true,
     private val backoff: SyncBackoff = SyncBackoff(),
     offerTtlMs: Long = PairingOfferBook.DEFAULT_TTL_MS,
+    /** Tailscale address to bind, or null. Default: [TailnetInterfaces.detect]; loopback mode: none unless injected. */
+    tailnet: (() -> String?)? = null,
 ) {
+    private val tailnetAddress: () -> String? = tailnet ?: if (loopbackMode) ({ null }) else TailnetInterfaces::detect
     private val _state = MutableStateFlow(DeskSyncUiState(nodeId = nodeId, loopbackMode = loopbackMode))
     val state: StateFlow<DeskSyncUiState> = _state.asStateFlow()
 
@@ -80,17 +89,23 @@ internal class DeskSyncService(
     private var coordinator: SyncCoordinator? = null
     private var resolver: HeldSyncResolver? = null
     private var server: DesktopTcpSyncServer? = null
+    private var tailnetServer: DesktopTcpSyncServer? = null
     private var tickJob: Job? = null
+    private var tailnetWatch: Job? = null
+    @Volatile private var lastTailnetTried: String? = null
 
     /** Address the listener is bound to (tests assert it is never the wildcard). */
-    val boundAddress: InetAddress? get() = server?.boundAddress
+    val boundAddress: InetAddress? get() = server?.boundAddress ?: tailnetServer?.boundAddress
+
+    /** Address of the Tailscale listener, if bound (tests assert it is never the wildcard). */
+    val tailnetBoundAddress: InetAddress? get() = tailnetServer?.boundAddress
 
     suspend fun start() {
         val ready = runtime.awaitReady()
         val session = runtime.getSyncSession()
         val ring = SyncKeyring(ready.database, nodeId, clockNowMs).also { it.staticKey() }
         val coord = SyncCoordinator(
-            peers = { if (_state.value.settings.enabled) ring.pairedPeers().map { SyncPeerTarget(it.node, it.lanHint) } else emptyList() },
+            peers = { if (_state.value.settings.enabled) ring.pairedPeers().map { SyncPeerTarget(it.node, it.lanHint, it.routes.fallbacks()) } else emptyList() },
             connector = TcpSyncPeerConnector(ring, session),
             locks = locks,
             clockNowMs = clockNowMs,
@@ -109,6 +124,22 @@ internal class DeskSyncService(
         }
         scope.launch { coord.status.collect { refresh() } }
         applySettings(settingsStore.load(), persist = false)
+        if (autoTick && !loopbackMode) tailnetWatch = scope.launch { watchTailnet() }
+    }
+
+    /**
+     * Tailscale may connect (or get a new address) after Desk started: once a minute, if the detected
+     * tailnet address differs from the bound one, re-apply the settings (rebinds both listeners).
+     */
+    private suspend fun watchTailnet() {
+        while (true) {
+            delay(TAILNET_WATCH_MS)
+            val s = _state.value.settings
+            if (!s.enabled || !s.tailscale) continue
+            val detected = runCatching { resolveTailnetAddress()?.hostAddress?.substringBefore('%') }.getOrNull()
+            // Compare with the last address we TRIED (not the bound one), so a bind failure is not retried every minute.
+            if (detected != lastTailnetTried) applySettings(s, persist = false)
+        }
     }
 
     /** Saves [s] and (re)starts or stops the listener and triggers. */
@@ -120,13 +151,16 @@ internal class DeskSyncService(
             val coord = coordinator ?: return@withLock
             if (!s.enabled) {
                 runtime.attachSyncTrigger(null)
-                _state.update { it.copy(listening = null, listenerStatus = "off") }
+                _state.update { it.copy(listening = null, tailnet = null, listenerStatus = "off") }
                 return@withLock
             }
             val address = resolveBindAddress(s)
-            if (address == null) {
+            val detectedTs = if (s.tailscale) resolveTailnetAddress() else null
+            lastTailnetTried = detectedTs?.hostAddress?.substringBefore('%')
+            val tsAddress = detectedTs?.takeIf { it != address }
+            if (address == null && tsAddress == null) {
                 runtime.attachSyncTrigger(null)
-                _state.update { it.copy(listening = null, listenerStatus = "pick a LAN interface (\"${s.bindAddress}\" is not an up, site-local IPv4 address)") }
+                _state.update { it.copy(listening = null, tailnet = null, listenerStatus = "pick a LAN interface (\"${s.bindAddress}\" is not an up, site-local IPv4 address)") }
                 return@withLock
             }
             val ring = checkNotNull(keyring)
@@ -146,13 +180,35 @@ internal class DeskSyncService(
                         }
                     },
                 )
-                val srv = DesktopTcpSyncServer(nodeId, ring.staticKey(), runtime.getSyncSession(), policy, address, s.port)
-                srv.start()
-                server = srv
-                val hint = "${srv.boundAddress.hostAddress}:${srv.boundPort}"
-                _state.update { it.copy(listening = hint, listenerStatus = "listening on $hint") }
+                var lanHint: String? = null
+                var port = s.port
+                if (address != null) {
+                    val srv = DesktopTcpSyncServer(nodeId, ring.staticKey(), runtime.getSyncSession(), policy, address, s.port)
+                    srv.start()
+                    server = srv
+                    port = srv.boundPort
+                    lanHint = SyncAddresses.formatHostPort(srv.boundAddress.hostAddress, srv.boundPort)
+                }
+                // Tailscale listener: same port, same policy. A failure here never takes the LAN listener down.
+                val tsHint = tsAddress?.let { ts ->
+                    runCatching {
+                        val srv = DesktopTcpSyncServer(nodeId, ring.staticKey(), runtime.getSyncSession(), policy, ts, port)
+                        srv.start()
+                        tailnetServer = srv
+                        SyncAddresses.formatHostPort(srv.boundAddress.hostAddress.substringBefore('%'), srv.boundPort)
+                    }.getOrNull()
+                }
+                val listening = lanHint ?: tsHint
+                val status = when {
+                    listening == null -> "listener error: Tailscale address could not be bound"
+                    lanHint != null && tsHint != null -> "listening on $lanHint and Tailscale $tsHint"
+                    lanHint != null -> "listening on $lanHint"
+                    else -> "listening on Tailscale $tsHint only (no LAN interface)"
+                }
+                _state.update { it.copy(listening = listening, tailnet = tsHint, listenerStatus = status) }
             } catch (e: Exception) {
-                _state.update { it.copy(listening = null, listenerStatus = "listener error: ${e::class.simpleName}: ${e.message ?: ""}".take(160)) }
+                stopListenerLocked()
+                _state.update { it.copy(listening = null, tailnet = null, listenerStatus = "listener error: ${e::class.simpleName}: ${e.message ?: ""}".take(160)) }
             }
             runtime.attachSyncTrigger(coord)
             if (autoTick && tickJob == null) tickJob = coord.launchIn(scope)
@@ -164,7 +220,7 @@ internal class DeskSyncService(
     suspend fun createPairingOffer(): PairingOffer? {
         val hint = _state.value.listening ?: return null.also { message("Turn sync on (listener running) before pairing") }
         val ring = keyring ?: return null
-        val offer = offers.create(nodeId, ring.staticPublicHex(), hint)
+        val offer = offers.create(nodeId, ring.staticPublicHex(), hint, _state.value.tailnet)
         _state.update { it.copy(offer = offer, message = null) }
         return offer
     }
@@ -226,8 +282,8 @@ internal class DeskSyncService(
 
     fun shutdown() {
         tickJob?.cancel()
-        runCatching { server?.close() }
-        server = null
+        tailnetWatch?.cancel()
+        stopListenerLocked()
         runtime.attachSyncTrigger(null)
     }
 
@@ -235,7 +291,22 @@ internal class DeskSyncService(
 
     private fun stopListenerLocked() {
         runCatching { server?.close() }
+        runCatching { tailnetServer?.close() }
         server = null
+        tailnetServer = null
+    }
+
+    /**
+     * The Tailscale bind address: a validated tailnet literal ([TailnetInterfaces]), or (loopback mode,
+     * tests only) an injected loopback address standing in for the tailnet. Never the wildcard.
+     */
+    private fun resolveTailnetAddress(): InetAddress? {
+        val raw = runCatching { tailnetAddress() }.getOrNull()?.substringBefore('%') ?: return null
+        // Literals only (getByName never resolves them): a Tailscale address, or a private IPv4 on the adapter named Tailscale.
+        val ok = if (loopbackMode) SyncAddresses.parseIpv4(raw)?.get(0) == 127 else SyncAddresses.isTailnet(raw) || (SyncAddresses.isLanV4(raw) && !raw.startsWith("127."))
+        if (!ok) return null
+        val addr = runCatching { InetAddress.getByName(raw) }.getOrNull() ?: return null
+        return addr.takeIf { !it.isAnyLocalAddress && (loopbackMode || !it.isLoopbackAddress) }
     }
 
     private fun resolveBindAddress(s: DeskSyncSettings): InetAddress? {
@@ -247,5 +318,6 @@ internal class DeskSyncService(
 
     companion object {
         const val LOOPBACK = "127.0.0.1"
+        const val TAILNET_WATCH_MS = 60_000L
     }
 }

@@ -13,6 +13,8 @@ internal data class DeskSyncSettings(
     val enabled: Boolean = false,
     val bindAddress: String = "",
     val port: Int = DEFAULT_PORT,
+    /** Also listen on the Tailscale interface when one is up (owner decision 2026-12-26). Never "all interfaces". */
+    val tailscale: Boolean = true,
 ) {
     companion object {
         const val DEFAULT_PORT = 47811
@@ -31,6 +33,7 @@ internal class DeskSyncSettingsStore(profileDir: File) {
             enabled = p.getProperty("enabled")?.trim() == "true",
             bindAddress = p.getProperty("bind_address")?.trim().orEmpty(),
             port = port,
+            tailscale = p.getProperty("tailscale")?.trim() != "false",
         )
     }
 
@@ -39,6 +42,7 @@ internal class DeskSyncSettingsStore(profileDir: File) {
         p.setProperty("enabled", s.enabled.toString())
         p.setProperty("bind_address", s.bindAddress)
         p.setProperty("port", s.port.toString())
+        p.setProperty("tailscale", s.tailscale.toString())
         file.writer(Charsets.UTF_8).use { p.store(it, "VaultFlow Desk LAN sync (device-local)") }
     }
 

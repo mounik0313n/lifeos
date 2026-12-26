@@ -103,7 +103,7 @@ object SyncInitiator {
         send(t, ch, syncWireJson.encodeToString(SyncPairWire(node = localNode, sessionPskHex = SyncSession.bytesToHex(sessionPsk), lanHint = myLanHint)))
         val ok = syncWireJson.decodeFromString<SyncPairOkWire>(recv(t, ch))
         if (ok.kind != SyncPairOkWire.KIND || ok.node != payload.nodeId) throw SyncSecurityException("pairing not confirmed")
-        keyring.storePairedPeer(payload.nodeId, payload.pubkeyHex, sessionPsk, payload.lanHint)
+        keyring.storePairedPeer(payload.nodeId, payload.pubkeyHex, sessionPsk, payload.lanHint, payload.tsHint)
         return payload.nodeId
     }
 

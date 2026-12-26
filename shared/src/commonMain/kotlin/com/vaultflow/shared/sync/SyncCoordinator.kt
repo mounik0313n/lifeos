@@ -26,8 +26,15 @@ interface SyncTrigger {
 /** The peer answered BUSY: a session between us is already in flight (it will cover both directions). */
 class SyncPeerBusyException : Exception("peer busy")
 
-/** A paired peer the coordinator may dial. [lanHint] = "ip:port"; empty (a phone) = it dials us. */
-data class SyncPeerTarget(val node: String, val lanHint: String)
+/**
+ * A paired peer the coordinator may dial. [lanHint] = "ip:port"; empty (a phone) = it dials us.
+ * [fallbacks] = tailnet hint / manual laptop address ("host:port"), tried after the LAN (owner decision
+ * 2026-12-26): a peer with only fallbacks is still dialable, so the 15-min / write triggers also fire
+ * when the devices are not on the same LAN.
+ */
+data class SyncPeerTarget(val node: String, val lanHint: String, val fallbacks: List<String> = emptyList()) {
+    val dialable: Boolean get() = lanHint.isNotBlank() || fallbacks.isNotEmpty()
+}
 
 data class SyncRoundStats(val sent: Int, val received: Int, val heldByUs: Int, val heldByPeer: Int)
 
@@ -177,7 +184,7 @@ class SyncCoordinator(
         }
     }
 
-    private suspend fun dialable(): List<SyncPeerTarget> = peers().filter { it.lanHint.isNotBlank() }
+    private suspend fun dialable(): List<SyncPeerTarget> = peers().filter { it.dialable }
 
     private suspend fun prune(targets: List<SyncPeerTarget>) = stateMutex.withLock {
         val keep = targets.map { it.node }.toSet()

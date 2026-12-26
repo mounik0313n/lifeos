@@ -230,7 +230,8 @@ internal object UiSelfTest {
             settings = DeskSyncSettings(enabled = true, bindAddress = "192.168.1.20", port = DeskSyncSettings.DEFAULT_PORT),
             interfaces = listOf(LanInterface("wlan0", "Wi-Fi", "192.168.1.20"), LanInterface("eth0", "Ethernet", "192.168.1.31")),
             listening = "192.168.1.20:${DeskSyncSettings.DEFAULT_PORT}",
-            listenerStatus = "listening on 192.168.1.20:${DeskSyncSettings.DEFAULT_PORT}",
+            tailnet = "100.101.102.103:${DeskSyncSettings.DEFAULT_PORT}",
+            listenerStatus = "listening on 192.168.1.20:${DeskSyncSettings.DEFAULT_PORT} and Tailscale 100.101.102.103:${DeskSyncSettings.DEFAULT_PORT}",
             peers = listOf(
                 SyncPeerRow(
                     PairedPeer(node = "node-phone-01", pubkeyHex = "00", lanHint = "", lastAckSeq = 1284, lastAckHlc = null, lastSeenMs = now - 6 * 60_000L, pairedAtMs = now - 3 * 86_400_000L),

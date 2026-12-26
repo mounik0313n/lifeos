@@ -11,6 +11,10 @@ import kotlinx.coroutines.withContext
  * CORE <-> LINK byte-pipe Binder contract (ARCHITECTURE §3 "AIDL (signature permission)").
  * Hand-written Binder transactions instead of AIDL code generation (AGENTS: no codegen beyond
  * SQLDelight/serialization). The parcel layout is defined ONLY here and used by both apps.
+ *
+ * TX_OPEN layout: host, port, serviceName, timeoutMs, then (owner decision 2026-12-26, OPTIONAL trailing
+ * field) a string list of tailnet / manual fallbacks ("host:port"). Backward compatible both ways: an old
+ * LINK ignores the trailing list; a new LINK reads it only when the parcel still has data.
  */
 object PipeBinderContract {
     const val DESCRIPTOR = "com.vaultflow.link.IBytePipe.v1"
@@ -23,6 +27,10 @@ object PipeBinderContract {
     const val LINK_PACKAGE = "com.vaultflow.link"
     const val PIPE_SERVICE_CLASS = "com.vaultflow.link.PipeService"
     const val PIPE_PERMISSION = "com.vaultflow.link.permission.PIPE"
+
+    /** TX_OPEN fallbacks: tailnet hint + manual address (a few spare); "[v6]:port" fits easily. */
+    const val MAX_FALLBACKS = 4
+    const val MAX_FALLBACK_LEN = 64
 }
 
 /**
@@ -55,7 +63,13 @@ class PipeBinderStub(
                 val port = data.readInt()
                 val service = data.readString().orEmpty()
                 val timeout = data.readInt()
-                out.writeInt(server.open(host, port, service, timeout))
+                val fallbacks = if (data.dataAvail() > 0) {
+                    data.createStringArrayList().orEmpty().filterNotNull()
+                        .filter { it.length <= PipeBinderContract.MAX_FALLBACK_LEN }.take(PipeBinderContract.MAX_FALLBACKS)
+                } else {
+                    emptyList()
+                }
+                out.writeInt(server.open(host, port, service, timeout, fallbacks))
             }
             PipeBinderContract.TX_SEND -> {
                 val handle = data.readInt()
@@ -87,6 +101,7 @@ class PipeBinderProxy(private val remote: IBinder) : BytePipe {
             p.writeInt(target.port)
             p.writeString(target.serviceName)
             p.writeInt(connectTimeoutMs)
+            p.writeStringList(target.fallbacks.take(PipeBinderContract.MAX_FALLBACKS))
         }) { it.readInt() }
         if (code <= 0) throw PipeException(code, "open failed: ${PipeCodes.name(code)}")
         return code
