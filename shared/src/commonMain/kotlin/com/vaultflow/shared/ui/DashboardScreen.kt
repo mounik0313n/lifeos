@@ -259,9 +259,10 @@ private fun areaIcon(area: String) = when (area) {
 /** Big number for an area over [period]: today's value (Day), the sum of minutes, or the average for steps / meds %. */
 internal fun areaValue(row: LifeRow, period: Period): Pair<String, String?> {
     val vals = if (period == Period.DAY) listOfNotNull(row.spark.lastOrNull()) else row.spark
+    // Device pass 2026-12-26: no data = a bare "—" (it used to read "— %" / "— steps / day").
     return when (row.area) {
-        LifeAreas.HEALTH -> (ChartMath.avg(vals.filter { it > 0 })?.let { ChartMath.group(it.toLong()) } ?: "—") to "steps" + if (period == Period.DAY) "" else " / day"
-        LifeAreas.MEDS -> (ChartMath.avg(vals.filter { it > 0 })?.toInt()?.toString() ?: "—") to "%"
+        LifeAreas.HEALTH -> ChartMath.avg(vals.filter { it > 0 })?.let { ChartMath.group(it.toLong()) to "steps" + if (period == Period.DAY) "" else " / day" } ?: ("—" to null)
+        LifeAreas.MEDS -> ChartMath.avg(vals.filter { it > 0 })?.let { it.toInt().toString() to "%" } ?: ("—" to null)
         else -> hm(vals.sum()) to null
     }
 }
@@ -290,8 +291,11 @@ internal fun AreaGrid(rows: List<LifeRow>, period: Period, onOpen: (String) -> U
                     if (unit != null) Text(" $unit", style = Vf.type.bodySmall, color = c.textMuted, modifier = Modifier.padding(bottom = 5.dp), maxLines = 1)
                 }
                 Text(r.today, style = Vf.type.caption, color = c.textMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Gap(VfSpace.m)
-                Sparkline(r.spark.map { it.toDouble() }, Modifier.fillMaxWidth().height(36.dp), color = if (r.attention) c.warning else c.accent, description = "${r.label} trend")
+                // A week of zeros drew a flat lime line that said nothing: the trend shows once there is data.
+                if (r.spark.any { it > 0 }) {
+                    Gap(VfSpace.m)
+                    Sparkline(r.spark.map { it.toDouble() }, Modifier.fillMaxWidth().height(36.dp), color = if (r.attention) c.warning else c.accent, description = "${r.label} trend")
+                }
             }
         }
     }, minCell = 280f, max = 3)

@@ -359,7 +359,7 @@ fun BigNumber(value: String, caption: String?, modifier: Modifier = Modifier, un
                 Text(unit, style = Vf.type.bodySmall, color = c.textMuted, maxLines = 1, modifier = Modifier.padding(bottom = 4.dp))
             }
         }
-        if (caption != null) Text(caption, style = Vf.type.caption.copy(fontSize = 12.sp, lineHeight = 16.sp), color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (caption != null) Text(caption, style = Vf.type.caption.copy(fontSize = 12.sp, lineHeight = 16.sp), color = c.textMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -513,7 +513,7 @@ fun HubTile(title: String, caption: String?, icon: ImageVector, onClick: () -> U
             }
         }
         Text(title, style = Vf.type.title.copy(fontSize = 15.sp), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (caption != null) Text(caption, style = Vf.type.bodySmall, color = c.textMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (caption != null) Text(caption, style = Vf.type.bodySmall, color = c.textMuted, maxLines = 3, overflow = TextOverflow.Ellipsis)
     }
 }
 

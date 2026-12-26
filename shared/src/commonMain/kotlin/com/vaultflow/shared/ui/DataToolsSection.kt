@@ -123,7 +123,7 @@ internal fun DataToolsSection(state: DataToolsUiState, onIntent: (VaultFlowInten
             VfDivider(Modifier.padding(vertical = VfSpace.xs))
             DataRow(
                 "Test data",
-                "Finds only items our automatic checks left behind (like \"vf test 6pm\"). Your own items stay.",
+                "Finds only items our automatic checks left behind. Your own items stay.",
                 "Remove test data",
                 enabled = !state.busy,
             ) { onIntent(DataToolsIntent.ScanTestData) }

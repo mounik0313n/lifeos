@@ -195,7 +195,7 @@ private fun Composer(state: AskUiState, onIntent: (VaultFlowIntent) -> Unit) {
             onSubmit = { if (canSend) onIntent(AskIntent.Submit) },
             modifier = Modifier.fillMaxWidth(),
         ) {
-            if (!state.running) com.vaultflow.shared.ui.kit.KeyHint("Enter")
+            if (!state.running && !Vf.compact) com.vaultflow.shared.ui.kit.KeyHint("Enter") // keyboard hint: Desk only
             VfButton(if (state.running) tr(S.ASK_THINKING) else tr(S.ASK_SEND), { onIntent(AskIntent.Submit) }, kind = ButtonKind.PRIMARY, enabled = canSend, compact = true)
         }
     }

@@ -90,13 +90,19 @@ internal fun GuideTodaySection(g: GuideUiState, onIntent: (VaultFlowIntent) -> U
         val alternatives = if (g.primary != null) g.alternatives else emptyList()
         if (alternatives.isNotEmpty() || g.workLife != null) {
             VfCard {
+                // Device pass 2026-12-26: on a phone the button sat beside the text and cut it to "OR  Put the phone do…".
                 for (a in alternatives) {
+                    val button: @Composable () -> Unit = {
+                        a.buttons.firstOrNull()?.let { b -> VfButton(guideLabel(b), { onIntent(GuideIntent.Act(a, b)) }, kind = ButtonKind.GHOST, compact = true) }
+                    }
                     Row(Modifier.fillMaxWidth().padding(vertical = VfSpace.xxs), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(tr(S.G_OR) + "  " + a.label, style = Vf.type.bodyStrong, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (a.why.isNotBlank()) Text(a.why, style = Vf.type.caption, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(tr(S.G_OR), style = Vf.type.caption, color = c.textFaint)
+                            Text(a.label, style = Vf.type.bodyStrong, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            if (a.why.isNotBlank()) Text(a.why, style = Vf.type.caption, color = c.textMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            if (Vf.compact) button()
                         }
-                        a.buttons.firstOrNull()?.let { b -> VfButton(guideLabel(b), { onIntent(GuideIntent.Act(a, b)) }, kind = ButtonKind.GHOST, compact = true) }
+                        if (!Vf.compact) button()
                     }
                 }
                 g.workLife?.let { VfChip(it.headline, tone = Tone.INFO, icon = VfIcons.Activity, modifier = if (alternatives.isEmpty()) Modifier else Modifier.padding(top = VfSpace.s)) }

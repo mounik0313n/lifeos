@@ -131,8 +131,19 @@ data class SleepOutcome(val eventIds: List<Id> = emptyList(), val message: Strin
     val ok: Boolean get() = error == null
 }
 
-/** Result of one automatic run: IST dates recorded / upgraded, and why the others were skipped (codes only). */
-data class SleepRunResult(val recorded: List<String>, val upgraded: List<String>, val skipped: Map<String, String>)
+/**
+ * Result of one automatic run: IST dates recorded / upgraded (screen → Health Connect) / re-estimated (a screen
+ * night worked out again with newer data or rules), and why the others were skipped (codes only).
+ */
+data class SleepRunResult(
+    val recorded: List<String>,
+    val upgraded: List<String>,
+    val skipped: Map<String, String>,
+    val reestimated: List<String> = emptyList(),
+) {
+    /** Log line for the connector worker / debug hook (counts and codes only). */
+    fun summary(): String = "recorded=${recorded.size} upgraded=${upgraded.size} reestimated=${reestimated.size} skipped=${skipped.values.joinToString("|")}"
+}
 
 /**
  * Writes tracked nights through the event store (never the read model): `health.record.added` once per night
@@ -151,11 +162,15 @@ class SleepService(
 
     /**
      * Estimates the nights that ended today and yesterday (IST) from [events] / [sessions] covering
-     * [fromMs, nowMs] and records the ones not recorded yet. A night the owner fixed or removed is never touched.
+     * [fromMs, nowMs] and records the ones not recorded yet. A screen-based night that is already recorded is
+     * worked out again and updated (system `health.record.updated`, SENSOR caps, undoable) when the numbers differ,
+     * so newer rules or later data (going back to sleep after a first wake) correct it. A night the owner fixed
+     * (`manual`), removed (tombstone) or that came from Health Connect is never touched.
      */
     suspend fun recordFromDevice(events: List<ScreenEvent>, sessions: List<SleepSession>, fromMs: Long, nowMs: Long = clockNowMs()): SleepRunResult = mutex.withLock {
         val recorded = mutableListOf<String>()
         val upgraded = mutableListOf<String>()
+        val reestimated = mutableListOf<String>()
         val skipped = linkedMapOf<String, String>()
         val intervals = ScreenTimeline.intervals(events, fromMs, nowMs)
         val today = SleepEstimator.istDay(nowMs)
@@ -176,10 +191,19 @@ class SleepService(
                     val changes = changes(row, est.wakeMs, est.wakeMs - est.bedMs, est.asleepMin, est.interruptions, est.source, est.confidence)
                     if (append(listOf(HealthCommand.UpdateRecord(Id(id), changes, caps)), Actor.SYSTEM).isNotEmpty()) upgraded += date.toString()
                 }
+                row.subkind == SleepSource.SCREEN.code && est.source == SleepSource.SCREEN -> {
+                    val changes = changes(row, est.wakeMs, est.wakeMs - est.bedMs, est.asleepMin, est.interruptions, est.source, est.confidence)
+                    when {
+                        changes.isEmpty() -> skipped[date.toString()] = "already_recorded"
+                        append(listOf(HealthCommand.UpdateRecord(Id(id), changes, caps)), Actor.SYSTEM).isNotEmpty() -> reestimated += date.toString()
+                        else -> skipped[date.toString()] = "append_failed"
+                    }
+                }
+                row.subkind == SleepSource.MANUAL.code -> skipped[date.toString()] = "fixed_by_owner"
                 else -> skipped[date.toString()] = "already_recorded"
             }
         }
-        SleepRunResult(recorded, upgraded, skipped)
+        SleepRunResult(recorded, upgraded, skipped, reestimated)
     }
 
     /**

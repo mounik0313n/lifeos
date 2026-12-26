@@ -1,6 +1,7 @@
 package com.vaultflow.shared.engines
 
 import com.vaultflow.shared.model.IstTime
+import com.vaultflow.shared.skills.SkillSignals
 import kotlinx.serialization.Serializable
 import kotlin.math.ln
 
@@ -132,15 +133,24 @@ object AlignmentFeatures {
         return out
     }
 
-    /** Tokens of a bucket: title words (never for private apps) + repo name parts. */
+    /**
+     * The repo of a bucket: the configured repo root's name, else the project the IDE / terminal title names
+     * ([WorkContext], lane skills-work-real). Private apps have no title, so never an inferred one.
+     */
+    fun repoOf(a: WorkActivity): String? = a.repo?.takeIf { it.isNotBlank() } ?: if (a.isPrivate) null else WorkContext.projectOf(a.app, a.title)
+
+    /** Tokens of a bucket: title words (never for private apps) + repo / project name parts. */
     fun bucketTokens(a: WorkActivity): Set<String> =
-        (if (a.isPrivate) emptySet() else tokens(a.title)) + tokens(a.repo?.replace('-', ' ')?.replace('_', ' '))
+        (if (a.isPrivate) emptySet() else tokens(a.title)) + tokens(repoOf(a)?.replace('-', ' ')?.replace('_', ' '))
+
+    /** Skill domains of a bucket (Kotlin, Android, Git …) from the app, repo and non-private title. */
+    fun skillKeys(a: WorkActivity): Set<String> = SkillSignals.workKeys(a.app, if (a.isPrivate) null else a.title, repoOf(a))
 
     /** Weighted feature map of one activity. Private apps contribute app + exact title hash only. */
     fun of(a: WorkActivity): Map<String, Double> {
         val f = LinkedHashMap<String, Double>()
         f["app:" + WorkBucketing.normalizeApp(a.app)] = W_APP
-        a.repo?.let { f["repo:" + it.lowercase()] = W_REPO }
+        repoOf(a)?.let { f["repo:" + it.lowercase()] = W_REPO }
         if (a.titleHash != null) f["hash:" + a.titleHash.take(16)] = W_HASH
         else for (t in tokens(a.title)) f["tok:$t"] = W_TOKEN
         f["hour:" + IstTime.toLocalDateTime(a.bucketStartMs).hour] = W_HOUR
@@ -215,6 +225,8 @@ object AlignmentClassifier {
     private const val SIM_FACTOR = 0.9
     private const val BLOCK_BONUS = 1.15
     private const val WORD_HIT = 0.6
+    /** Cold-start hint: the bucket and the task name the same skill (an IDE on `.kt` files ~ "Kotlin flow cleanup"). */
+    const val DOMAIN_HIT = 0.4
 
     /** IDF over the candidate tasks' tokens (rarer words weigh more). */
     fun idf(tasks: List<AlignTask>): Map<String, Double> {
@@ -225,6 +237,10 @@ object AlignmentClassifier {
     }
 
     fun taskTokens(t: AlignTask): Set<String> = AlignmentFeatures.tokens(t.title) + AlignmentFeatures.tokens(t.projectTitle)
+
+    /** Skill domains each candidate task names (title + project title), computed once per day. */
+    fun taskSkills(tasks: List<AlignTask>): Map<String, Set<String>> =
+        tasks.associate { it.id to SkillSignals.catalogKeys(listOfNotNull(it.title, it.projectTitle).joinToString(" ")) }
 
     /**
      * Noisy-OR over the task words that also appear in the bucket's title / repo: each shared word adds
@@ -251,6 +267,7 @@ object AlignmentClassifier {
         idf: Map<String, Double> = idf(tasks),
         /** The plan block this bucket lies in (breaks ties toward the planned task). */
         context: CurrentBlock? = null,
+        skills: Map<String, Set<String>> = taskSkills(tasks),
     ): BucketMatch {
         labelFor(a, labels)?.let { l ->
             val d = l.data
@@ -262,8 +279,28 @@ object AlignmentClassifier {
                 else -> BucketMatch(MatchStatus.PROJECT, null, d.projectId, 1.0, MatchSource.LABEL)
             }
         }
+        val (best, bestScore, bestSource) = rank(a, tasks, model, idf, context, skills)
+        val features = AlignmentFeatures.of(a)
+        val notWork = model.score(features, AlignTargets.NOT_WORK)
+        return when {
+            notWork >= NOT_WORK_MIN && notWork > bestScore -> BucketMatch(MatchStatus.NOT_WORK, score = notWork, source = MatchSource.LEARNED)
+            best != null && bestScore >= MATCH_MIN -> BucketMatch(MatchStatus.MATCHED, best.id, best.projectId, bestScore, bestSource)
+            else -> BucketMatch(MatchStatus.UNRELATED, score = bestScore)
+        }
+    }
+
+    /** The best candidate task for [a] and its score, whatever the threshold (also the Work screen's one-tap question). */
+    fun rank(
+        a: WorkActivity,
+        tasks: List<AlignTask>,
+        model: AlignmentModel,
+        idf: Map<String, Double> = idf(tasks),
+        context: CurrentBlock? = null,
+        skills: Map<String, Set<String>> = taskSkills(tasks),
+    ): Triple<AlignTask?, Double, MatchSource> {
         val features = AlignmentFeatures.of(a)
         val tokens = AlignmentFeatures.bucketTokens(a)
+        val bucketSkills = if (skills.values.any { it.isNotEmpty() }) AlignmentFeatures.skillKeys(a) else emptySet()
         var best: AlignTask? = null
         var bestScore = 0.0
         var bestSource = MatchSource.NONE
@@ -272,7 +309,8 @@ object AlignmentClassifier {
                 model.score(features, AlignTargets.item(t.id)),
                 t.projectId?.let { PROJECT_FACTOR * model.score(features, AlignTargets.project(it)) } ?: 0.0,
             )
-            val sim = SIM_FACTOR * similarity(tokens, t, idf)
+            val domain = if (bucketSkills.isNotEmpty() && skills[t.id].orEmpty().any { it in bucketSkills }) DOMAIN_HIT else 0.0
+            val sim = SIM_FACTOR * maxOf(similarity(tokens, t, idf), domain)
             var combined = 1.0 - (1.0 - learned) * (1.0 - sim)
             if (context != null && context.itemId == t.id) combined = (combined * BLOCK_BONUS).coerceAtMost(1.0)
             if (combined > bestScore + 1e-9) {
@@ -281,11 +319,6 @@ object AlignmentClassifier {
                 bestSource = if (learned >= sim) MatchSource.LEARNED else MatchSource.SIMILAR
             }
         }
-        val notWork = model.score(features, AlignTargets.NOT_WORK)
-        return when {
-            notWork >= NOT_WORK_MIN && notWork > bestScore -> BucketMatch(MatchStatus.NOT_WORK, score = notWork, source = MatchSource.LEARNED)
-            best != null && bestScore >= MATCH_MIN -> BucketMatch(MatchStatus.MATCHED, best.id, best.projectId, bestScore, bestSource)
-            else -> BucketMatch(MatchStatus.UNRELATED, score = bestScore)
-        }
+        return Triple(best, bestScore, bestSource)
     }
 }

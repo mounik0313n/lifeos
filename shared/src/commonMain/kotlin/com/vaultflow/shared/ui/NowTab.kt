@@ -208,7 +208,8 @@ private fun NextCard(m: Modifier, state: VaultFlowUiState, layout: NowLayout, no
             ?: if (hero == null && guide == null) tr(S.NOW_EMPTY_BODY) else null
         if (sub != null) Text(sub, style = Vf.type.body, color = c.onAccent.copy(alpha = 0.72f), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = VfSpace.xs))
         Spacer(Modifier.weight(1f).heightIn(min = VfSpace.l))
-        Row(horizontalArrangement = Arrangement.spacedBy(VfSpace.s), verticalAlignment = Alignment.CenterVertically) {
+        // Device pass 2026-12-26: wraps instead of clipping ("Snooze 30m" showed as "Snooze" on a 360 dp phone).
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(VfSpace.s), verticalArrangement = Arrangement.spacedBy(VfSpace.s)) {
             when {
                 guide != null -> guide.buttons.take(if (compact) 2 else 3).forEachIndexed { i, b ->
                     BentoAccentButton(com.vaultflow.shared.guide.guideLabel(b), { onIntent(GuideIntent.Act(guide, b)) }, primary = i == 0, icon = if (i == 0) VfIcons.Check else null)

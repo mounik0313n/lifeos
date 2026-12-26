@@ -87,6 +87,8 @@ data class DayAlignment(
     val tasks: List<AlignTask>,
     val learnedExamples: Int,
     val labelCount: Int,
+    /** The one-tap question for the biggest unmatched session ("Was this for X? Yes / Not work"), or null. */
+    val ask: WorkAsk? = null,
 ) {
     val hasData: Boolean get() = activeSeconds > 0 || blocks.isNotEmpty()
 
@@ -94,6 +96,14 @@ data class DayAlignment(
         fun empty(day: String) = DayAlignment(day, null, 0, 0, 0, 0, 0, emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), NowStatus(NowKind.IDLE), emptyList(), 0, 0)
     }
 }
+
+/**
+ * One-tap cold-start question (lane skills-work-real): the biggest unlabeled, unmatched session of the day and the
+ * task it most likely was (best score under the match threshold, else the plan block it ran in). The answer is the
+ * ordinary `work.label` event, so it teaches the model like any other label. Shown on the screen only, never as a
+ * notification (no nudge budget used).
+ */
+data class WorkAsk(val session: WorkSession, val itemId: String, val taskTitle: String)
 
 /** Read-only contract for other lanes (overnight review): one day's plan-vs-laptop alignment. */
 fun interface DayAlignmentSource {
@@ -104,6 +114,7 @@ fun interface DayAlignmentSource {
 object DayAlignmentCalc {
     const val NOW_WINDOW_MIN = 15
     const val DRIFT_MIN_SEC = 5 * 60
+    const val ASK_MIN_SEC = 10 * 60
 
     fun compute(
         day: String,
@@ -117,11 +128,12 @@ object DayAlignmentCalc {
         labels: List<WorkLabel>,
     ): DayAlignment {
         val idf = AlignmentClassifier.idf(tasks)
+        val skills = AlignmentClassifier.taskSkills(tasks)
         val byId = tasks.associateBy { it.id }
         val plannedIds = blocks.mapNotNull { it.itemId }.toSet()
         fun blockAt(ms: Long) = blocks.firstOrNull { ms >= it.startAtMs && ms < it.endAtMs }
         val acts = activities.sortedWith(compareBy({ it.bucketStartMs }, { it.app }, { it.title ?: it.titleHash ?: "" }))
-        val matches = acts.map { a -> a to AlignmentClassifier.classify(a, tasks, model, labels, idf, blockAt(a.bucketStartMs + bucketMs / 2)) }
+        val matches = acts.map { a -> a to AlignmentClassifier.classify(a, tasks, model, labels, idf, blockAt(a.bucketStartMs + bucketMs / 2), skills) }
         fun titleOf(m: BucketMatch): String? = m.itemId?.let { byId[it]?.title }
             ?: m.projectId?.let { p -> tasks.firstOrNull { it.projectId == p }?.projectTitle }
 
@@ -165,6 +177,8 @@ object DayAlignmentCalc {
         val offApps = matches.filter { !it.second.isWork }.groupBy { WorkBucketing.normalizeApp(it.first.app) }
             .map { (app, v) -> AppTime(app, v.sumOf { it.first.seconds }) }
             .sortedWith(compareByDescending<AppTime> { it.seconds }.thenBy { it.app })
+        val sessions = sessions(matches, bucketMs, labels, ::titleOf)
+        val ask = askFor(sessions, acts, tasks, model, idf, skills, bucketMs, ::blockAt)
 
         return DayAlignment(
             day = day,
@@ -178,12 +192,39 @@ object DayAlignmentCalc {
             topOffPlanApps = offApps.take(3),
             blocks = lanes,
             segments = segments(matches, bucketMs, plannedIds, ::blockAt, ::titleOf),
-            sessions = sessions(matches, bucketMs, labels, ::titleOf),
+            sessions = sessions,
             now = nowStatus(nowMs, bucketMs, blockAt(nowMs), matches, ::titleOf),
             tasks = tasks,
             learnedExamples = model.examples,
             labelCount = model.labels,
+            ask = ask,
         )
+    }
+
+    /** The biggest unlabeled unmatched session (≥ [ASK_MIN_SEC]) and its most likely task, or null. */
+    private fun askFor(
+        sessions: List<WorkSession>,
+        acts: List<WorkActivity>,
+        tasks: List<AlignTask>,
+        model: AlignmentModel,
+        idf: Map<String, Double>,
+        skills: Map<String, Set<String>>,
+        bucketMs: Long,
+        blockAt: (Long) -> CurrentBlock?,
+    ): WorkAsk? {
+        if (tasks.isEmpty()) return null
+        val s = sessions.filter { !it.labeled && it.match.status == MatchStatus.UNRELATED && it.seconds >= ASK_MIN_SEC }
+            .sortedWith(compareByDescending<WorkSession> { it.seconds }.thenByDescending { it.startMs }.thenBy { it.key })
+            .firstOrNull() ?: return null
+        val key = AlignmentFeatures.titleKey(s.title, s.titleHash)
+        val rep = acts.filter {
+            WorkBucketing.normalizeApp(it.app) == s.app && it.repo == s.repo && AlignmentFeatures.titleKey(it.title, it.titleHash) == key &&
+                it.bucketStartMs >= s.startMs && it.bucketStartMs < s.endMs
+        }.maxWithOrNull(compareBy<WorkActivity> { it.seconds }.thenBy { -it.bucketStartMs }) ?: return null
+        val block = blockAt(rep.bucketStartMs + bucketMs / 2)
+        val (best, score, _) = AlignmentClassifier.rank(rep, tasks, model, idf, block, skills)
+        val pick = best?.takeIf { score > 0.0 } ?: block?.itemId?.let { id -> tasks.firstOrNull { it.id == id } } ?: return null
+        return WorkAsk(s, pick.id, pick.title)
     }
 
     /** Seconds of [a] inside [from, to), assuming its seconds are spread over its bucket. */

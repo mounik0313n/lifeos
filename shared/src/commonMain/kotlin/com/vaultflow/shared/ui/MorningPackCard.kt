@@ -55,7 +55,9 @@ fun MorningPackCard(pack: MorningPackUiModel, onIntent: (VaultFlowIntent) -> Uni
                 Column(Modifier.weight(1f)) {
                     Text("Morning briefing", style = Vf.type.title, color = c.text)
                     Text(
-                        (if (!expanded) "${pack.entries.size} items · " else "") + pack.day + if (pack.kind == "lite") " · lite (no night run)" else " · prepared overnight",
+                        // Device pass 2026-12-26: plain words, no ISO date / "lite (no night run)".
+                        (if (!expanded) "${pack.entries.size} items · " else "") + HumanFormat.friendlyDay(pack.day, null, com.vaultflow.shared.ui.i18n.LocalUiLang.current) +
+                            if (pack.kind == "lite") " · made without the overnight run" else " · prepared overnight",
                         style = Vf.type.caption,
                         color = c.textMuted,
                     )

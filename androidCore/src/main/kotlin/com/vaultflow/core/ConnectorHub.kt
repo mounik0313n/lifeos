@@ -78,10 +78,10 @@ class ConnectorHub(private val app: VaultFlowApplication, private val scope: Cor
         return out
     }
 
-    /** One automatic sleep pass (idempotent: a night is recorded once). Content-free result for logs / harness. */
+    /** One automatic sleep pass (idempotent; screen nights may be re-estimated). Content-free result for logs / harness. */
     suspend fun runSleep(nowMs: Long = System.currentTimeMillis()): String {
         val r = runCatching { sleep.await().run(nowMs) }.getOrNull() ?: return "error"
-        return "recorded=${r.recorded.size} upgraded=${r.upgraded.size} skipped=${r.skipped.values.joinToString("|")}".also { Log.i(TAG, "SLEEP $it") }
+        return r.summary().also { Log.i(TAG, "SLEEP $it") }
     }
 
     suspend fun refreshUi() {
@@ -98,7 +98,7 @@ class ConnectorHub(private val app: VaultFlowApplication, private val scope: Cor
                 lastPullAt = counters.lastPullAt,
                 detail = when {
                     counters.lastError != null -> "last error ${counters.lastError}"
-                    c.id == ConnectorIds.CALENDAR -> "${counters.fixedCreated} meetings added"
+                    c.id == ConnectorIds.CALENDAR -> "${counters.fixedCreated} meeting${if (counters.fixedCreated == 1L) "" else "s"} added"
                     else -> "${counters.recorded} records"
                 },
             )

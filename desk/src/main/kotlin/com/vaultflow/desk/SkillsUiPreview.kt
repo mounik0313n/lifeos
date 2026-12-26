@@ -33,14 +33,23 @@ internal object SkillsUiPreview {
         val skills = listOf(row("s-kotlin", "Kotlin", 3), row("s-compose", "Jetpack Compose", 2), row("s-sd", "System design", 1), row("s-guitar", "Guitar", 1))
         val st = SkillState(skills, practice = listOf(PracticeRow("p1", "s-sd", 45, nowMs - 2 * DAY), PracticeRow("p2", "s-sd", 30, nowMs - 20 * DAY)), target = null, plans = emptyList())
         val work = mutableListOf<SignalWork>()
-        val titles = listOf("PlannerEngine.kt - demo-app", "Composable previews - demo-app", "build.gradle.kts - demo-app", "Items.sq - demo-app", "PlannerTest.kt - demo-app", "demo-app - notes")
+        // Real-shaped Windows samples with NO repo roots configured (skills-work-real): the project comes from the
+        // IDE / terminal title, the skill from the app, the file type and the words.
+        val titles = listOf(
+            "studio64" to "demo-app \u2013 PlannerEngine.kt [demo-app.shared.commonMain]",
+            "code" to "Composable previews - demo-app - Visual Studio Code",
+            "code" to "build.gradle.kts - demo-app - Visual Studio Code",
+            "studio64" to "demo-app \u2013 Items.sq [demo-app.shared]",
+            "windowsterminal" to "MINGW64:/c/Dev/demo-app",
+            "studio64" to "demo-app \u2013 PlannerTest.kt [demo-app.shared.desktopTest]",
+        )
         for (d in 0 until 56) {
             val at = nowMs - d * DAY - 3 * 60 * MIN
             if (d % 7 == 5) continue // a rest day each week
             val n = if (d < 14) 5 else 3
             for (k in 0 until n) {
-                val t = titles[(d + k) % titles.size]
-                work += SignalWork("w$d-$k", at + k * 20 * MIN, "idea64", t, "demo-app", if (t.startsWith("Composable")) 25.0 else 35.0)
+                val (app, t) = titles[(d + k) % titles.size]
+                work += SignalWork("w$d-$k", at + k * 20 * MIN, app, t, null, if (t.startsWith("Composable")) 25.0 else 35.0)
             }
         }
         val logs = (0 until 10).map { SignalLog("lg$it", "guitar", 20, nowMs - (it * 3 + 1) * DAY) } +

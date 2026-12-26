@@ -89,8 +89,20 @@ object PhoneUiPrefs {
         return ThemeMode.entries.firstOrNull { it.name == stored } ?: ThemeMode.DARK
     }
 
-    fun setTheme(context: Context, mode: ThemeMode) =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putString(KEY_THEME, mode.name) }
+    /** Saves [mode] and matches the status / navigation bar icons to it (device pass: white icons on the light theme). */
+    fun setTheme(activity: android.app.Activity, mode: ThemeMode) {
+        activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putString(KEY_THEME, mode.name) }
+        applySystemBars(activity, mode)
+    }
+
+    fun applySystemBars(activity: android.app.Activity, mode: ThemeMode = theme(activity)) {
+        val systemDark = (activity.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val light = mode == ThemeMode.LIGHT || (mode == ThemeMode.SYSTEM && !systemDark)
+        androidx.core.view.WindowCompat.getInsetsController(activity.window, activity.window.decorView).apply {
+            isAppearanceLightStatusBars = light
+            isAppearanceLightNavigationBars = light
+        }
+    }
 
     /** Settings → Labs (OFF by default): early extras (Local MCP, Takeout, Scripts) in navigation. */
     fun labs(context: Context): Boolean = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_LABS, false)

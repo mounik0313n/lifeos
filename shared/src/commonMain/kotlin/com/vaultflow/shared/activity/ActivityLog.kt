@@ -207,7 +207,13 @@ object ActivityFormatter {
             is com.vaultflow.shared.events.ProjectCreatedPayload, is com.vaultflow.shared.events.ProjectDeletedPayload, is com.vaultflow.shared.events.ProjectUpdatedPayload,
             is com.vaultflow.shared.events.HabitDeletedPayload, is com.vaultflow.shared.events.HabitUpdatedPayload,
             -> r(ActivityCategory.LIFE, t(l, S.ACT_GOALS_CHANGED), group = "goals", many = many)
-            is CheckinRecordedPayload -> r(ActivityCategory.LIFE, t(l, S.ACT_CHECKIN, p.value))
+            // Device pass 2026-12-26: only energy is "N of 5"; a 10-min break read as "energy 10 of 5".
+            is CheckinRecordedPayload -> when {
+                p.kind == CheckinRecordedPayload.KIND_ENERGY -> r(ActivityCategory.LIFE, t(l, S.ACT_CHECKIN, p.value))
+                p.kind == com.vaultflow.shared.guide.GuideSnapshotReader.KIND_BREAK -> r(ActivityCategory.LIFE, t(l, S.ACT_BREAK, p.value), group = "break", many = t(l, S.ACT_BREAKS, "{n}"))
+                p.kind.startsWith(com.vaultflow.shared.guide.GuideSnapshotReader.PIN_PREFIX) -> r(ActivityCategory.PLAN, t(l, S.ACT_PINNED), group = "pin", many = many)
+                else -> r(ActivityCategory.LIFE, t(l, S.ACT_CHECKIN_OTHER), group = "checkin", many = many)
+            }
             is SkillPracticeLoggedPayload -> r(ActivityCategory.LIFE, t(l, S.ACT_SKILL_PRACTICE, p.minutes))
             is com.vaultflow.shared.events.SkillPayload -> r(ActivityCategory.LIFE, t(l, S.ACT_SKILL), group = "skill", many = many)
             is com.vaultflow.shared.events.FoodLoggedPayload, is com.vaultflow.shared.events.FoodRemovedPayload -> r(ActivityCategory.LIFE, t(l, S.ACT_FOOD), group = "food", many = many)

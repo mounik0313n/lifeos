@@ -68,10 +68,12 @@ fun GuardianTab(state: VaultFlowUiState, onIntent: (VaultFlowIntent) -> Unit) {
                 if (GuardianGates.showsProbes(g)) VfButton("Deep check", { onIntent(GuardianIntent.RunDeepChecks) }, kind = ButtonKind.GHOST, icon = VfIcons.Database, enabled = !g.running)
                 Spacer(Modifier.weight(1f))
                 val bad = g.incidents.size
+                // Device pass 2026-12-26: "All good" before any check ran (fresh start) was a claim with nothing behind it.
+                val checked = g.lastRunAtMs != null || g.components.isNotEmpty()
                 VfChip(
-                    if (bad == 0) "All good" else "$bad problem${if (bad == 1) "" else "s"}",
-                    tone = if (bad == 0) Tone.SUCCESS else Tone.DANGER,
-                    icon = if (bad == 0) VfIcons.Check else VfIcons.Warning,
+                    if (!checked) "Not checked yet" else if (bad == 0) "All good" else "$bad problem${if (bad == 1) "" else "s"}",
+                    tone = if (!checked) Tone.NEUTRAL else if (bad == 0) Tone.SUCCESS else Tone.DANGER,
+                    icon = if (!checked) null else if (bad == 0) VfIcons.Check else VfIcons.Warning,
                 )
             }
             val last = g.lastRunAtMs?.let { "Last checked ${IstFormatter.formatShort(it)}" } ?: "Not checked yet"
@@ -100,7 +102,12 @@ fun GuardianTab(state: VaultFlowUiState, onIntent: (VaultFlowIntent) -> Unit) {
                 }
             }
         }
-        item(key = "comp") {
+        if (g.components.isEmpty()) {
+            item(key = "comp-none") {
+                SectionHeader("Parts of the app")
+                Text("Shown after the first check (it runs on its own every 15 minutes, or tap Run checks now).", style = Vf.type.bodySmall, color = c.textMuted)
+            }
+        } else item(key = "comp") {
             SectionHeader("Parts of the app", count = g.components.size)
             VfCard {
                 g.components.forEachIndexed { i, comp ->

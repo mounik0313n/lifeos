@@ -49,7 +49,10 @@ import com.vaultflow.shared.engines.MatchStatus
 import com.vaultflow.shared.engines.NowKind
 import com.vaultflow.shared.engines.NowStatus
 import com.vaultflow.shared.engines.WorkAlignmentService
+import com.vaultflow.shared.engines.WorkAsk
 import com.vaultflow.shared.engines.WorkSession
+import com.vaultflow.shared.ui.kit.ButtonKind
+import com.vaultflow.shared.ui.kit.VfButton
 import com.vaultflow.shared.ui.i18n.S
 import com.vaultflow.shared.ui.i18n.tr
 import com.vaultflow.shared.ui.kit.EmptyArt
@@ -160,6 +163,7 @@ fun WorkSyncScreen(
         item(key = "wk-bento") { Bento(a, nowDetail) }
         top()
         if (message != null) item(key = "wk-msg") { Text(message, style = Vf.type.caption, color = c.textMuted) }
+        a?.ask?.let { ask -> item(key = "wk-ask:" + ask.session.key) { AskCard(ask, onLabel) } }
         if (a == null || a.activeSeconds == 0) {
             item(key = "wk-empty") {
                 VfCard { EmptyState(EmptyArt.CALENDAR, tr(S.WK_EMPTY_T), emptyBody ?: tr(S.WK_EMPTY_B)) }
@@ -189,6 +193,30 @@ fun WorkSyncScreen(
             }
         }
         bottom()
+    }
+}
+
+/** One-tap cold-start question for the biggest unmatched session (an ordinary `work.label` answer). */
+@Composable
+private fun AskCard(ask: WorkAsk, onLabel: (WorkSession, String?, Boolean) -> Unit) {
+    val c = Vf.colors
+    val s = ask.session
+    val where = s.app + (s.repo?.let { " · $it" } ?: "")
+    VfCard {
+        Text(tr(S.WK_ASK_T).uppercase(), style = Vf.type.overline, color = c.textMuted)
+        Text(
+            tr(S.WK_ASK_Q, workHm(s.seconds), where, ask.taskTitle.take(60)),
+            style = Vf.type.title, color = c.text, maxLines = 3, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = VfSpace.xs),
+        )
+        Text(
+            "${IstFormatter.formatTime(s.startMs)}–${IstFormatter.formatTime(s.endMs)}",
+            style = Vf.type.caption, color = c.textFaint, modifier = Modifier.padding(top = VfSpace.xxs),
+        )
+        Row(Modifier.padding(top = VfSpace.m), horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
+            VfButton(tr(S.WK_YES), { onLabel(s, ask.itemId, false) }, kind = ButtonKind.PRIMARY, icon = VfIcons.Check, touch = Vf.compact)
+            VfButton(tr(S.WK_NOT_WORK), { onLabel(s, null, true) }, kind = ButtonKind.GHOST, touch = Vf.compact)
+        }
     }
 }
 

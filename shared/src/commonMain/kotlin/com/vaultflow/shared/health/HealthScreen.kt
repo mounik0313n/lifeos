@@ -304,7 +304,7 @@ private fun RoutinesCard(v: HealthView, onAction: (HealthAction) -> Unit) {
             Row(Modifier.fillMaxWidth().padding(vertical = VfSpace.xxs), verticalAlignment = Alignment.CenterVertically) {
                 VfCheck(r.enabled, { onAction(HealthAction.SetRoutine(r.routine.key, !r.enabled)) }, description = r.routine.title)
                 Gap(VfSpace.s)
-                Text("  ${r.routine.title}", style = Vf.type.body, color = Vf.colors.text, modifier = Modifier.weight(1f))
+                Text(r.routine.title, style = Vf.type.body, color = Vf.colors.text, modifier = Modifier.weight(1f))
                 Text(r.routine.time + if (r.routine.rrule.contains("WEEKLY")) " Sun" else " daily", style = Vf.type.caption, color = Vf.colors.textMuted)
             }
         }

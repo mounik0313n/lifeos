@@ -217,6 +217,11 @@
             android:name=".NudgeActionReceiver"
             android:exported="false" />
 
+        <!-- Owner rules at their time (owner decision 2026-12-26): own immutable PendingIntent only. Not exported. -->
+        <receiver
+            android:name=".RuleTimeReceiver"
+            android:exported="false" />
+
         <receiver
             android:name=".ReminderActionReceiver"
             android:directBootAware="true"

@@ -76,7 +76,7 @@ class LifeDashboard(private val database: VaultFlowDatabase, private val coach: 
         val (fitWeek, fitTarget) = coach.fitnessWeek(today, now)
         return listOf(
             LifeRow(LifeAreas.HEALTH, "Health",
-                listOfNotNull(d.sleepMin?.let { "${it / 60}h${(it % 60).toString().padStart(2, '0')} sleep" }, d.steps?.let { "$it steps" }).joinToString(" · ").ifEmpty { "No Health Connect data" },
+                listOfNotNull(d.sleepMin?.let { "${it / 60}h ${it % 60}m sleep" }, d.steps?.let { "${grouped(it)} steps" }).joinToString(" · ").ifEmpty { "No Health Connect data" },
                 days.map { it.steps ?: 0 }),
             LifeRow(LifeAreas.FITNESS, "Fitness",
                 "${d.workoutMin} min today · ${fitWeek}${fitTarget?.let { "/$it" } ?: ""} min this week", days.map { it.workoutMin },
@@ -95,6 +95,9 @@ class LifeDashboard(private val database: VaultFlowDatabase, private val coach: 
                 days.map { it.screenMin }, attention = d.overLimit.isNotEmpty()),
         )
     }
+
+    /** 7877 → "7,877" (device pass 2026-12-26: the big number above already used the grouped form). */
+    private fun grouped(n: Int): String = n.toString().reversed().chunked(3).joinToString(",").reversed()
 
     /** Dose slots due now or in the last 24 h that are not marked yet (Life screen + Health dashboard). */
     fun dueDoses(now: Long = clockNowMs()): List<DoseSlotUi> = dueDoses(

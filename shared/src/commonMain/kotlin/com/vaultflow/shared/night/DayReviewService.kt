@@ -202,11 +202,29 @@ class DayReviewService(
         if (dt.hour < CATCH_UP_HOUR) return false
         val yesterday = dt.date.plus(DatePeriod(days = -1))
         if (review(yesterday.toString()) != null) return false
-        // Only a day the owner actually used (a plan, or anything recorded) gets a review.
-        val f = facts.read(yesterday, nowMs)
-        if (f.blocks.isEmpty() && f.doneTaskIds.isEmpty() && f.habitsDone == 0 && f.energy.isEmpty()) return false
+        if (!dayUsed(yesterday, nowMs)) return false
         reviewAndPlan(yesterday, TRIGGER_CATCH_UP)
         return true
+    }
+
+    /**
+     * Phone overnight job (owner decision 2026-12-26, `NightReviewWorker`): inside the 23:30–05:00 window it reviews
+     * tonight's day and drafts tomorrow; outside it, the 04:00 [catchUp]. Never twice per day: a stored review is
+     * reused and the draft is one per day. Returns true when it reviewed something.
+     */
+    suspend fun autoTick(nowMs: Long): Boolean {
+        if (!NightWindow.isInWindow(nowMs)) return catchUp(nowMs)
+        val day = NightWindow.nightDay(nowMs)
+        if (review(day.toString()) != null) return false
+        if (!dayUsed(day, nowMs)) return false
+        reviewAndPlan(day, TRIGGER_AUTO)
+        return true
+    }
+
+    /** Only a day the owner actually used (a plan, or anything recorded) gets an automatic review. */
+    private fun dayUsed(day: LocalDate, nowMs: Long): Boolean {
+        val f = facts.read(day, nowMs)
+        return !(f.blocks.isEmpty() && f.doneTaskIds.isEmpty() && f.habitsDone == 0 && f.energy.isEmpty())
     }
 
     private fun decode(raw: String): DayReviewedPayload? =
@@ -215,5 +233,6 @@ class DayReviewService(
     companion object {
         const val CATCH_UP_HOUR = 4
         const val TRIGGER_CATCH_UP = "catch_up"
+        const val TRIGGER_AUTO = "night_auto"
     }
 }

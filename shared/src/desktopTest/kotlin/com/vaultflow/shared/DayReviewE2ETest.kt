@@ -122,4 +122,38 @@ class DayReviewE2ETest {
         assertNotNull(db.dayReviewQueries.selectDayReview("2026-12-20").executeAsOneOrNull())
         assertEquals(false, rt.dayReview().catchUp(now), "only once")
     }
+    /** Owner decision (2026-12-26): NightReviewWorker → runtime.nightReviewTick() reviews tonight on its own, once a day. */
+    @Test
+    fun overnightTickReviewsTonightInTheWindowOnceAndSkipsUnusedDays() = runBlockingTest {
+        val db = createTestDatabase()
+        val rt = VaultFlowRuntime("phone_auto", Dispatchers.IO, { now }, { db })
+        rt.start()
+        val store = rt.awaitReady().eventStore
+        now = ist(20, 23, 45)
+        assertEquals(false, rt.nightReviewTick(), "an unused day gets no automatic review")
+        assertEquals(null, db.dayReviewQueries.selectDayReview("2026-12-20").executeAsOneOrNull())
+        store.append(
+            listOf(
+                Command.CreateItem(Id("t-y"), ItemSnapshot("task", "Water plants", estimateMin = 10), listOf(CapSource.USER)),
+                Command.CreateItem(Id("t-z"), ItemSnapshot("task", "Sort old notes", priority = 2, estimateMin = 30), listOf(CapSource.USER)),
+            ),
+            Actor.USER,
+        )
+        now = ist(21, 10)
+        rt.setTaskDone("t-y", true)
+        now = ist(21, 20)
+        assertEquals(false, rt.nightReviewTick(), "outside the window and before the night: nothing")
+        now = ist(21, 23, 40)
+        assertTrue(rt.nightReviewTick(), "the night window reviews tonight on its own")
+        val stored = assertNotNull(rt.dayReview().review("2026-12-21"))
+        assertEquals(com.vaultflow.shared.night.DayReviewService.TRIGGER_AUTO, stored.trigger)
+        assertNotNull(db.brainToolsQueries.selectPlanDraftById(DayPlanService.nightDraftId("2026-12-22")).executeAsOneOrNull(), "tomorrow is drafted")
+        assertEquals(false, rt.nightReviewTick(), "never twice")
+        now = ist(22, 2)
+        assertEquals(false, rt.nightReviewTick(), "after midnight it is still the same night")
+        now = ist(22, 7)
+        assertEquals(false, rt.nightReviewTick(), "the morning catch-up sees the review")
+        val reviews = db.vaultFlowQueries.selectAllEventsOrderedByHlc().executeAsList().count { it.type == "day.reviewed" }
+        assertEquals(1, reviews)
+    }
 }

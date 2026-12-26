@@ -160,7 +160,13 @@ private fun SkillsTile(m: LifeBentoModel, modifier: Modifier, open: () -> Unit) 
     val c = Vf.colors
     val s = m.skills
     BentoTile(tr(S.LB_SKILLS), VfIcons.Book, modifier, onClick = open) {
-        if (s.weekMin == 0) {
+        if (s.weekMin == 0 && s.suggested.isNotEmpty()) {
+            // Seen in the owner's own laptop work / tasks, not added yet: one tap opens Skills to Add or Hide.
+            Text(tr(S.LB_SKILLS_SEEN), style = Vf.type.caption, color = c.textMuted, maxLines = 1)
+            Text(s.suggested.joinToString(" \u00b7 "), style = Vf.type.title, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(VfSpace.xs))
+            Text(tr(S.LB_SKILLS_ADD), style = Vf.type.caption, color = c.accent, maxLines = 1)
+        } else if (s.weekMin == 0) {
             Text(tr(S.LB_SKILLS_NONE), style = Vf.type.bodySmall, color = c.textMuted, maxLines = 3)
         } else {
             Row(verticalAlignment = Alignment.Bottom) {

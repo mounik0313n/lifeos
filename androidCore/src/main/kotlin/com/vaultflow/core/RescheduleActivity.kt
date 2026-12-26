@@ -3,7 +3,6 @@ package com.vaultflow.core
 import android.app.NotificationManager
 import android.os.Bundle
 import android.util.Log
-import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.LaunchedEffect
@@ -30,7 +29,7 @@ import kotlinx.coroutines.withContext
 class RescheduleActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE) // shows a task title
+        SecureWindow.apply(this) // shows a task title (release only; debug skips it)
         val reminderId = intent.getStringExtra(ReminderReceiver.EXTRA_REMINDER_ID)
         val app = application as VaultFlowApplication
         if (reminderId == null || !app.ensureUnlockedInit()) {

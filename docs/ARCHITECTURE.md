@@ -481,6 +481,9 @@ data class Signal(val id: Id, val source: String, val kind: String,
 | Mail notifications (owner decision 2026-12-26) | Real-time listener | `email.received{hour_bucket, app, count}` from package + time only; **title/text never read** |
 
 **Owner decision (2026-12-26): sleep from phone inactivity.** The phone estimates each night from screen on/off/unlock moments (UsageEvents, no app names) with a pure deterministic `SleepEstimator` (longest screen-off block overlapping 20:00–12:00 IST, short wakes < 10 min merged, ≥ 3 h; a Health Connect sleep session wins) and records it once per night as `health.record.added` (`health_records` kind `sleep`, id `sleep:<date>`, caps `SENSOR:*`, never planner context); owner "Fix times" is an undoable `health.record.updated`. Read interface `SleepRepository.lastNights(n)`. Plan: `docs/plans/sleep-inactivity.md`.
+**Owner decision (2026-12-26): sleep accuracy.** Screen-on < 2 min without unlock (notification glow) is ignored; uses < 5 min apart are one wake-up episode; the night is chained across wakes < 20 min and must start and end with a screen-off stretch ≥ 45 min (no pre-sleep doze, no morning bursts); > 11 h is low confidence; recorded `screen` nights are re-estimated by system `health.record.updated` when the numbers change, never `manual` / Health Connect / removed nights. Plan: `docs/plans/sleep-inactivity.md` (accuracy pass).
+
+**Owner decision (2026-12-26): time rules fire on time on the phone.** CORE arms one wake-up (`RuleTimeAlarm`: `setExactAndAllowWhileIdle` when `canScheduleExactAlarms()`, else the inexact while-idle fallback) at `RulesEngine.nextTimeTriggerAt()`, re-armed after every evaluation, rule change, app start/boot and the 15-min tick; nudge budget, quiet hours and cooldowns unchanged.
 
 **SignalBus:** `SharedFlow<Signal>` → Rules engine (real time) + `signals` table (hot tier, TTL 7–30 days) → Night Mind.
 
@@ -535,6 +538,8 @@ NIGHT_START ────┼─ A2 phone delta sync          ─┐
            J assemble Morning Pack → sync to phone
            K night report → Guardian
 ```
+**Owner decision (2026-12-26): the phone's overnight day review runs on its own** (`NightReviewWorker`, unique periodic WorkManager job every 30 min: inside 23:30–05:00 it reviews tonight's day and drafts tomorrow, after 04:00 it catches up an unreviewed yesterday; a used day only, never twice per day). Goodnight and the app-start catch-up are unchanged.
+
 **Fallback:** if Desk isn't reachable by 01:00, the phone runs A2 → B(lite) → C → J(lite) alone.
 
 **Owner decision (2026-12-26): day review + next-day draft.** New step E0 (soft deps A1–A3, B) runs the deterministic `DayReviewEngine` (no LLM) over the day's read models (planned vs done tasks, blocks done / skipped / moved, carry-overs, habits, focus minutes, sleep, plan alignment, energy, 7-day trend, learned capacity) and appends an Irreversible `day.reviewed` (numbers + ids only, USER caps) projected into `day_reviews` (per-day LWW by HLC); step E then drafts tomorrow with the real day planner as `plan.draft` `nightdraft:<day>` (carry-overs first, capacity from the last 7 days) that the owner accepts through the existing draft flow. The phone runs the same review + draft on Goodnight and as a catch-up at first open after 04:00. Plan: `docs/plans/night-day-review.md`.
@@ -658,6 +663,7 @@ classify bucket → project (Reflex head 'project' + repo mapping) → work time
 drift detection: plan says Project P, actual = distraction category for ≥ 10 min → nudge (budgeted)
 ```
 **Owner decision (2026-12-26): work-plan sync is learned, not rule-based.** A deterministic `AlignmentModel` (no LLM) matches each 5-min bucket (app, repo, title words or private-title hash, hour) to a task/project from the owner's own behaviour: buckets during blocks later marked done are evidence, "This was for X" / "Not work" answers on the Work screen are strong labels (Irreversible `signal.recorded` kind `work.label`, actor + caps USER, synced; a newer answer or `clear` supersedes), IDF token overlap with task/project titles is the cold-start fallback; learned weights are derived and rebuildable (in memory). Drift nudges use it (unrelated / not-work app during a task block ≥ threshold) instead of fixed site lists; the §10 budget, quiet hours, cooldown and mutes are unchanged. `DayAlignmentSource.forDay(day)` is the read-only contract for the overnight review. Plan: `docs/plans/work-plan-sync.md`.
+**Owner decision (2026-12-26): skills and work read the laptop as it really is.** With no repo roots configured, the project comes from IDE / editor / terminal titles (`WorkContext.projectOf`, read-time only); app names map to skills (`SkillCatalog.APP_HINTS`, also for private-list apps whose titles stay hashed); practised minutes of ADDED skills from that evidence feed Life / Goals / Patterns (`LifeDay.skillMin`), suggestions only after Add; the Work screen asks one on-screen question about the biggest unmatched session (answer = the existing `work.label`, no notification, no budget). Plan: `docs/plans/skills-work-real.md`.
 
 ---
 
@@ -690,6 +696,7 @@ UI event ─▶ Intent ─▶ Reducer/UseCase ─▶ Command ─▶ EventStore �
 - **Build:** Gradle dependency verification (`verification-metadata.xml`), pinned versions, no Firebase/analytics/crash SDKs, an SBOM generated per build, and checks that the build is reproducible.
 - **Desk:** binds to the LAN interface only. An OS firewall denies outbound traffic for Desk except to its paired peer subnet. llama.cpp is bound to `127.0.0.1`.
 - **Owner decision (2026-12-26): sync also over the owner's Tailscale tailnet; Desk binds LAN + Tailscale interfaces only; LINK tries LAN then the tailnet hint; CORE unchanged, no INTERNET.** Tailscale addresses = 100.64.0.0/10 or fd7a:115c:a1e0::/48 (or a private address on the adapter named "Tailscale"); never `0.0.0.0` or a public interface. LINK dials only LAN / Tailscale IP literals. Firewall: `scripts/sync-firewall.ps1` allows the sync port on the Private LAN profile and on the Tailscale adapter only.
+- **Owner decision (2026-12-26): FLAG_SECURE skipped in debug builds only for device UI verification; release unchanged.** (`SecureWindow`: the installed package's `FLAG_DEBUGGABLE`; MainActivity, PairActivity, RescheduleActivity.)
 - **Logs:** a structured local ring buffer with no content in logs (IDs and codes only), encrypted at rest.
 - **Database encryption:** SQLCipher from Slice 2 behind `DbFactory` with a fixed dev passphrase; H1 adds key wrapping (Keystore/StrongBox, DPAPI/Keychain), biometric/device-credential lock, 15-min auto-lock, and `FLAG_SECURE`. Owner decision (2026-12-25): app lock and sensitive re-auth are opt-in and OFF by default; encryption at rest unchanged.
 - **Provenance & isolation:** `items`, `episodes`, `facts`, few-shot examples, and Morning Pack entries carry `caps`; planner context builder accepts only `USER` provenance. Device-local `local_*` tables are never synced.

@@ -86,6 +86,16 @@ class SkillService(
         return assemble(st, signalInput(st, nowMs), nowMs)
     }
 
+    /**
+     * Practised minutes of the owner's ADDED skills per IST day (laptop work, done tasks, habits, Skills-screen
+     * practice; Life quick logs excluded because Life counts them itself). Read-only. Lane skills-work-real.
+     */
+    fun trackedPractice(nowMs: Long = clockNowMs()): SkillSignalsResult {
+        val st = state()
+        if (st.skills.isEmpty()) return SkillSignalsResult(emptyList(), emptyList(), 0, 0, 0, emptyList())
+        return SkillSignals.compute(signalInput(st, nowMs), nowMs)
+    }
+
     /** Adds a skill the engine suggested (owner tap "Add"): ordinary `skill.created`, level = what the evidence shows. */
     suspend fun addSuggested(key: String, nowMs: Long = clockNowMs()): SkillResult {
         val sug = view(nowMs).suggestions.firstOrNull { it.key == key } ?: return SkillResult.Invalid("no such suggestion")

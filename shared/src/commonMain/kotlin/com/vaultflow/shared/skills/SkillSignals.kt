@@ -1,5 +1,7 @@
 package com.vaultflow.shared.skills
 
+import com.vaultflow.shared.engines.WorkBucketing
+import com.vaultflow.shared.engines.WorkContext
 import com.vaultflow.shared.events.SkillTargetEntry
 import com.vaultflow.shared.events.SkillTargetProfile
 import com.vaultflow.shared.model.IstTime
@@ -92,6 +94,14 @@ data class SkillSignalsResult(
     val streakDays: Int,
     /** Minutes per IST day for the last 7 days (oldest first), across all visible skills. */
     val days7: List<Int>,
+    /**
+     * Practised minutes of the skills the owner ADDED, per IST day (`yyyy-MM-dd` → skill name → minutes), from every
+     * source except Life quick logs (those are counted by the Life read model itself). Feeds Life / Goals
+     * ("Practice a skill 20 minutes a day") so laptop work in a tracked skill moves them (lane skills-work-real).
+     */
+    val trackedByDay: Map<String, Map<String, Int>> = emptyMap(),
+    /** Same, one number per day; a sample that fits two tracked skills counts once. */
+    val trackedDayTotal: Map<String, Int> = emptyMap(),
 )
 
 /**
@@ -156,6 +166,19 @@ object SkillSignals {
             out += Lex(k, e.name, e.area, null, e.aliases + k, e.blockers)
         }
         return out
+    }
+
+    private val catalogLex: List<Lex> by lazy { lexicon(SkillSignalInput()) }
+
+    /** Catalogue skill keys named by [text] (no tracked keywords): used by the Work matcher's skill-domain hint. */
+    fun catalogKeys(text: String): Set<String> = match(catalogLex, text)
+
+    /** Catalogue skill keys of one laptop sample: app hint + repo / inferred project + non-private title. */
+    fun workKeys(app: String, title: String?, repo: String?): Set<String> = match(catalogLex, workText(app, title, repo))
+
+    private fun workText(app: String, title: String?, repo: String?): String {
+        val a = WorkBucketing.normalizeApp(app)
+        return listOfNotNull(app, SkillCatalog.APP_HINTS[a], repo?.takeIf { it.isNotBlank() } ?: WorkContext.projectOf(a, title), title).joinToString(" ")
     }
 
     private fun match(lex: List<Lex>, text: String): Set<String> {
@@ -226,12 +249,13 @@ object SkillSignals {
             val u = Unit("t:${t.id}", t.at, (t.estimateMin ?: DEFAULT_TASK_MIN).coerceIn(5, 480).toDouble(), SkillSource.TASK, keys.associateWith { 1.0 }, ctx)
             if (keys.isEmpty()) pending += Triple(u.id, u, ctx) else units += u
         }
-        // Desk work samples: app + repo + non-private title words.
+        // Desk work samples: app + what the app itself says (IDE / terminal / git client) + repo (or the project the
+        // IDE / terminal title names) + non-private title words (file extensions like `.kt` included).
         for (w in input.work) {
             if (w.minutes <= 0.0) continue
-            val text = listOfNotNull(w.app, w.repo, w.title).joinToString(" ")
-            val keys = match(lex, text)
-            val ctx = w.repo?.takeIf { it.isNotBlank() }?.let { "repo:${it.lowercase()}" }
+            val keys = match(lex, workText(w.app, w.title, w.repo))
+            val project = w.repo?.takeIf { it.isNotBlank() } ?: WorkContext.projectOf(w.app, w.title)
+            val ctx = project?.let { "repo:${it.lowercase()}" }
             val u = Unit("w:${w.id}", w.at, w.minutes, SkillSource.WORK, keys.associateWith { 1.0 }, ctx)
             if (keys.isEmpty()) pending += Triple(u.id, u, ctx) else units += u
         }
@@ -315,7 +339,25 @@ object SkillSignals {
             streak++
             d = d.plus(DatePeriod(days = -1))
         }
+        // Practised minutes of ADDED skills per IST day (quick logs excluded: the Life read model counts those).
+        val trackedNames = lex.filter { it.skillId != null }.associate { it.key to it.name }
+        val byDay = HashMap<String, HashMap<String, Double>>()
+        val dayTotal = HashMap<String, Double>()
+        for (u in units.distinctBy { it.id }) {
+            if (u.source == SkillSource.LOG || u.skills.keys.none { it in trackedNames }) continue
+            val dk = IstTime.toLocalDateTime(u.at).date.toString()
+            val m = byDay.getOrPut(dk) { HashMap() }
+            var share = 0.0
+            for ((k, wgt) in u.skills) {
+                val name = trackedNames[k] ?: continue
+                m[name] = (m[name] ?: 0.0) + u.minutes * wgt
+                share += wgt
+            }
+            dayTotal[dk] = (dayTotal[dk] ?: 0.0) + u.minutes * share.coerceAtMost(1.0)
+        }
         return SkillSignalsResult(
+            trackedByDay = byDay.mapValues { (_, m) -> m.mapValues { it.value.roundToInt() }.filterValues { it > 0 } }.filterValues { it.isNotEmpty() },
+            trackedDayTotal = dayTotal.mapValues { it.value.roundToInt() }.filterValues { it > 0 },
             signals = signals.sortedWith(compareByDescending<SkillSignal> { it.tracked }.thenByDescending { it.minutes30d }.thenBy { it.key }),
             suggestions = suggestions,
             minutes7d = counted.filter { it.at >= since7 }.sumOf { it.minutes }.roundToInt(),

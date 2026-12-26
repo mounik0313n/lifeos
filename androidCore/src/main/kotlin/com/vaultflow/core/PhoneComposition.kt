@@ -54,7 +54,9 @@ class PhoneComposition(
         private set
 
     val guardian: GuardianEngine = run {
-        val config = GuardianConfig()
+        // Device pass 2026-12-26: the phone cycle is a 15-min WorkManager job that Doze often defers, so a 15-min SLA
+        // flagged every part "Slow · not responding lately" after any gap. Stale = 3 missed periods on the phone.
+        val config = GuardianConfig().let { d -> d.copy(slaMs = d.slaMs.mapValues { (_, v) -> maxOf(v, PHONE_MIN_SLA_MS) }) }
         val core = GuardianComponents.core(
             runtime.guardianPorts(), config, sandbox = null, probes = null,
             rearmReminders = { reminders.rearmAll(clock()) }, // §7 re-arm playbook rung
@@ -86,6 +88,8 @@ class PhoneComposition(
             scope.launch { engines.startSuspend("sync") { sync.start() } }
         }
         engines.start("guardian_schedule") { GuardianWorker.schedule(app) }
+        engines.start("night_review_schedule") { NightReviewWorker.schedule(app) } // overnight day review on its own
+        if (!safeMode) engines.start("rule_alarm") { rearmRuleAlarm() } // time rules on time (also re-armed on boot via app start)
         // markCleanStart runs in VaultFlowApplication once the DB + reminders are OK, even if an engine here failed:
         // otherwise one engine bug would put the phone into safe mode on the next start.
     }
@@ -95,13 +99,24 @@ class PhoneComposition(
         val report = guardian.runCycle(trigger)
         if (!safeMode) {
             runCatching { connectors?.pullAll() }
-            runCatching { rules?.onTimeTick() }
+            runCatching { ruleTimeTick() }
             runCatching { life?.tick(rules) } // coach: missed-dose / evening / weekly cards + budgeted nudges
             runCatching { runtime.guideTick(AndroidNudgeSink(app)) } // GUIDE routines (DEVICE-PENDING)
         }
         return report
     }
+
+    /** Time rules: evaluate now, then arm the wake-up for the next time rule ([RuleTimeAlarm]). */
+    suspend fun ruleTimeTick() {
+        if (safeMode) return
+        runCatching { rules?.onTimeTick() }
+        rearmRuleAlarm()
+    }
+
+    fun rearmRuleAlarm() = RuleTimeAlarm.arm(app, rules?.let { runCatching { it.nextTimeTriggerAt() }.getOrNull() })
 }
+
+private const val PHONE_MIN_SLA_MS = 45L * 60_000L
 
 /** H2 safe-mode start counter (device-local prefs): 2 unfinished starts in a row → safe mode. */
 class PhoneStartGuard(context: Context) {

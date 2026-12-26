@@ -4,7 +4,6 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
-import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.collectAsState
@@ -75,8 +74,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         val activityStartNs = SystemClock.elapsedRealtimeNanos()
         super.onCreate(savedInstanceState)
-        // H1 (§19): FLAG_SECURE on all CORE UI (no screenshots/recording/recents thumbnail); DEVICE-PENDING.
-        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        PhoneUiPrefs.applySystemBars(this) // bar icons follow the app theme
+        SecureWindow.apply(this) // H1 (§19): FLAG_SECURE on all CORE UI in release; skipped in debug builds (owner decision 2026-12-26)
         notificationsAsk.requestIfNeeded()
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) { override fun handleOnBackPressed() { backPresses.tryEmit(Unit) } })
         handleLaunchIntent(intent, mode = "cold", fallbackStartNs = activityStartNs)

@@ -2331,6 +2331,16 @@ class VaultFlowRuntime(
     /** Dashboard lane: daily work-life score. Null until the DB is open. */
     suspend fun workLifeSource(): WorkLifeScoreSource? = stateMutex.withLock { guideServiceRef }
 
+    /**
+     * Phone overnight day review (owner decision 2026-12-26, `NightReviewWorker`): the 23:30–05:00 window review of
+     * tonight's day + tomorrow's draft, or the 04:00 catch-up. Idempotent per day (see [DayReviewService.autoTick]).
+     */
+    suspend fun nightReviewTick(): Boolean = withContext(ioDispatcher) {
+        val did = dayReview().autoTick(clockNowMs())
+        if (did) refreshStateAwait()
+        did
+    }
+
     /** Routines tick (Desk sensor loop, phone periodic worker, app start). Cards / drafts / queued approvals only. */
     suspend fun guideTick(sink: NudgeSink? = null): List<RoutineRun> = withContext(ioDispatcher) {
         val runs = guideService().tick(sink)

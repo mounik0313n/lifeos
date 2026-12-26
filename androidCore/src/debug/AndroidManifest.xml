@@ -71,6 +71,7 @@
             <intent-filter>
                 <action android:name="com.vaultflow.core.debug.SLEEP_ESTIMATE" />
                 <action android:name="com.vaultflow.core.debug.SLEEP_DUMP" />
+                <action android:name="com.vaultflow.core.debug.SLEEP_TRACE" />
             </intent-filter>
         </receiver>
 

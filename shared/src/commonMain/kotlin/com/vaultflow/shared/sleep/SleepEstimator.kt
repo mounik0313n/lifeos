@@ -110,14 +110,29 @@ object SleepEstimator {
     const val MIN_MS = 60_000L
     const val HOUR_MS = 3_600_000L
 
-    /** Screen-on shorter than this inside a sleep block is a wake-up ("checking the time"), not the end of sleep. */
-    const val SHORT_WAKE_MS = 10 * MIN_MS
+    /**
+     * A screen-on with no unlock shorter than this is a notification lighting the screen (or a glance at the lock
+     * screen): it is not a wake-up and does not split sleep. Unlocked use, or the screen on at least this long, is use.
+     */
+    const val GLOW_MS = 2 * MIN_MS
 
-    /** A screen-on this short with no unlock is a notification lighting the screen: merged, not counted. */
-    const val GLANCE_MS = MIN_MS
+    /** Uses closer together than this are one wake-up episode ("on, off, on again" while checking the phone once). */
+    const val EPISODE_JOIN_MS = 5 * MIN_MS
+
+    /** A wake-up episode shorter than this inside the night is a wake-up, not the end of sleep. */
+    const val SHORT_WAKE_MS = 20 * MIN_MS
+
+    /**
+     * A night starts and ends with a screen-off stretch at least this long: short dozes before falling asleep and
+     * the bursts of phone use after waking (screen off a few minutes between them) are never part of the night.
+     */
+    const val SEGMENT_MIN_MS = 45 * MIN_MS
 
     /** Shortest block that counts as a night. */
     const val MIN_SLEEP_MS = 3 * HOUR_MS
+
+    /** Longer than this is not trusted: still recorded, but as a rough guess (phone left on a desk, a day off). */
+    const val LONG_NIGHT_MS = 11 * HOUR_MS
 
     /** Health Connect sessions closer than this are one night. */
     const val SESSION_JOIN_MS = 60 * MIN_MS
@@ -141,10 +156,12 @@ object SleepEstimator {
      * The night that ends on IST [day], or null when there is none yet (still asleep / phone still off, no block of
      * at least 3 h, or no screen data reaching back far enough). Health Connect sessions win when one covers ≥ 3 h.
      *
-     * Screen rule: the screen-off gaps between [intervals] (within [fromMs, toMs]) are joined across short wakes
-     * (< 10 min screen-on); the joined block with the most overlap with the night window is the night if it lasts
-     * ≥ 3 h, has ended (screen came on after it), started after [fromMs] (bedtime is known) and its wake time falls
-     * between 23:00 the evening before and 18:00 on [day].
+     * Screen rule (see [episodes]): notification glows are dropped; the remaining uses are grouped into wake-up
+     * episodes; the screen-off stretches between episodes are chained across short episodes (< 20 min) and each
+     * chain is trimmed so it starts and ends with a stretch of ≥ 45 min. The chain with the most overlap with the
+     * night window is the night if it lasts ≥ 3 h, has ended (screen came on after it), started after [fromMs]
+     * (bedtime is known) and its wake time falls between 23:00 the evening before and 18:00 on [day]. Wake-ups =
+     * episodes inside the night.
      */
     fun estimate(day: Long, intervals: List<ScreenInterval>, fromMs: Long, toMs: Long, sessions: List<SleepSession> = emptyList()): SleepEstimate? =
         fromSessions(day, sessions, intervals) ?: fromScreen(day, intervals, fromMs, toMs)
@@ -167,54 +184,74 @@ object SleepEstimator {
         }
         val best = joined.filter { overlap(it.start, it.end, w) > 0 && it.end - it.start >= MIN_SLEEP_MS && wakeOk(day, it.end) }
             .maxWithOrNull(compareBy<SleepSession> { overlap(it.start, it.end, w) }.thenBy { it.end - it.start }) ?: return null
-        val inside = intervals.filter { it.onAt > best.start && it.offAt < best.end }
-        val wakes = inside.filter { it.unlocked || it.lengthMs >= GLANCE_MS }
-        val awake = inside.sumOf { it.lengthMs }
+        val inside = episodes(intervals, best.start, best.end).filter { it.start > best.start && it.end < best.end }
+        val awake = inside.sumOf { it.end - it.start }
         return SleepEstimate(
-            day, best.start, best.end, ((best.end - best.start - awake) / MIN_MS).toInt(), (awake / MIN_MS).toInt(), wakes.size,
+            day, best.start, best.end, ((best.end - best.start - awake) / MIN_MS).toInt(), (awake / MIN_MS).toInt(), inside.size,
             0.95, SleepSource.HEALTH_CONNECT,
         )
     }
 
-    private data class Block(val start: Long, val end: Long, val awakeMs: Long, val wakes: Int, val openStart: Boolean, val openEnd: Boolean)
+    /** A wake-up episode: one or more uses (unlocked, or screen on ≥ [GLOW_MS]) less than 5 min apart. */
+    data class Episode(val start: Long, val end: Long)
+
+    /** Wake-up episodes from [intervals] clipped to [fromMs, toMs]; notification glows are dropped. */
+    fun episodes(intervals: List<ScreenInterval>, fromMs: Long, toMs: Long): List<Episode> {
+        val uses = intervals.asSequence()
+            .map { ScreenInterval(maxOf(it.onAt, fromMs), minOf(it.offAt, toMs), it.unlocked) }
+            .filter { it.offAt > it.onAt && (it.unlocked || it.lengthMs >= GLOW_MS) }
+            .sortedBy { it.onAt }.toList()
+        val out = mutableListOf<Episode>()
+        for (u in uses) {
+            val last = out.lastOrNull()
+            if (last != null && u.onAt - last.end < EPISODE_JOIN_MS) out[out.size - 1] = Episode(last.start, maxOf(last.end, u.offAt))
+            else out += Episode(u.onAt, u.offAt)
+        }
+        return out
+    }
+
+    private data class Block(val start: Long, val end: Long, val awakeMs: Long, val wakes: Int)
+
+    private data class Gap(val start: Long, val end: Long) {
+        val length: Long get() = end - start
+    }
+
+    /** All candidate nights in [fromMs, toMs] (chained, trimmed screen-off stretches), oldest first. */
+    private fun blocks(intervals: List<ScreenInterval>, fromMs: Long, toMs: Long): List<Block> {
+        val eps = episodes(intervals, fromMs, toMs)
+        // Screen-off stretches between episodes, and which episode follows each one (null = data ends).
+        val gaps = mutableListOf<Gap>()
+        var cursor = fromMs
+        for (e in eps) {
+            if (e.start > cursor) gaps += Gap(cursor, e.start)
+            cursor = maxOf(cursor, e.end)
+        }
+        if (toMs > cursor) gaps += Gap(cursor, toMs)
+        // Chain stretches across short episodes.
+        val chains = mutableListOf<MutableList<Gap>>()
+        for (g in gaps) {
+            val chain = chains.lastOrNull()
+            val prev = chain?.last()
+            if (chain != null && prev != null && g.start - prev.end < SHORT_WAKE_MS) chain += g else chains += mutableListOf(g)
+        }
+        return chains.mapNotNull { chain ->
+            val first = chain.indexOfFirst { it.length >= SEGMENT_MIN_MS }
+            val last = chain.indexOfLast { it.length >= SEGMENT_MIN_MS }
+            if (first < 0) return@mapNotNull null
+            val kept = chain.subList(first, last + 1)
+            val start = kept.first().start
+            val end = kept.last().end
+            val asleep = kept.sumOf { it.length }
+            Block(start, end, (end - start) - asleep, kept.size - 1)
+        }
+    }
 
     private fun fromScreen(day: Long, intervals: List<ScreenInterval>, fromMs: Long, toMs: Long): SleepEstimate? {
         if (toMs <= fromMs) return null
-        val ons = intervals.filter { it.offAt > fromMs && it.onAt < toMs }.sortedBy { it.onAt }
-        // Screen-off gaps between the on-intervals.
-        data class Gap(val start: Long, val end: Long)
-        val gaps = mutableListOf<Gap>()
-        var cursor = fromMs
-        for (i in ons) {
-            if (i.onAt > cursor) gaps += Gap(cursor, i.onAt)
-            cursor = maxOf(cursor, i.offAt)
-        }
-        if (toMs > cursor) gaps += Gap(cursor, toMs)
-        if (gaps.isEmpty()) return null
-        // Join gaps across short wakes into blocks.
-        val blocks = mutableListOf<Block>()
-        var cur: Block? = null
-        for (g in gaps) {
-            val c = cur
-            if (c == null) {
-                cur = Block(g.start, g.end, 0L, 0, g.start <= fromMs, g.end >= toMs)
-                continue
-            }
-            val between = ons.filter { it.onAt >= c.end && it.offAt <= g.start }
-            val wakeMs = g.start - c.end
-            if (wakeMs < SHORT_WAKE_MS) {
-                val counted = between.count { it.unlocked || it.lengthMs >= GLANCE_MS }
-                cur = c.copy(end = g.end, awakeMs = c.awakeMs + wakeMs, wakes = c.wakes + counted, openEnd = g.end >= toMs)
-            } else {
-                blocks += c
-                cur = Block(g.start, g.end, 0L, 0, false, g.end >= toMs)
-            }
-        }
-        cur?.let { blocks += it }
         val w = window(day)
-        val best = blocks.filter { overlap(it.start, it.end, w) > 0 && it.end - it.start >= MIN_SLEEP_MS }
+        val best = blocks(intervals, fromMs, toMs).filter { overlap(it.start, it.end, w) > 0 && it.end - it.start >= MIN_SLEEP_MS }
             .maxWithOrNull(compareBy<Block> { overlap(it.start, it.end, w) }.thenBy { it.end - it.start }) ?: return null
-        if (best.openEnd || best.openStart) return null // still asleep, or bedtime is before the data starts
+        if (best.end >= toMs || best.start <= fromMs) return null // still asleep, or bedtime is before the data starts
         if (!wakeOk(day, best.end)) return null
         val length = best.end - best.start
         val asleep = ((length - best.awakeMs) / MIN_MS).toInt()
@@ -222,19 +259,22 @@ object SleepEstimator {
     }
 
     /**
-     * Confidence 0.1..0.9 for a screen-based night: lower for many wake-ups, a very short or very long block, or a
-     * bedtime / wake time far from the usual night (a phone left on a desk all evening looks like that).
+     * Confidence 0.1..0.9 for a screen-based night: lower for many wake-ups, much time awake, a very short or very
+     * long block, or a bedtime / wake time far from the usual night (a phone left on a desk all evening looks like
+     * that). Longer than 11 h is always a rough guess.
      */
     private fun score(b: Block): Double {
         var s = 0.85
         val length = b.end - b.start
-        s -= 0.05 * (b.wakes - 2).coerceIn(0, 5)
+        s -= 0.05 * (b.wakes - 2).coerceIn(0, 6)
+        if (b.awakeMs * 10 > length) s -= 0.1 // awake more than 10 % of the night
         if (length < 4 * HOUR_MS) s -= 0.15
-        if (length > 12 * HOUR_MS) s -= 0.25
+        if (length > 10 * HOUR_MS) s -= 0.15
         val bedMin = istMinuteOfDay(b.start)
         if (bedMin in (12 * 60) until (19 * 60)) s -= 0.2 // went "to bed" in the afternoon / early evening
         val wakeMin = istMinuteOfDay(b.end)
         if (wakeMin in (13 * 60) until (20 * 60)) s -= 0.15
+        if (length > LONG_NIGHT_MS) s = minOf(s, 0.45)
         return s.coerceIn(0.1, 0.9)
     }
 }

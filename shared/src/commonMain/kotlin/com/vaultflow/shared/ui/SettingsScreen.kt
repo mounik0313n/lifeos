@@ -58,7 +58,7 @@ internal fun SettingsScreen(
         SectionHeader(tr(S.SET_GROUP_GENERAL))
         VfCard {
             if (onRunSetup != null) {
-                SettingRow(VfIcons.Target, tr(S.SET_YOUR_SETUP), tr(S.SET_YOUR_SETUP_BODY)) {
+                SettingRow(VfIcons.Target, tr(S.SET_YOUR_SETUP), tr(S.SET_YOUR_SETUP_BODY), stackTrailing = Vf.compact) { // phone: button under the text (it squeezed the text to 5 lines)
                     VfButton(tr(S.SET_RUN_SETUP), onRunSetup, kind = ButtonKind.GHOST, icon = VfIcons.Refresh, compact = true)
                 }
                 VfDivider(Modifier.padding(vertical = VfSpace.m))

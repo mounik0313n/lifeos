@@ -57,10 +57,104 @@ class SleepEstimatorTest {
 
     @Test
     fun aLongWakeSplitsTheNightAndTheLongerPartWins() {
-        // 23:00–01:00 asleep, 15 min on the phone, back to sleep 01:15–07:00.
-        val e = assertNotNull(est(night(ist(25, 23, 0), ist(26, 7, 0), listOf(on(ist(26, 1, 0), ist(26, 1, 15))))))
-        assertEquals(ist(26, 1, 15), e.bedMs)
+        // 23:00–01:00 asleep, 30 min on the phone, back to sleep 01:30–07:00.
+        val e = assertNotNull(est(night(ist(25, 23, 0), ist(26, 7, 0), listOf(on(ist(26, 1, 0), ist(26, 1, 30))))))
+        assertEquals(ist(26, 1, 30), e.bedMs)
         assertEquals(ist(26, 7, 0), e.wakeMs)
+    }
+
+    @Test
+    fun aFifteenMinuteWakeInTheNightIsOneWakeUp() {
+        val e = assertNotNull(est(night(ist(25, 23, 0), ist(26, 7, 0), listOf(on(ist(26, 1, 0), ist(26, 1, 15))))))
+        assertEquals(ist(25, 23, 0), e.bedMs)
+        assertEquals(ist(26, 7, 0), e.wakeMs)
+        assertEquals(1, e.interruptions)
+        assertEquals(15, e.awakeMin)
+    }
+
+    /** Pattern seen on a real phone (synthetic times): notifications light the screen all night, never unlocked. */
+    @Test
+    fun notificationGlowsAllNightAreNotWakeUpsAndDoNotSplitSleep() {
+        val r = Random(7)
+        val bed = ist(25, 23, 30)
+        val wake = ist(26, 7, 0)
+        val glows = (0 until 40).map { i ->
+            val at = bed + 5 * min + i * 11 * min + r.nextLong(0, 60_000L)
+            on(at, at + r.nextLong(3_000L, 110_000L), unlocked = false)
+        }
+        val e = assertNotNull(est(night(bed, wake, glows)))
+        assertEquals(bed, e.bedMs)
+        assertEquals(wake, e.wakeMs)
+        assertEquals(0, e.interruptions)
+        assertEquals(450, e.asleepMin)
+        assertEquals(SleepConfidence.HIGH, e.confidence)
+    }
+
+    @Test
+    fun aScreenOnWithoutUnlockForMinutesIsAWakeUp() {
+        val e = assertNotNull(est(night(ist(25, 23, 0), ist(26, 7, 0), listOf(on(ist(26, 3, 0), ist(26, 3, 4), unlocked = false)))))
+        assertEquals(1, e.interruptions)
+        assertEquals(4, e.awakeMin)
+    }
+
+    @Test
+    fun checkingThePhoneSeveralTimesInAMinuteIsOneWakeUp() {
+        val t = ist(26, 3, 0)
+        val burst = listOf(on(t, t + 10_000L), on(t + 50_000L, t + 110_000L), on(t + 4 * min, t + 4 * min + 30_000L))
+        val e = assertNotNull(est(night(ist(25, 23, 0), ist(26, 7, 0), burst)))
+        assertEquals(1, e.interruptions)
+        assertEquals(ist(25, 23, 0), e.bedMs)
+        assertEquals(ist(26, 7, 0), e.wakeMs)
+    }
+
+    /**
+     * Pattern seen on a real phone (synthetic times): phone put down, picked up again for a few minutes before
+     * falling asleep; after waking, many short bursts of use with the screen off a few minutes between them. The
+     * night is only the long stretch: the doze before and the morning bursts are not sleep and not wake-ups.
+     */
+    @Test
+    fun morningBurstsAndAShortDozeBeforeSleepAreNotPartOfTheNight() {
+        val bed = ist(26, 0, 42)
+        val wake = ist(26, 7, 21)
+        val evening = listOf(on(ist(25, 21, 0), ist(25, 23, 59)), on(ist(26, 0, 13), ist(26, 0, 13) + 2_000L, unlocked = false), on(ist(26, 0, 35), bed))
+        var t = wake
+        val r = Random(3)
+        val morning = mutableListOf<ScreenInterval>()
+        while (t < ist(26, 10, 30)) {
+            val len = r.nextLong(1, 11) * min
+            morning += on(t, t + len)
+            t += len + r.nextLong(1, 9) * min
+        }
+        val e = assertNotNull(est(evening + morning, now = ist(26, 11, 0)))
+        assertEquals(bed, e.bedMs)
+        assertEquals(wake, e.wakeMs)
+        assertEquals(0, e.interruptions)
+        assertEquals(399, e.asleepMin)
+    }
+
+    @Test
+    fun aRestlessNightWithAShortStretchInTheMiddleIsStillOneNight() {
+        // 23:00–01:00 asleep, 2 min check, 28 min off, 2 min check, asleep until 07:00.
+        val checks = listOf(on(ist(26, 1, 0), ist(26, 1, 2)), on(ist(26, 1, 30), ist(26, 1, 32)))
+        val e = assertNotNull(est(night(ist(25, 23, 0), ist(26, 7, 0), checks)))
+        assertEquals(ist(25, 23, 0), e.bedMs)
+        assertEquals(ist(26, 7, 0), e.wakeMs)
+        assertEquals(2, e.interruptions)
+    }
+
+    @Test
+    fun goingBackToSleepAfterAFirstWakeExtendsTheNight() {
+        // Up at 06:30 for 8 min, back to sleep until 08:15.
+        val e = assertNotNull(est(night(ist(25, 23, 30), ist(26, 8, 15), listOf(on(ist(26, 6, 30), ist(26, 6, 38)))), now = ist(26, 10, 0)))
+        assertEquals(ist(26, 8, 15), e.wakeMs)
+        assertEquals(1, e.interruptions)
+    }
+
+    @Test
+    fun overElevenHoursIsARoughGuess() {
+        val e = assertNotNull(est(night(ist(25, 21, 0), ist(26, 8, 30)), now = ist(26, 11, 0)))
+        assertEquals(690, e.asleepMin)
+        assertEquals(SleepConfidence.LOW, e.confidence)
     }
 
     @Test

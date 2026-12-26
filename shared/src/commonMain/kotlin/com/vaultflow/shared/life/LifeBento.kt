@@ -37,7 +37,11 @@ data class BentoHealth(
 /** Last night ([lastMin]) and the 7-night average; both null = no sleep data yet (neutral tile). */
 data class BentoSleep(val lastMin: Int?, val avgMin: Int?, val week: List<Int?>)
 
-data class BentoSkills(val weekMin: Int, val top: List<Pair<String, Int>>, val week: List<Int>)
+/**
+ * [suggested] = skills the skill map saw in the owner's own work but not added yet (names, best first); shown when
+ * nothing is practised yet instead of a dead "log practice" line (lane skills-work-real).
+ */
+data class BentoSkills(val weekMin: Int, val top: List<Pair<String, Int>>, val week: List<Int>, val suggested: List<String> = emptyList())
 
 data class BentoWork(val focusMin: Int, val tasksDone: Int, val tasksPlanned: Int, val planPct: Int?, val week: List<Int>)
 
@@ -47,6 +51,7 @@ class LifeBentoBuilder(
     private val clockNowMs: () -> Long,
 ) {
     private val goalsService = GoalsService(database, eventStore, clockNowMs)
+    private val skillService = com.vaultflow.shared.skills.SkillService(database, eventStore, clockNowMs)
 
     /** [days] = the last 7 [LifeDay]s (oldest first, today last) the dashboard already built. */
     fun build(days: List<LifeDay>, tasksToday: Pair<Int, Int>, now: Long = clockNowMs()): LifeBentoModel {
@@ -62,6 +67,8 @@ class LifeBentoBuilder(
             .mapNotNull { r -> r.limit_min?.let { r.category to it.toInt() } }.toMap()
         val sleeps = days.map { it.sleepMin }
         val known = sleeps.filterNotNull().filter { it > 0 }
+        val skillWeek = days.sumOf { it.skillMin }
+        val suggested = if (skillWeek > 0) emptyList() else runCatching { skillService.view(now).suggestions.map { it.name }.take(3) }.getOrDefault(emptyList())
         return LifeBentoModel(
             goals = goals.take(4),
             goalCount = goals.size,
@@ -77,11 +84,12 @@ class LifeBentoBuilder(
             ),
             sleep = BentoSleep(sleeps.lastOrNull()?.takeIf { it > 0 }, if (known.isEmpty()) null else known.sum() / known.size, sleeps),
             skills = BentoSkills(
-                weekMin = days.sumOf { it.skillMin },
+                weekMin = skillWeek,
                 top = days.flatMap { it.skillMinBySkill.entries }.groupBy({ it.key }, { it.value }).mapValues { it.value.sum() }
                     .entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key }).take(2)
                     .map { LifeCapture.display(it.key) to it.value },
                 week = days.map { it.skillMin },
+                suggested = suggested,
             ),
             work = BentoWork(d?.focusMin ?: 0, tasksToday.first, tasksToday.second, d?.planAdherencePct, days.map { it.focusMin }),
         )

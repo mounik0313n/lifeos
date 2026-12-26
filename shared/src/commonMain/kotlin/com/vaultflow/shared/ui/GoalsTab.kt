@@ -87,7 +87,8 @@ private fun GoalsSummary(goals: GoalsUiState) {
     val c = Vf.colors
     val big = if (Vf.compact) 24 else 30
     VfSurface(Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = VfSpace.l, vertical = VfSpace.m), verticalAlignment = Alignment.CenterVertically) {
+        // Top-aligned: a caption that wraps to 2 lines (e.g. "habits done today" on a phone) keeps the numbers level.
+        Row(Modifier.fillMaxWidth().padding(horizontal = VfSpace.l, vertical = VfSpace.m), verticalAlignment = Alignment.Top) {
             BigNumber("${active.count { GoalProgressText.onTrack(it.progress) }}/${active.size}", tr(S.GH_ON_TRACK), Modifier.weight(1f), size = big)
             Box(Modifier.width(VfSize.hairline).height(36.dp).background(c.border))
             Spacer(Modifier.width(VfSpace.l))

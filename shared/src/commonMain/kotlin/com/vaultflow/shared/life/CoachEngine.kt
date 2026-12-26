@@ -151,6 +151,23 @@ class CoachEngine(
     private val goals = database.goalsQueries
     private val work = database.workQueries
     private val workReader = WorkSignalReader(database)
+    private val skillService by lazy { com.vaultflow.shared.skills.SkillService(database, eventStore, clockNowMs) }
+    private var skillDaysKey: Pair<Long, Long>? = null
+    private var skillDays: com.vaultflow.shared.skills.SkillSignalsResult? = null
+
+    /**
+     * Practised minutes of ADDED skills per IST day from the skill map's evidence (laptop work in that skill, done
+     * tasks, habits, Skills-screen practice), cached per (event count, minute) so a 30-day range reads it once
+     * (lane skills-work-real). Quick logs are not in it: [day] reads those directly.
+     */
+    private fun trackedSkills(nowMs: Long): com.vaultflow.shared.skills.SkillSignalsResult? {
+        val key = database.nightQueries.countEvents().executeAsOne() to nowMs / 60_000L
+        if (key == skillDaysKey) return skillDays
+        val v = runCatching { skillService.trackedPractice(nowMs) }.getOrNull()
+        skillDays = v
+        skillDaysKey = key
+        return v
+    }
 
     // ---------------- per-day numbers ----------------
 
@@ -176,6 +193,10 @@ class CoachEngine(
         }
         val fit = life.selectLiveLogsBetween(LIFE_LOG_FITNESS, from, to).executeAsList()
         val skills = life.selectLiveLogsBetween(LIFE_LOG_SKILL, from, to).executeAsList()
+        val tracked = trackedSkills(nowMs)
+        val trackedBySkill = tracked?.trackedByDay?.get(date.toString()).orEmpty().mapKeys { LifeCapture.slug(it.key) }
+        val skillBySlug = skills.groupBy { it.log_key }.mapValues { (_, v) -> v.sumOf { it.minutes.toInt() } }.toMutableMap()
+        for ((k, v) in trackedBySkill) skillBySlug[k] = (skillBySlug[k] ?: 0) + v
 
         val acts = workReader.activitiesBetween(from, to, nowMs)
         val blocks = vf.selectActivePlanBlocksForDay(date.toString()).executeAsList().filter { it.kind == DayPlanService.KIND_TASK }
@@ -204,8 +225,8 @@ class CoachEngine(
             sleepMin = health?.first, steps = health?.second,
             dosesScheduled = scheduled, dosesTaken = taken, dosesMissed = missed,
             workoutMin = fit.sumOf { it.minutes.toInt() },
-            skillMin = skills.sumOf { it.minutes.toInt() },
-            skillMinBySkill = skills.groupBy { it.log_key }.mapValues { (_, v) -> v.sumOf { it.minutes.toInt() } },
+            skillMin = skills.sumOf { it.minutes.toInt() } + (tracked?.trackedDayTotal?.get(date.toString()) ?: 0),
+            skillMinBySkill = skillBySlug.filterValues { it > 0 },
             focusMin = focusActs.sumOf { it.seconds } / 60,
             plannedDeepMin = deep.sumOf { ((it.second - it.first) / 60_000L).toInt() },
             focusInDeepMin = deep.sumOf { (s, e) -> focusActs.sumOf { overlapSec(it, s, e) } } / 60,

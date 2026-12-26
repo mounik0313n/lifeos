@@ -147,6 +147,24 @@ class RulesEngine(
         out
     }.also { if (it.any { f -> f.eventIds.isNotEmpty() || f.actionId != null }) onStateChanged() }
 
+    /**
+     * Owner decision (2026-12-26): time rules fire on time. The next moment (UTC ms, strictly after [now]) at which an
+     * active [RuleTrigger.AtTime] rule of this device is due: today's time when it is still ahead and the rule has not
+     * fired today, else tomorrow's. Null = no time rule. The phone arms one wake-up at this moment and re-arms after
+     * every evaluation, rule change and boot; the 15-min tick still covers the grace window. Reads only.
+     */
+    fun nextTimeTriggerAt(now: Long = clockNowMs()): Long? {
+        val t = IstTime.toLocalDateTime(now)
+        val dayStart = IstTime.toEpochMs(LocalDateTime(t.date, LocalTime(0, 0)))
+        return activeRules().mapNotNull { r ->
+            val trig = r.trigger as? RuleTrigger.AtTime ?: return@mapNotNull null
+            val today = dayStart + trig.minuteOfDayIst * MINUTE_MS
+            val last = conn.selectRuleState(r.id).executeAsOneOrNull()?.last_fired_at
+            val firedToday = last != null && IstTime.toLocalDateTime(last).date == t.date
+            if (today > now && !firedToday) today else today + DAY_MS
+        }.minOrNull()
+    }
+
     /** Place triggers have no producer yet (no location connector in Slice 10); kept for the §10 contract. */
     suspend fun onPlace(placeId: String, now: Long = clockNowMs()): List<RuleFiring> = mutex.withLock {
         activeRules().filter { (it.trigger as? RuleTrigger.AtPlace)?.placeId == placeId }
@@ -433,6 +451,8 @@ class RulesEngine(
 
     companion object {
         const val WEEK_MS = 7L * 86_400_000L
+        private const val DAY_MS = 86_400_000L
+        private const val MINUTE_MS = 60_000L
         private const val DRAFT_ID = "draft"
 
         const val KIND_RULE = "rule"

@@ -90,7 +90,7 @@ fun SleepCard(summary: SleepSummary?, onAction: (SleepCardAction) -> Unit, modif
             }
             summary.nightsTracked == 0 && last == null ->
                 if (summary.tracksHere) Empty(tr(S.SLP_EMPTY_PHONE_TITLE), tr(S.SLP_EMPTY_PHONE_BODY)) else Empty(tr(S.SLP_EMPTY_DESK_TITLE), tr(S.SLP_EMPTY_DESK_BODY))
-            else -> Filled(summary)
+            else -> Filled(summary, onFix = { editing = true })
         }
         if (!editing && summary.needsUsageAccess && summary.nightsTracked > 0) {
             Row(Modifier.padding(top = VfSpace.s), verticalAlignment = Alignment.CenterVertically) {
@@ -112,7 +112,7 @@ private fun Empty(title: String, body: String, action: (@Composable () -> Unit)?
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Filled(s: SleepSummary) {
+private fun Filled(s: SleepSummary, onFix: () -> Unit) {
     val c = Vf.colors
     val last = s.lastNight
     BoxWithConstraints(Modifier.fillMaxWidth().padding(top = VfSpace.m)) {
@@ -160,6 +160,10 @@ private fun Filled(s: SleepSummary) {
         }
         val conf = if (last.source == SleepSource.SCREEN && last.confidence == SleepConfidence.LOW) " · " + tr(S.SLP_CONF_LOW) else ""
         Text(src + conf, style = Vf.type.caption, color = c.textFaint, modifier = Modifier.padding(top = VfSpace.s))
+        // A screen-based night we are not sure about: the fix is one tap away, right under the evidence.
+        if (last.source == SleepSource.SCREEN && last.confidence != SleepConfidence.HIGH) {
+            VfButton(tr(S.SLP_LOOKS_WRONG), onFix, kind = ButtonKind.GHOST, icon = VfIcons.Edit, compact = true)
+        }
     }
 }
 

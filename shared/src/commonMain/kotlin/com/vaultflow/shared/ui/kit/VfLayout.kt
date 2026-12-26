@@ -349,20 +349,22 @@ fun SectionHeader(
     // Inside a VfCard the card padding already spaces the header; the full top gap would double it.
     val top = if (LocalInVfCard.current) VfSpace.xs else VfSpace.l
     Row(modifier.fillMaxWidth().padding(top = top, bottom = VfSpace.s), verticalAlignment = Alignment.CenterVertically) {
-        // Visual revamp 2026-12-26: readable title-case headers (owner: "tiny grey uppercase headers"), count in a quiet pill.
-        Text(title, style = Vf.type.title.copy(fontSize = 15.sp, lineHeight = 20.sp), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (count != null) {
-            Spacer(Modifier.width(VfSpace.s))
-            Box(Modifier.clip(VfRadius.pill).background(c.sunken).padding(horizontal = VfSpace.s - VfSpace.xxs, vertical = VfSpace.xxs / 2)) {
-                Text(count.toString(), style = Vf.type.label, color = c.textMuted)
+        // Device pass 2026-12-26: the caption sits under the title (up to 2 lines). Beside the title it was cut to
+        // "nothing ..." on a real 360 dp phone, so the hint was lost exactly where it was needed.
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                // Visual revamp 2026-12-26: readable title-case headers (owner: "tiny grey uppercase headers"), count in a quiet pill.
+                Text(title, style = Vf.type.title.copy(fontSize = 15.sp, lineHeight = 20.sp), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                if (count != null) {
+                    Spacer(Modifier.width(VfSpace.s))
+                    Box(Modifier.clip(VfRadius.pill).background(c.sunken).padding(horizontal = VfSpace.s - VfSpace.xxs, vertical = VfSpace.xxs / 2)) {
+                        Text(count.toString(), style = Vf.type.label, color = c.textMuted)
+                    }
+                }
             }
-        }
-        if (caption != null) {
-            Spacer(Modifier.width(VfSpace.s))
-            // The caption takes all the free width (a second weighted spacer used to halve it and clip short captions).
-            Text(caption, style = Vf.type.caption, color = c.textFaint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        } else {
-            Spacer(Modifier.weight(1f))
+            if (caption != null) {
+                Text(caption, style = Vf.type.caption, color = c.textFaint, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = VfSpace.xxs / 2))
+            }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(VfSpace.xs), verticalAlignment = Alignment.CenterVertically, content = action)
     }

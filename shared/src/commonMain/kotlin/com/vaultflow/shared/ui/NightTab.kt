@@ -190,7 +190,7 @@ private fun HeroCard(rv: DayReviewUiModel, tomorrow: TomorrowDraftUiModel?, nowM
                     )
                     if (rv.unplannedDone > 0) Text(VfStrings.get(S.REV_UNPLANNED, lang, rv.unplannedDone), style = Vf.type.caption, color = c.textFaint)
                     Spacer(Modifier.size(VfSpace.m))
-                    for (line in DayReviewText.lines(rv, tomorrow, lang, draftIsToday(tomorrow, nowMs))) {
+                    for (line in DayReviewText.lines(rv, tomorrow, lang, draftIsToday(tomorrow, nowMs, rv.day))) {
                         Row(Modifier.padding(vertical = VfSpace.xxs), verticalAlignment = Alignment.Top) {
                             Box(Modifier.padding(top = 7.dp).size(6.dp).clip(CircleShape).background(c.accent))
                             Spacer(Modifier.width(VfSpace.s))
@@ -218,8 +218,12 @@ private fun HeroCard(rv: DayReviewUiModel, tomorrow: TomorrowDraftUiModel?, nowM
     }
 }
 
-private fun draftIsToday(d: TomorrowDraftUiModel?, nowMs: Long?): Boolean =
-    d != null && nowMs != null && d.day == com.vaultflow.shared.model.IstTime.toLocalDateTime(nowMs).date.toString()
+/** The planned day is today: the draft is for today, or (no draft) the reviewed day was before today (device pass 2026-12-26: it said "tomorrow" the next morning). */
+private fun draftIsToday(d: TomorrowDraftUiModel?, nowMs: Long?, reviewedDay: String? = null): Boolean {
+    if (nowMs == null) return false
+    val today = com.vaultflow.shared.model.IstTime.toLocalDateTime(nowMs).date.toString()
+    return if (d != null) d.day == today else reviewedDay != null && reviewedDay < today
+}
 
 @Composable
 private fun WeekCard(week: List<ReviewDayBar>, lang: UiLang, modifier: Modifier) {
@@ -242,10 +246,13 @@ private fun SlippedCard(rv: DayReviewUiModel, tomorrow: TomorrowDraftUiModel?, m
     DashCardBox(modifier) {
         DashCardTitle(tr(S.REV_SLIPPED))
         if (rv.slipped.isEmpty()) {
+            // Device pass 2026-12-26: slipped tasks done or removed since the review are hidden, so "every planned task
+            // got done" was false next to "0 of 2". Say it honestly when not everything planned was done.
+            val allDone = rv.tasksDone >= rv.tasksPlanned
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(VfIcons.Check, null, tint = c.accent, modifier = Modifier.size(VfSize.iconM))
                 Spacer(Modifier.width(VfSpace.s))
-                Text(tr(S.REV_NOTHING_SLIPPED), style = Vf.type.bodySmall, color = c.textMuted)
+                Text(tr(if (allDone) S.REV_NOTHING_SLIPPED else S.REV_SLIPPED_CLEARED), style = Vf.type.bodySmall, color = c.textMuted)
             }
             return@DashCardBox
         }
@@ -437,19 +444,19 @@ private fun MemorySection(night: NightUiState, onIntent: (VaultFlowIntent) -> Un
     val c = Vf.colors
     SectionHeader(tr(S.REV_MEMORY), caption = tr(S.REV_MEMORY_CAP))
     DetailsDisclosure(label = tr(S.REV_MEMORY), hideLabel = tr(S.REV_MEMORY)) {
-        VfButton(if (showArchived) "Hide archived" else "Show archived", { showArchived = !showArchived }, kind = ButtonKind.GHOST, compact = true)
+        VfButton(tr(if (showArchived) S.GH_HIDE_ARCHIVED else S.GH_SHOW_ARCHIVED), { showArchived = !showArchived }, kind = ButtonKind.GHOST, compact = true)
         val facts = night.facts.filter { showArchived || !it.archived }
         VfCard {
-            Text("Things about you", style = Vf.type.overline, color = c.textMuted)
-            if (facts.isEmpty()) Text("Nothing yet.", style = Vf.type.bodySmall, color = c.textMuted, modifier = Modifier.padding(top = VfSpace.xs))
+            Text(tr(S.REV_MEM_FACTS), style = Vf.type.overline, color = c.textMuted)
+            if (facts.isEmpty()) Text(tr(S.REV_MEM_NONE), style = Vf.type.bodySmall, color = c.textMuted, modifier = Modifier.padding(top = VfSpace.xs))
             facts.forEachIndexed { i, f ->
                 if (i > 0) VfDivider(Modifier.padding(vertical = VfSpace.xs))
                 MemoryRow(
                     title = "${f.subject} \u00B7 ${f.predicate} \u00B7 ${f.obj}",
                     chips = {
-                        if (f.status != "active") VfChip(f.status.replaceFirstChar { it.uppercase() })
-                        if (f.superseded) VfChip("Replaced", tone = Tone.WARNING)
-                        if (f.archived) VfChip("archived")
+                        if (f.status != "active") VfChip(if (f.status == "candidate") tr(S.REV_MEM_CANDIDATE) else f.status.replaceFirstChar { it.uppercase() })
+                        if (f.superseded) VfChip(tr(S.REV_MEM_REPLACED), tone = Tone.WARNING)
+                        if (f.archived) VfChip(tr(S.REV_MEM_ARCHIVED))
                         ProvenanceChip(f.caps)
                     },
                     archived = f.archived,
@@ -460,8 +467,8 @@ private fun MemorySection(night: NightUiState, onIntent: (VaultFlowIntent) -> Un
         Spacer(Modifier.size(VfSpace.m))
         val episodes = night.episodes.filter { showArchived || !it.archived }
         VfCard {
-            Text("Days", style = Vf.type.overline, color = c.textMuted)
-            if (episodes.isEmpty()) Text("Nothing yet.", style = Vf.type.bodySmall, color = c.textMuted, modifier = Modifier.padding(top = VfSpace.xs))
+            Text(tr(S.REV_MEM_DAYS), style = Vf.type.overline, color = c.textMuted)
+            if (episodes.isEmpty()) Text(tr(S.REV_MEM_NONE), style = Vf.type.bodySmall, color = c.textMuted, modifier = Modifier.padding(top = VfSpace.xs))
             episodes.take(60).forEachIndexed { i, e ->
                 if (i > 0) VfDivider(Modifier.padding(vertical = VfSpace.xs))
                 MemoryRow(
@@ -469,7 +476,7 @@ private fun MemorySection(night: NightUiState, onIntent: (VaultFlowIntent) -> Un
                     chips = {
                         VfChip(HumanFormat.friendlyDay(e.day, null), icon = VfIcons.Plan)
                         if (e.sensitivity != "normal") VfChip(e.sensitivity.replaceFirstChar { it.uppercase() }, tone = Tone.WARNING, icon = VfIcons.Shield)
-                        if (e.archived) VfChip("Archived")
+                        if (e.archived) VfChip(tr(S.REV_MEM_ARCHIVED))
                         ProvenanceChip(e.caps)
                     },
                     archived = e.archived,
@@ -543,7 +550,7 @@ private fun MemoryRow(title: String, chips: @Composable () -> Unit, archived: Bo
             Text(title, style = Vf.type.body, color = if (archived) c.textMuted else c.text)
             Row(Modifier.padding(top = VfSpace.xs), horizontalArrangement = Arrangement.spacedBy(VfSpace.xs)) { chips() }
         }
-        VfIconButton(VfIcons.Archive, if (archived) "Restore" else "Archive", onArchive, size = VfSize.controlS)
+        VfIconButton(VfIcons.Archive, tr(if (archived) S.REV_MEM_RESTORE else S.REV_MEM_ARCHIVE), onArchive, size = VfSize.controlS)
     }
 }
 

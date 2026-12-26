@@ -1,6 +1,8 @@
 package com.vaultflow.shared.sleep
 
+import com.vaultflow.shared.connectors.ConnectorIds
 import com.vaultflow.shared.createTestDatabase
+import com.vaultflow.shared.events.HealthRecordSnapshot
 import com.vaultflow.shared.events.GoalSnapshot
 import com.vaultflow.shared.events.HealthRecordAddedPayload
 import com.vaultflow.shared.events.HealthRecordUpdatedPayload
@@ -9,9 +11,11 @@ import com.vaultflow.shared.health.HealthPlannerContext
 import com.vaultflow.shared.health.HealthService
 import com.vaultflow.shared.model.Actor
 import com.vaultflow.shared.model.CapSource
+import com.vaultflow.shared.model.Id
 import com.vaultflow.shared.model.IstTime
 import com.vaultflow.shared.store.EventStore
 import com.vaultflow.shared.store.GoalsService
+import com.vaultflow.shared.store.HealthCommand
 import com.vaultflow.shared.store.VaultFlowDatabase
 import com.vaultflow.shared.ui.GoalUiModel
 import com.vaultflow.shared.ui.GoalsUiState
@@ -196,5 +200,116 @@ class SleepFlowE2ETest {
         for (e in phone.store.readAllRawEvents()) desk.store.applyRemote(e)
         assertEquals(before, desk.sleep.reader.lastNights(7, desk.clock))
         assertNotNull(HealthService(desk.db, desk.store, { desk.clock }).view(desk.clock).sleep?.lastNight)
+    }
+
+    private fun use(from: Long, to: Long): List<ScreenEvent> =
+        listOf(ScreenEvent(from, ScreenEvent.Kind.ON), ScreenEvent(from + 1000, ScreenEvent.Kind.UNLOCK), ScreenEvent(to, ScreenEvent.Kind.OFF))
+
+    private fun glow(at: Long, seconds: Int): List<ScreenEvent> =
+        listOf(ScreenEvent(at, ScreenEvent.Kind.ON), ScreenEvent(at + seconds * 1000L, ScreenEvent.Kind.OFF))
+
+    /**
+     * Two noisy nights (synthetic, modelled on a real phone's pattern): notifications light the screen through the
+     * night, one real 2-min check, and after waking many short bursts of use with the screen off in between.
+     */
+    private fun twoNoisyNights(): List<ScreenEvent> {
+        val out = mutableListOf<ScreenEvent>()
+        out += use(ist(24, 21, 0), ist(24, 23, 10))
+        var t = ist(24, 23, 25)
+        while (t < ist(25, 6, 50)) { out += glow(t, 20); t += 13 * 60_000L }
+        out += use(ist(25, 3, 0), ist(25, 3, 2))
+        for ((a, b) in listOf(7 * 60 + 5 to 7 * 60 + 8, 7 * 60 + 12 to 7 * 60 + 15, 7 * 60 + 25 to 7 * 60 + 30, 7 * 60 + 38 to 7 * 60 + 40,
+            8 * 60 to 8 * 60 + 10, 8 * 60 + 20 to 8 * 60 + 25, 9 * 60 to 9 * 60 + 30)) {
+            out += use(ist(25, a / 60, a % 60), ist(25, b / 60, b % 60))
+        }
+        out += use(ist(25, 10, 0), ist(25, 23, 20))
+        t = ist(25, 23, 40)
+        while (t < ist(26, 6, 30)) { out += glow(t, 45); t += 17 * 60_000L }
+        out += use(ist(26, 6, 50), ist(26, 6, 53))
+        out += use(ist(26, 6, 56), ist(26, 7, 2))
+        out += use(ist(26, 7, 9), ist(26, 7, 30))
+        return out.sortedBy { it.at }
+    }
+
+    /** A night as an older estimator recorded it (system, SENSOR caps), through the event store like any device run. */
+    private suspend fun seedOldNight(env: Env, day: LocalDate, bedMs: Long, wakeMs: Long, asleepMin: Int, wakes: Int) {
+        val snap = HealthRecordSnapshot(
+            kind = SleepReadModel.KIND, subkind = SleepSource.SCREEN.code, at = wakeMs, v1 = ((wakeMs - bedMs) / 60_000L).toDouble(),
+            v2 = asleepMin.toDouble(), v3 = wakes.toDouble(), label = SleepConfidence.MEDIUM.code,
+        )
+        env.store.append(listOf(HealthCommand.AddRecord(Id(SleepReadModel.idOf(day)), snap, ConnectorIds.caps(ConnectorIds.USAGE))), Actor.SYSTEM)
+    }
+
+    @Test
+    fun noisyScreenNightsAreReEstimatedButOwnerFixedNightsAreNot() = runTest {
+        val env = Env()
+        env.clock = ist(26, 11, 0)
+        val d25 = LocalDate(2026, 12, 25)
+        val d26 = LocalDate(2026, 12, 26)
+        // What the older rules wrote: too long, dozens of wake-ups.
+        seedOldNight(env, d25, ist(24, 23, 10), ist(25, 9, 0), 545, 50)
+        seedOldNight(env, d26, ist(25, 23, 20), ist(26, 7, 30), 475, 15)
+        // The owner already fixed the 26th by hand.
+        assertTrue(env.sleep.fixTimes(d26, ist(25, 23, 0), ist(26, 6, 30)).ok)
+        val fixedBefore = assertNotNull(env.sleep.reader.night(d26))
+
+        env.sensor.events = twoNoisyNights()
+        val r = env.tracker.run()
+        assertEquals(listOf("2026-12-25"), r.reestimated)
+        assertEquals("fixed_by_owner", r.skipped["2026-12-26"])
+
+        // The 25th now holds the new rules' numbers: bed 23:10, up 07:05, one wake-up (the 2-min check), no glows.
+        val n25 = assertNotNull(env.sleep.reader.night(d25))
+        assertEquals(ist(24, 23, 10), n25.bedMs)
+        assertEquals(ist(25, 7, 5), n25.wakeMs)
+        assertEquals(1, n25.interruptions)
+        assertEquals(475 - 2, n25.asleepMin)
+        assertEquals(SleepSource.SCREEN, n25.source)
+        assertEquals(SleepConfidence.HIGH, n25.confidence)
+        // Written as a system health.record.updated with SENSOR provenance (never USER).
+        val upd = env.store.readAllRawEvents().last { it.entityId == "sleep:2026-12-25" }
+        assertEquals(HealthRecordUpdatedPayload.TYPE_NAME, upd.type)
+        assertEquals(Actor.SYSTEM.value, upd.actor)
+        assertEquals("[\"SENSOR:android.usage\"]", upd.caps)
+        // The owner's night is exactly as he set it.
+        assertEquals(fixedBefore, env.sleep.reader.night(d26))
+
+        // Idempotent: the next hourly run changes nothing.
+        val count = env.store.readAllRawEvents().size
+        val again = env.tracker.run()
+        assertTrue(again.reestimated.isEmpty())
+        assertEquals(count, env.store.readAllRawEvents().size)
+
+        // Undoable like every other sleep change.
+        assertTrue(env.sleep.undo(listOf(Id(upd.id))).ok)
+        assertEquals(50, env.sleep.reader.night(d25)?.interruptions)
+    }
+
+    @Test
+    fun noisyNightsRecordedFreshUseTheNewRulesAndLaterDataExtendsTheNight() = runTest {
+        val env = Env()
+        env.clock = ist(26, 11, 0)
+        env.sensor.events = twoNoisyNights()
+        val r = env.tracker.run()
+        assertEquals(listOf("2026-12-25", "2026-12-26"), r.recorded)
+        val n26 = assertNotNull(env.sleep.reader.night(LocalDate(2026, 12, 26)))
+        assertEquals(ist(25, 23, 20), n26.bedMs)
+        assertEquals(ist(26, 6, 50), n26.wakeMs)
+        assertEquals(0, n26.interruptions)
+        assertEquals(450, n26.asleepMin)
+
+        // A night recorded right after a first wake-up is corrected when the owner goes back to sleep.
+        val env2 = Env()
+        val base = lastNight().filter { it.at < ist(26, 6, 52) } + use(ist(26, 6, 52), ist(26, 6, 58))
+        env2.clock = ist(26, 7, 10)
+        env2.sensor.events = base
+        assertEquals(listOf("2026-12-26"), env2.tracker.run().recorded)
+        assertEquals(ist(26, 6, 52), env2.sleep.reader.night(LocalDate(2026, 12, 26))?.wakeMs)
+        env2.clock = ist(26, 9, 30)
+        env2.sensor.events = base + use(ist(26, 8, 40), ist(26, 9, 0))
+        assertEquals(listOf("2026-12-26"), env2.tracker.run().reestimated)
+        val later = assertNotNull(env2.sleep.reader.night(LocalDate(2026, 12, 26)))
+        assertEquals(ist(26, 8, 40), later.wakeMs)
+        assertEquals(2, later.interruptions) // the 03:10 check and the 06:52 wake
     }
 }

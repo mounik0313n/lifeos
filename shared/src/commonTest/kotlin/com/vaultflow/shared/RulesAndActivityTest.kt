@@ -176,6 +176,36 @@ class RulesAndActivityTest {
         assertTrue(log.state.value.view.days.flatMap { it.rows }.first { it.key == del.key }.undone)
     }
 
+    /** Owner decision (2026-12-26): the phone arms one wake-up at the next time-rule moment, so time rules fire on time. */
+    @Test
+    fun timeRuleNextWakeUpIsItsOwnTimeAndMovesToTomorrowAfterFiring() = runBlockingTest {
+        val e = env(ist(25, 10))
+        val engine = RulesEngine(e.db, e.store, { e.clock[0] }, NudgeSink { e.posted += it }, emptyList(), deviceAffinity = RuleDevices.PHONE)
+        assertNull(engine.nextTimeTriggerAt(), "no time rule = no wake-up")
+        e.svc.create(RuleSpec("Walk", "time", atMin = 18 * 60, action = RuleActions.REMIND, text = "Walk now", runsOn = RuleDevices.PHONE))
+        e.svc.create(RuleSpec("Laptop", "time", atMin = 11 * 60, action = RuleActions.REMIND, text = "Stand up", runsOn = RuleDevices.DESK))
+        e.svc.create(RuleSpec("Overdue", RuleSignal.TASK_OVERDUE.id, threshold = 1, action = RuleActions.NUDGE, text = "t", runsOn = RuleDevices.PHONE))
+        assertEquals(ist(25, 18), engine.nextTimeTriggerAt(), "only this device's time rules; fact rules use the tick")
+
+        // The wake-up fires at 18:00 → the rule acts at once (not up to 15 min late) → next is tomorrow 18:00.
+        val walkId = e.svc.list().single { it.spec.title == "Walk" }.id
+        e.clock[0] = ist(25, 18)
+        val f = engine.onTimeTick().single { it.ruleId == walkId }
+        assertTrue(f.outcome != "no_match" && f.outcome != "cooldown", f.outcome)
+        assertEquals(1, e.posted.size, "one notification, inside the budget")
+        assertEquals(ist(26, 18), engine.nextTimeTriggerAt())
+        e.clock[0] = ist(25, 18, 30)
+        assertTrue(engine.onTimeTick().none { it.ruleId == walkId }, "once per day")
+        assertEquals(ist(26, 18), engine.nextTimeTriggerAt())
+
+        // Next morning: still today's 18:00; a rule edited to an earlier time moves the wake-up.
+        e.clock[0] = ist(26, 9)
+        assertEquals(ist(26, 18), engine.nextTimeTriggerAt())
+        val walk = e.svc.list().single { it.spec.title == "Walk" }
+        e.svc.update(walk.id, walk.spec.copy(atMin = 12 * 60))
+        assertEquals(ist(26, 12), engine.nextTimeTriggerAt())
+    }
+
     @Test
     fun taskAndHabitActionsGoThroughTheGates() = runBlockingTest {
         val e = env(ist(27, 17, 30)) // Sunday
@@ -306,6 +336,13 @@ class RulesAndActivityTest {
         assertEquals("4 changes came from your phone", burst.text)
         assertEquals(ActivityActor.OTHER_DEVICE, burst.actor)
         assertEquals("Your phone", burst.who)
+        // Check-ins: only energy is "N of 5" (device pass: a 10-min break showed as "energy 10 of 5").
+        val ci = { kind: String, v: Int -> ActivityFormatter.row(ev("c-$kind", now, com.vaultflow.shared.events.CheckinRecordedPayload(kind, v, now)), l)!!.text }
+        assertEquals("Checked in: energy 4 of 5", ci("energy", 4))
+        assertEquals("Took a 10-min break", ci("break", 10))
+        assertEquals("Checked in", ci("mood", 7))
+        val breaks = (0 until 3).map { i -> ActivityFormatter.row(ev("b$i", now - i * 1000L, com.vaultflow.shared.events.CheckinRecordedPayload("break", 10, now)), l)!! }
+        assertEquals("Took 3 breaks", ActivityFormatter.group(breaks, l).single().text, "a burst of breaks is one row")
         // Hidden: signals and money never appear.
         assertNull(ActivityFormatter.row(ev("s", now, com.vaultflow.shared.events.SignalRecordedPayload("x", "usage.apps", now, JsonObject(emptyMap()), now)), l))
         // Days + Telugu.

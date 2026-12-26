@@ -73,3 +73,28 @@ Reuses the synced, event-sourced `health_records` read model (no migration → n
 | Goal progress from tracked nights | DONE (Goals tab) |
 | `SleepRepository.lastNights(n)` for the overnight review | DONE |
 | Usage-access card → system screen | DONE (existing allow-listed call); DEVICE-PENDING |
+
+## Accuracy pass (lane `sleep-accuracy`, 2026-12-26)
+Real phone, first two nights: 475 min / 15 wake-ups and 613 min / 50 wake-ups (screen, medium). Trace
+(`SLEEP_TRACE`, moments only) showed two causes: (1) notification glows (screen on 2-45 s, never unlocked) and
+the burst pattern after waking (1-10 min of use, screen off 1-8 min between) were chained into the night across
+"short wakes", pushing the wake time ~1 h late and counting every burst; (2) the 10-min chain rule also pulled a
+short doze before falling asleep into the night.
+
+New rules (deterministic, commonMain, no LLM; Health Connect still wins):
+- **Glow:** screen on < 2 min without unlock is dropped entirely: not a wake-up, does not split sleep.
+- **Episodes:** remaining uses (unlocked, or screen on >= 2 min) less than 5 min apart are ONE wake-up episode.
+- **Chain:** screen-off stretches are chained across episodes shorter than 20 min (a 15-min wake is a wake-up,
+  30 min splits the night).
+- **Trim:** each chain must start and end with a stretch >= 45 min, so the doze before sleep and the morning
+  bursts are cut off. Wake-ups = episodes inside the kept night.
+- **Confidence:** -0.05 per wake-up beyond 2 (max 6), -0.1 if awake > 10 % of the night, -0.15 under 4 h,
+  -0.15 over 10 h, over 11 h is always LOW ("rough guess"); bed/wake-time penalties unchanged.
+- **Re-estimate:** an already recorded `screen` night is worked out again on every run (app start, hourly
+  worker) and updated with a system `health.record.updated` (SENSOR caps, Undoable) when the numbers differ:
+  fixes old-rule nights and nights recorded right after a first wake when the owner went back to sleep.
+  `manual` (owner Fix times), `health_connect` and removed nights are never touched (`fixed_by_owner`,
+  `removed_by_owner`). Idempotent: same data, no event.
+- **Card:** a screen night that is not HIGH confidence shows "Looks wrong? Fix times" right under the source line.
+- Debug: `SLEEP_TRACE` logs screen-on stretches (IST time, length, unlocked, glow) + episodes; `SLEEP_DUMP`
+  shows bed/wake in IST.
