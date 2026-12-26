@@ -6,6 +6,9 @@
 .USAGE
   powershell -ExecutionPolicy Bypass -File scripts/phone-test.ps1
   powershell -ExecutionPolicy Bypass -File scripts/phone-test.ps1 -Smoke    # phone-smoke, under 5 minutes
+  powershell -ExecutionPolicy Bypass -File scripts/phone-test.ps1 -Smoke -Serial emulator-5554   # one device of several
+  (-Serial, else $env:ANDROID_SERIAL, picks the device; with two devices attached and neither set the script stops.
+   Prints "[emulator]" when the target is an emulator; emulator-only gaps are listed in docs/qa/phone-emulator-2026-12-26.md.)
 #>
 param(
     [switch]$SkipReboot,
@@ -16,7 +19,9 @@ param(
     # Quick first check (< 5 min, no reboot/Doze/timings): start, UI, key, Guardian, OTP drop, sync, AI model, nudge stop.
     [switch]$Smoke,
     [string]$ResultsDir = "",
-    [string]$JsonOut = ""
+    [string]$JsonOut = "",
+    # adb serial (e.g. emulator-5554). Every adb call honours it through ANDROID_SERIAL.
+    [string]$Serial = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -36,6 +41,15 @@ if (-not $AdbCmd) {
     }
 }
 
+# Target device: -Serial, else ANDROID_SERIAL. adb (and every `cmd /c adb` below) reads ANDROID_SERIAL itself.
+if ($Serial) { $env:ANDROID_SERIAL = $Serial }
+if (-not $env:ANDROID_SERIAL) {
+    $attached = @((adb devices) | Select-String "\tdevice$")
+    if ($attached.Count -gt 1) { throw "Several adb devices attached: pass -Serial <serial> (adb devices) or set ANDROID_SERIAL." }
+}
+$IsEmulator = ((adb shell getprop ro.kernel.qemu 2>$null) -join "").Trim() -eq "1" -or ((adb shell getprop ro.boot.qemu 2>$null) -join "").Trim() -eq "1"
+Write-Host ("Target: {0}{1}" -f $(if ($env:ANDROID_SERIAL) { $env:ANDROID_SERIAL } else { "(only device)" }), $(if ($IsEmulator) { " [emulator]" } else { "" }))
+
 $Pkg = "com.vaultflow.core"
 $MainActivity = "$Pkg/.MainActivity"
 $TileComponent = "$Pkg/.CaptureTileService"
@@ -53,6 +67,7 @@ function Add-Result($Name, $Status, $Detail) {
         "PASS"   { "Green" }
         "MANUAL" { "Magenta" }
         "SKIP"   { "Yellow" }
+        "DEVICE-ONLY" { "Yellow" }
         default  { "Red" }
     }
     Write-Host ("[{0}] {1} - {2}" -f $Status, $Name, $Detail) -ForegroundColor $color
@@ -312,12 +327,12 @@ function Write-PhoneReport {
 }
 
 # 1. Device, unlock, install, INTERNET, POST_NOTIFICATIONS
-$devs = (adb devices) -join "`n"
-if ($devs -notmatch "\tdevice(\r|\n|$)") {
-    Add-Result "Device connected" "FAIL" "No authorized adb device found"
+$devState = ((adb get-state 2>$null) -join "").Trim()
+if ($devState -ne "device") {
+    Add-Result "Device connected" "FAIL" "No authorized adb device found (state='$devState')"
     exit 1
 }
-Add-Result "Device connected" "PASS" "Authorized adb device present"
+Add-Result "Device connected" "PASS" "Authorized adb device present$(if ($IsEmulator) { ' (emulator)' })"
 
 try {
     Wake-And-Unlock

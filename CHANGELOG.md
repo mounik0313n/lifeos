@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — Phone basics on the emulator (P0-5, 2026-12-26)
+- `scripts/phone-test.ps1 -Serial <serial>` (or `ANDROID_SERIAL`) targets one device; stops when several are attached and none is chosen; marks emulators.
+- New `scripts/qa/emulator-desk-sync.ps1`: 6-digit pairing emulator → headless Desk (`--phase sync-peer`, temp profile, 127.0.0.1 via `10.0.2.2`) and one capture each way.
+- Debug hooks: `DUMP_REMINDERS` shows `osReg` / `armedAt` (re-arm evidence); `DUMP_RECENT_ITEMS --es title_b64` logs `ITEM_MATCH found=` (never the title).
+- Results and bugs found (LINK local-network permission never requested on Android 17; loopback lan hint wins over the dialed address): `docs/qa/phone-emulator-2026-12-26.md`.
+
 ## Unreleased — Build: iOS targets off for now (2026-12-26)
 - Owner decision: "ios no need now only android enough". `shared` declares `iosArm64` / `iosSimulatorArm64` only when `vf.ios=true` (gradle.properties default `false`); `iosMain` / `iosTest` code stays. `check` now builds Android + Desk only.
 

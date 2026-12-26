@@ -85,11 +85,14 @@ class DebugInspectReceiver : BroadcastReceiver() {
                         for (r in rows) {
                             val ist = if (r.fire_at > 0L) IstFormatter.formatShort(r.fire_at) else "none"
                             val reqCode = ReminderEngine.stableRequestCode(r.id)
+                            // Device-local armed state (re-arm evidence: armedAt moves on every rearmAll()).
+                            val armed = ready.database.vaultFlowQueries.selectLocalAlarmById(r.id).executeAsOneOrNull()
                             Log.i(
                                 TAG,
                                 "REMINDER id=${r.id} reqCode=$reqCode fireAt=${r.fire_at} ist=\"$ist\" " +
                                     "itemId=${r.item_id ?: "none"} affinity=${r.device_affinity} " +
-                                    "cancelled=${r.cancelled} rrule=${r.rrule ?: "none"} fired=${r.last_fired ?: 0L}",
+                                    "cancelled=${r.cancelled} rrule=${r.rrule ?: "none"} fired=${r.last_fired ?: 0L} " +
+                                    "osReg=${armed?.os_registered ?: -1} armedAt=${armed?.armed_at ?: 0L}",
                             )
                         }
                     } finally {
@@ -105,6 +108,13 @@ class DebugInspectReceiver : BroadcastReceiver() {
                         val active = ready.database.vaultFlowQueries.selectActiveItems().executeAsList()
                         val qCount = app.runtime.pendingCount()
                         Log.i(TAG, "ITEMS count=${active.size} pending=$qCount")
+                        // Sync harness: `--es title_b64 <base64 UTF-8>` = is an active item with exactly this
+                        // (synthetic) title here? Logs found + id only, never the title.
+                        intent.getStringExtra("title_b64")?.let { b64 ->
+                            val title = String(android.util.Base64.decode(b64, android.util.Base64.DEFAULT), Charsets.UTF_8)
+                            val hit = active.firstOrNull { it.title == title }
+                            Log.i(TAG, "ITEM_MATCH found=${hit != null} id=${hit?.id ?: "-"}")
+                        }
                     } finally {
                         pending.finish()
                     }
