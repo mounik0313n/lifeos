@@ -130,6 +130,12 @@ SELECT * FROM habit_checkins WHERE id = ?;
 selectAllHabitCheckins:
 SELECT * FROM habit_checkins ORDER BY id ASC;
 
+-- Screens audit 2026-12-26: done tasks per project (Goals board: To do / In progress / Done).
+countDoneTasksByProject:
+SELECT project_id, COUNT(*) AS n FROM items
+WHERE kind = 'task' AND deleted = 0 AND status = 'done' AND project_id IS NOT NULL
+GROUP BY project_id;
+
 selectDoneHabitDays:
 SELECT day FROM habit_checkins WHERE habit_id = ? AND done = 1 ORDER BY day DESC;
 

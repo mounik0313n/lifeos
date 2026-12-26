@@ -44,7 +44,7 @@ enum class S(val en: String, val te: String?, val hi: String?) {
     SUB_INBOX("{0} captured · triage, edit or mark done", "{0} సేవ్ అయ్యాయి · సరిచూడండి, మార్చండి లేదా పూర్తి చేయండి", "{0} सेव हुए · छाँटें, बदलें या पूरा करें"),
     SUB_ASK("Ask, plan or capture — changes wait for your OK", "అడగండి, ప్లాన్ చేయండి, రాసుకోండి — మార్పులు మీ సరే కోసం ఆగుతాయి", "पूछें, प्लान करें या लिख लें — बदलाव आपकी हाँ का इंतज़ार करते हैं"),
     SUB_TODAY("Everything else for today", "ఈరోజుకి మిగతావన్నీ", "आज का बाकी सब"),
-    SUB_SETTINGS("Appearance, device and storage", "రూపం, డివైస్, స్టోరేజ్", "रूप, डिवाइस और स्टोरेज"),
+    SUB_SETTINGS("Language, appearance and storage", "భాష, రూపం, నిల్వ", "भाषा, रूप और स्टोरेज"),
     SEARCH_VAULT("Search vault", "వాల్ట్‌లో వెతకండి", "वॉल्ट में खोजें"),
     // Phone: 5 places (Now · Plan · Inbox · Life · More), their segmented tabs and the More page
     NAV_SEG_DAY("Day plan", "రోజు ప్లాన్", "दिन का प्लान"),
@@ -58,7 +58,7 @@ enum class S(val en: String, val te: String?, val hi: String?) {
     MORE_SEARCH_CAP("Everything you captured, on this device", "మీరు రాసినవన్నీ, ఈ డివైస్‌లోనే", "आपका लिखा सब कुछ, इसी डिवाइस पर"),
     MORE_ASK_CAP("Ask for a change in your own words", "మీ మాటల్లోనే మార్పు అడగండి", "अपने शब्दों में बदलाव माँगें"),
     MORE_SYSTEM_CAP("Checks, problems and repairs", "తనిఖీలు, సమస్యలు, మరమ్మతులు", "जाँच, दिक्कतें और सुधार"),
-    MORE_NIGHT_CAP("Overnight prep, Morning Pack and backups", "రాత్రి తయారీ, ఉదయం సారాంశం, బ్యాకప్‌లు", "रात की तैयारी, सुबह का सार और बैकअप"),
+    MORE_NIGHT_CAP("Overnight prep, morning briefing and backups", "రాత్రి తయారీ, ఉదయం సారాంశం, బ్యాకప్‌లు", "रात की तैयारी, सुबह का सार और बैकअप"),
     BANNER_MORE("+{0} more", "+{0} ఇంకా", "+{0} और"),
     INBOX_APPROVALS("Needs your approval", "మీ అనుమతి కావాలి", "आपकी मंज़ूरी चाहिए"),
     INBOX_QUESTIONS("Quick questions", "చిన్న ప్రశ్నలు", "छोटे सवाल"),
@@ -200,6 +200,17 @@ enum class S(val en: String, val te: String?, val hi: String?) {
     SET_YOUR_SETUP("Your setup", "మీ సెటప్", "आपका सेटअप"),
     SET_YOUR_SETUP_BODY("Name, language, wake and sleep, work hours, when you're sharpest, starter goals.", "పేరు, భాష, నిద్ర లేచే, పడుకునే సమయం, పని గంటలు, మీరు చురుగ్గా ఉండే సమయం, మొదటి లక్ష్యాలు.", "नाम, भाषा, उठने और सोने का समय, काम के घंटे, आप कब सबसे तेज़ होते हैं, शुरुआती लक्ष्य।"),
     SET_RUN_SETUP("Run setup again", "సెటప్ మళ్లీ చేయండి", "सेटअप फिर से करें"),
+    // Settings groups (screens audit 2026-12-26)
+    SET_GROUP_GENERAL("General", "సాధారణం", "सामान्य"),
+    SET_GROUP_DATA("Your data", "మీ డేటా", "आपका डेटा"),
+    SET_GROUP_LABS("Labs", "ల్యాబ్స్", "लैब्स"),
+    SET_VAULT("Storage", "నిల్వ", "स्टोरेज"),
+    SET_VAULT_BODY("Everything is encrypted and kept only on this device.", "అంతా ఎన్‌క్రిప్ట్ చేసి, ఈ డివైస్‌లోనే ఉంటుంది.", "सब कुछ एन्क्रिप्टेड है और सिर्फ़ इसी डिवाइस पर रहता है।"),
+    SET_PRIVACY("Privacy", "గోప్యత", "निजता"),
+    SET_PRIVACY_BODY("Your data stays on your devices. No accounts, no tracking.", "మీ డేటా మీ డివైస్‌లలోనే ఉంటుంది. అకౌంట్ లేదు, ట్రాకింగ్ లేదు.", "आपका डेटा आपके डिवाइस पर रहता है। न अकाउंट, न ट्रैकिंग।"),
+    SET_LABS_BODY("Show early features in the menus.", "ప్రారంభ దశ ఫీచర్లను మెనూలో చూపండి.", "शुरुआती फ़ीचर मेनू में दिखाएँ।"),
+    C_DETAILS("Details", "వివరాలు", "विवरण"),
+    C_HIDE_DETAILS("Hide details", "వివరాలు దాచండి", "विवरण छिपाएँ"),
 
     // Onboarding
     OB_STEP("Step {0} of {1}", "{1}లో {0}వ దశ", "{1} में से चरण {0}"),

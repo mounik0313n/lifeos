@@ -105,7 +105,7 @@ private fun ItemChips(item: ItemUiModel, projects: List<ProjectUiModel>) {
     // At most MAX_ROW_CHIPS chips, safety flags first. "Task" is implied and the due time is the trailing label.
     data class Spec(val text: String, val tone: Tone, val icon: androidx.compose.ui.graphics.vector.ImageVector?)
     val specs = buildList {
-        if (item.caps.any { it != CapSource.USER }) add(Spec("external", Tone.WARNING, VfIcons.Shield))
+        if (item.caps.any { it != CapSource.USER }) add(Spec("From outside", Tone.WARNING, VfIcons.Shield))
         if (item.isPending) add(Spec("Queued", Tone.WARNING, null))
         if (item.sensitivity != "normal") add(Spec(item.sensitivity.replaceFirstChar { it.uppercase() }, Tone.AI, VfIcons.Lock))
         if (item.kind != "task") add(Spec(item.kind.replaceFirstChar { it.uppercase() }, Tone.NEUTRAL, null))

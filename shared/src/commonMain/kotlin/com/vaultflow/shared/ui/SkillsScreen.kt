@@ -46,6 +46,7 @@ import com.vaultflow.shared.ui.kit.VfCard
 import com.vaultflow.shared.ui.kit.VfChip
 import com.vaultflow.shared.ui.kit.VfDivider
 import com.vaultflow.shared.ui.kit.VfTextField
+import com.vaultflow.shared.ui.kit.VfProgressBar
 import com.vaultflow.shared.ui.theme.Vf
 import com.vaultflow.shared.ui.theme.VfIcons
 import com.vaultflow.shared.ui.theme.VfSpace
@@ -146,9 +147,10 @@ const val SKILLS_DESTINATION_ID = "skills"
 fun skillsDestination(controller: SkillsController, group: String? = "Library"): ExtraDestination = ExtraDestination(
     nav = NavItem(SKILLS_DESTINATION_ID, "Skills", VfIcons.Target, group = group),
     title = "Skills",
-    subtitle = "Your skill map, gaps to your target and this week's practice",
+    subtitle = "What you're learning, how far you are from your target, and this week's practice",
 ) { SkillsScreen(controller) }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun SkillsScreen(controller: SkillsController) {
     val ui by controller.state.collectAsState()
@@ -163,13 +165,25 @@ fun SkillsScreen(controller: SkillsController) {
             }
         }
         // ---- target + readiness ----
-        SectionHeader("Target", caption = v.target?.let { "${it.name} · ${v.readinessPct}% ready (4 weeks ago ${v.readiness4wAgoPct}%)" } ?: "none yet")
-        Row(horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
-            for (p in SkillEngine.PRESETS) VfChip(p.name, selected = v.target?.name == p.name, onClick = { controller.pickPreset(p) })
+        SectionHeader("Your target", caption = if (v.target == null) "Pick one to see what to practise" else null)
+        VfCard {
+            v.target?.let { t ->
+                VfProgressBar(
+                    v.readinessPct / 100f,
+                    title = t.name,
+                    value = "${v.readinessPct}% ready",
+                    description = "${t.name}: ${v.readinessPct}% ready, ${v.readiness4wAgoPct}% four weeks ago",
+                )
+                Text("${v.readiness4wAgoPct}% four weeks ago", style = Vf.type.caption, color = c.textFaint, modifier = Modifier.padding(top = VfSpace.xs, bottom = VfSpace.s))
+            }
+            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(VfSpace.s), verticalArrangement = Arrangement.spacedBy(VfSpace.xs)) {
+                for (p in SkillEngine.PRESETS) VfChip(p.name, selected = v.target?.name == p.name, outlined = v.target?.name != p.name, onClick = { controller.pickPreset(p) })
+            }
         }
         // ---- next 3 actions ----
-        SectionHeader("Next 3 actions")
+        SectionHeader("Next steps")
         VfCard {
+            if (v.nextActions.isEmpty()) Text(if (v.target == null) "Pick a target above, then plan your week." else "Plan your week to get practice slots.", style = Vf.type.bodySmall, color = c.textMuted)
             v.nextActions.forEachIndexed { i, a ->
                 if (i > 0) VfDivider(Modifier.padding(vertical = VfSpace.xs))
                 Text("${i + 1}. $a", style = Vf.type.body, color = c.text)
@@ -182,7 +196,7 @@ fun SkillsScreen(controller: SkillsController) {
         }
         // ---- draft plan ----
         v.draft?.let { d ->
-            SectionHeader("Practice plan draft", count = d.blocks.size, caption = "week from ${d.weekStart} · nothing is added until you accept")
+            SectionHeader("Practice plan draft", count = d.blocks.size, caption = "Nothing is added until you accept")
             VfCard {
                 for (b in d.blocks) {
                     val hh = (b.startMin / 60).toString().padStart(2, '0')
@@ -196,21 +210,20 @@ fun SkillsScreen(controller: SkillsController) {
             }
         }
         // ---- gaps chart ----
-        SectionHeader("Gaps", count = v.gaps.count { it.gap > 0 })
-        VfCard {
-            if (v.gaps.isEmpty()) {
-                Text("Pick a target profile to see gaps.", style = Vf.type.bodySmall, color = c.textMuted)
-            } else {
-                SkillBars(v.gaps.map { Triple(it.skill, it.current, it.target) })
-            }
+        if (v.gaps.isNotEmpty()) {
+            SectionHeader("Gaps to your target", count = v.gaps.count { it.gap > 0 })
+            VfCard { SkillBars(v.gaps.map { Triple(it.skill, it.current, it.target) }) }
         }
         // ---- progress ----
-        SectionHeader("Practice per week", caption = "last 8 weeks, logged minutes")
-        VfCard { WeekBars(v.weekly.map { it.minutes }) }
+        SectionHeader("Practice per week", caption = "Last 8 weeks")
+        VfCard {
+            if (v.weekly.sumOf { it.minutes } == 0) Text("No practice logged yet. Tap +30 min on a skill after you practise.", style = Vf.type.bodySmall, color = c.textMuted)
+            else WeekBars(v.weekly.map { it.minutes })
+        }
         // ---- skills list ----
         SectionHeader("My skills", count = v.skills.size)
         VfCard {
-            if (v.skills.isEmpty()) EmptyState(EmptyArt.TARGET, "No skills yet", "Add a skill and rate yourself 0-5.")
+            if (v.skills.isEmpty()) EmptyState(EmptyArt.TARGET, "No skills yet", "Add one below and rate yourself from 0 (new) to 5 (expert).")
             v.skills.forEachIndexed { i, s ->
                 if (i > 0) VfDivider(Modifier.padding(vertical = VfSpace.xs))
                 val ev = v.evidence[s.id]
@@ -223,9 +236,9 @@ fun SkillsScreen(controller: SkillsController) {
                         listOfNotNull(
                             s.area.takeIf { it.isNotBlank() },
                             ev?.let { "${it.totalMinutes} min total" },
-                            ev?.repos?.takeIf { it.isNotEmpty() }?.let { "repos: " + it.joinToString(", ") },
+                            ev?.repos?.takeIf { it.isNotEmpty() }?.let { "projects: " + it.joinToString(", ") },
                             ev?.goals?.takeIf { it.isNotEmpty() }?.let { "goals: " + it.joinToString(", ") },
-                            ev?.lastPracticeAt?.let { "last " + IstTime.toLocalDateTime(it).date.toString() },
+                            ev?.lastPracticeAt?.let { "last practised " + HumanFormat.dayLabel(it) },
                         ).joinToString(" · "),
                         style = Vf.type.caption,
                         color = c.textFaint,

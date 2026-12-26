@@ -60,7 +60,7 @@ internal fun ExportPanel(export: ExportService, security: DeskSecurity) {
     var error by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxWidth().readableWidth(), verticalArrangement = Arrangement.spacedBy(VfSpace.s)) {
         Banner(
-            "These files are NOT encrypted. Anyone who can open the folder can read them. Keys, sync secrets, backups and model files are never exported.",
+            "These files are NOT encrypted. Anyone who can open the folder can read them. Keys, sync secrets, backups and app files are never exported.",
             tone = Tone.WARNING,
             title = "Plain files",
             icon = VfIcons.Warning,

@@ -77,7 +77,7 @@ fun LifeScreenHost(hub: () -> LifeHub?) {
             setLimit = { cat, min -> act { say(it.service.setLimit(cat, min), if (min == null) "Limit removed." else "Limit set.") } },
             addWater = { act { say(it.service.logFood(FoodCaptureIntent.Water(1)), "Logged 1 glass of water.") } },
             setTarget = { key, v -> act { say(it.service.setTarget(key, v), if (v == null) "Target removed." else "Target set.") } },
-            addSlot = { text -> act { say(it.service.addSlotTemplate(text), "Slot added. The planner keeps it from the next plan.") } },
+            addSlot = { text -> act { say(it.service.addSlotTemplate(text), "Slot added. Your next plan keeps it free.") } },
             removeSlot = { id -> act { say(it.service.removeSlotTemplate(id), "Slot removed.") } },
         ),
     )

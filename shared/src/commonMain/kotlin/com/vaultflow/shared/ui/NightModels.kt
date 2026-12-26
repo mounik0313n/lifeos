@@ -67,7 +67,17 @@ data class MorningPackUiModel(
 fun provenanceBadge(caps: List<String>): String {
     if (caps.isNotEmpty() && caps.all { it == "USER" }) return "you"
     val other = caps.filter { it != "USER" }.map { it.substringBefore(':') }.distinct()
-    return if (other.isEmpty()) "unknown" else other.joinToString("+").lowercase()
+    // Screens audit 2026-12-26: plain source words instead of tags ("notif", "ocr").
+    if (other.size != 1) return "from outside"
+    return when (other.single().uppercase()) {
+        "NOTIF" -> "from a notification"
+        "OCR" -> "from a photo"
+        "NOTE" -> "from a note"
+        "READER" -> "summarised"
+        "CALLLOG" -> "from calls"
+        "SYSTEM" -> "automatic"
+        else -> "from outside"
+    }
 }
 
 fun decodeCapsTags(raw: String?): List<String> = EventCodec.decodeCaps(raw).map { it.tag }

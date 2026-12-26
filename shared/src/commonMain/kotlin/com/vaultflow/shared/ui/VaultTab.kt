@@ -32,8 +32,8 @@ import com.vaultflow.shared.ui.theme.VfIcons
 import com.vaultflow.shared.ui.theme.VfSpace
 
 /**
- * Slice 9a Vault tab: hybrid search (keyword + semantic + linked) with result snippets and source
- * chips, recent items when the box is empty, and Reflex ClarifyCards (one question, 2–3 options).
+ * Slice 9a Vault tab: hybrid search (keyword + semantic + linked) with result snippets and one plain
+ * "why it matched" chip, recent items when the box is empty, and Reflex ClarifyCards (one question, 2–3 options).
  * Opening a result uses the shared [TaskItemCard] editor.
  */
 @Composable
@@ -54,7 +54,7 @@ fun VaultTab(vault: VaultUiState, projects: List<ProjectUiModel>, onIntent: (Vau
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(VfSpace.xs + VfSpace.xxs),
         ) {
-            VfChip(if (vault.semanticOn) "Searching by meaning too" else "Keyword search", tone = if (vault.semanticOn) Tone.AI else Tone.NEUTRAL, icon = VfIcons.Sparkle)
+            VfChip(if (vault.semanticOn) "Finds similar words too" else "Exact words", tone = if (vault.semanticOn) Tone.ACCENT else Tone.NEUTRAL, icon = VfIcons.Search)
             Spacer(Modifier.weight(1f))
         }
         vault.message?.let { msg ->
@@ -82,7 +82,7 @@ fun VaultTab(vault: VaultUiState, projects: List<ProjectUiModel>, onIntent: (Vau
             } else if (vault.query.isNotBlank() && rows.isEmpty()) {
                 item(key = "none") { EmptyState(EmptyArt.SEARCH, VaultMessages.NO_RESULTS, "Try fewer words, or a person or project name.") }
             } else if (vault.query.isBlank() && rows.isEmpty() && !clarifyHere) {
-                item(key = "blank") { EmptyState(EmptyArt.SEARCH, "Search everything you've captured", "Keyword, meaning and links between items, all on this device.") }
+                item(key = "blank") { EmptyState(EmptyArt.SEARCH, "Search everything you've captured", "Tasks, notes, people and projects. Search runs on this device only.") }
             }
             items(rows, key = { "r-" + it.item.id }) { r ->
                 TaskItemCard(
@@ -99,15 +99,15 @@ fun VaultTab(vault: VaultUiState, projects: List<ProjectUiModel>, onIntent: (Vau
 
 @Composable
 private fun SourceChips(r: VaultResultUiModel) {
-    for (reason in r.reasons) {
-        val (tone, icon) = when (reason) {
-            "semantic" -> Tone.AI to VfIcons.Sparkle
-            "linked" -> Tone.INFO to VfIcons.Link
-            else -> Tone.ACCENT to VfIcons.Search
-        }
-        VfChip(reason, tone = tone, outlined = true, icon = icon)
+    // One plain "why it matched" chip (audit 2026-12-26: no "keyword" / "semantic" / "linked" jargon).
+    val why = when {
+        r.linkedVia != null -> "Linked to ${r.linkedVia}"
+        "keyword" in r.reasons -> null // the words are in the title: nothing to explain
+        "semantic" in r.reasons -> "Similar"
+        "linked" in r.reasons -> "Linked"
+        else -> null
     }
-    r.linkedVia?.let { VfChip("via $it", icon = VfIcons.Link) }
+    if (why != null) VfChip(why, outlined = true, icon = if (r.linkedVia != null || "linked" in r.reasons) VfIcons.Link else VfIcons.Search)
 }
 
 @Composable
@@ -116,9 +116,9 @@ internal fun ClarifyCardView(cl: ClarifyUiModel, onIntent: (VaultFlowIntent) -> 
     VfSurface(Modifier.fillMaxWidth(), borderColor = c.accent.copy(alpha = 0.3f)) {
         Column(Modifier.fillMaxWidth().padding(VfSpace.l)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                VfChip("Reflex", tone = Tone.AI, icon = VfIcons.Sparkle)
+                VfChip("Quick question", tone = Tone.ACCENT)
                 Spacer(Modifier.width(VfSpace.s))
-                Text(cl.question, style = Vf.type.bodyStrong, color = c.text)
+                Text(cl.question, style = Vf.type.bodyStrong, color = c.text, modifier = Modifier.weight(1f))
             }
             Text(cl.itemTitle, style = Vf.type.bodySmall, color = c.textMuted, modifier = Modifier.padding(top = VfSpace.xs))
             Row(Modifier.padding(top = VfSpace.m), horizontalArrangement = Arrangement.spacedBy(VfSpace.s), verticalAlignment = Alignment.CenterVertically) {

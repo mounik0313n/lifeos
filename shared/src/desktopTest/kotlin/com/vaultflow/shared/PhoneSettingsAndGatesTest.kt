@@ -65,9 +65,9 @@ class PhoneSettingsAndGatesTest {
             lastSession = SyncSessionRecord("desk01", "debounce", 2_000L, 40, 1, 3, 2, 0, 0, ok = true, error = null),
         )
         val row = PhoneSettingsRows.sync(state, linkInstalled = true, syncing = false, note = null, onPair = {}, onSyncNow = { synced++ }, formatTime = ::fmt)
-        assertEquals("Paired", row.status)
+        assertEquals("Linked", row.status)
         assertTrue(row.ok)
-        assertEquals("Paired with desk01 · last sync t2000", row.body)
+        assertEquals("Linked to your laptop · last sync t2000", row.body)
         assertEquals(listOf("Pair", "Sync now"), row.actions.map { it.label })
         row.actions.last().onClick()
         assertEquals(1, synced)
@@ -80,7 +80,7 @@ class PhoneSettingsAndGatesTest {
         val bad = PhoneSettingsRows.sync(failed, linkInstalled = true, syncing = false, note = "sync failed: io", onPair = {}, onSyncNow = {}, formatTime = ::fmt)
         assertEquals("Last sync failed", bad.status)
         assertFalse(bad.ok)
-        assertEquals("Paired with desk01 · never synced · sync failed: io", bad.body)
+        assertEquals("Linked to your laptop · never synced · sync failed: io", bad.body)
     }
 
     @Test

@@ -59,29 +59,45 @@ internal fun LockScreen(lock: AppLock) {
     }
 }
 
-/** Settings → Security: key status, last migration, lock settings, Lock now. */
+/** More → Security (kit styling, screens audit 2026-12-26): app lock on/off, Lock now; key facts behind Details. */
 @Composable
 internal fun SecurityPanel(security: DeskSecurity) {
     val s by security.status.collectAsState()
-    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Security", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        Text("Database key: ${s.keyMode}", style = MaterialTheme.typography.bodyMedium)
-        Text("Key protection: ${s.keyProtection}", style = MaterialTheme.typography.bodyMedium)
-        Text(
-            "Last migration: ${s.migration}" + (s.migrationMs?.let { " ($it ms)" } ?: "") + (s.events?.let { " · $it events verified" } ?: ""),
-            style = MaterialTheme.typography.bodySmall,
-        )
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Switch(checked = s.requireUnlock, onCheckedChange = { security.setRequireUnlock(it) })
-            Text("App lock (asks for your Windows password)")
+    val c = com.vaultflow.shared.ui.theme.Vf.colors
+    val t = com.vaultflow.shared.ui.theme.Vf.type
+    val sp = com.vaultflow.shared.ui.theme.VfSpace
+    Column(Modifier.then(Modifier).padding(bottom = sp.huge), verticalArrangement = Arrangement.spacedBy(sp.s)) {
+        com.vaultflow.shared.ui.kit.VfCard {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("App lock", style = t.bodyStrong, color = c.text)
+                    Text("Asks for your Windows password when Saathi starts and after ${security.lock.idleTimeoutMs / 60_000} min idle.", style = t.bodySmall, color = c.textMuted)
+                }
+                com.vaultflow.shared.ui.kit.Segmented(listOf(false to "Off", true to "On"), s.requireUnlock, { security.setRequireUnlock(it) }, description = "App lock")
+            }
+            Text(
+                "Off by default. PIN and Windows Hello are not supported yet, so turn this on only if you sign in to Windows with a password. " +
+                    "Health items ask again after ${security.lock.sensitiveReauthMs / 60_000} min.",
+                style = t.caption,
+                color = c.textFaint,
+                modifier = Modifier.padding(top = sp.s),
+            )
+            if (s.noLockFlag) Text("Locking is off for this run (started with --no-lock).", style = t.caption, color = c.danger)
+            if (s.requireUnlock && !s.noLockFlag) Row(Modifier.padding(top = sp.s)) {
+                com.vaultflow.shared.ui.kit.VfButton("Lock now", { security.lock.lockNow() }, kind = com.vaultflow.shared.ui.kit.ButtonKind.SECONDARY, icon = com.vaultflow.shared.ui.theme.VfIcons.Lock, compact = true)
+            }
         }
-        Text(
-            "Off by default. PIN / Windows Hello is not supported yet: turn this on only if you sign in to Windows with a password. " +
-                "When on: locks on start and after ${security.lock.idleTimeoutMs / 60_000} min idle, and health / money items ask again " +
-                "when the last unlock is older than ${security.lock.sensitiveReauthMs / 60_000} min. The database stays encrypted either way.",
-            style = MaterialTheme.typography.bodySmall,
-        )
-        if (s.noLockFlag) Text("--no-lock is set: locking is off for this run (automation only).", color = MaterialTheme.colorScheme.error)
-        if (s.requireUnlock && !s.noLockFlag) OutlinedButton(onClick = { security.lock.lockNow() }) { Text("Lock now") }
+        com.vaultflow.shared.ui.kit.VfCard {
+            Text("Your data is encrypted", style = t.bodyStrong, color = c.text)
+            Text("Everything Saathi stores on this laptop is encrypted, whether the app lock is on or off.", style = t.bodySmall, color = c.textMuted)
+            com.vaultflow.shared.ui.kit.DetailsDisclosure {
+                Text("Database key: ${s.keyMode} · protection: ${s.keyProtection}", style = t.caption, color = c.textFaint)
+                Text(
+                    "Last migration: ${s.migration}" + (s.migrationMs?.let { " ($it ms)" } ?: "") + (s.events?.let { " · $it changes verified" } ?: ""),
+                    style = t.caption,
+                    color = c.textFaint,
+                )
+            }
+        }
     }
 }

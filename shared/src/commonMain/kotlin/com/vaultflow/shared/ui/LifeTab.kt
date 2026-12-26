@@ -164,7 +164,7 @@ private fun TargetField(label: String, key: String, current: Int?, onSet: (Strin
 /** Ideal-week templates: soft reservations the planner keeps for matching work. */
 @Composable
 private fun IdealWeekSection(templates: List<SlotTemplateUi>, actions: LifeActions) {
-    SectionHeader("Ideal week", count = templates.size, caption = "The planner places matching tasks and habits in these slots and keeps other work out")
+    SectionHeader("Ideal week", count = templates.size, caption = "Your plan puts matching tasks and habits in these slots and keeps other work out")
     for (t in templates) {
         ListRow(
             title = t.label, subtitle = "${t.days} · ${t.time} · ${t.area}",

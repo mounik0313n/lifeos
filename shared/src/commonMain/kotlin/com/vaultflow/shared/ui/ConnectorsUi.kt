@@ -47,7 +47,7 @@ sealed interface ConnectorsIntent : VaultFlowIntent {
 @Composable
 internal fun ConnectorsSection(state: ConnectorsUiState, onIntent: (VaultFlowIntent) -> Unit, extra: List<PlatformSettingRow> = emptyList()) {
     if (state.rows.isEmpty() && extra.isEmpty()) return
-    SectionHeader("Connectors", caption = "On-device only. Nothing leaves this phone.")
+    SectionHeader("Phone data", caption = "Read on this phone only. Nothing leaves it.")
     VfCard {
         Column(verticalArrangement = Arrangement.spacedBy(VfSpace.s)) {
             state.rows.forEachIndexed { i, r ->
@@ -55,7 +55,7 @@ internal fun ConnectorsSection(state: ConnectorsUiState, onIntent: (VaultFlowInt
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(r.name, style = Vf.type.bodyStrong, color = Vf.colors.text)
-                        val last = r.lastPullAt?.let { "last pull " + IstFormatter.formatShort(it) } ?: "never pulled"
+                        val last = r.lastPullAt?.let { "updated " + IstFormatter.formatShort(it) } ?: if (r.enabled) "not updated yet" else ""
                         Text(listOf(r.purpose, last, r.detail).filter { it.isNotBlank() }.joinToString(" · "), style = Vf.type.bodySmall, color = Vf.colors.textMuted)
                     }
                     Spacer(Modifier.width(VfSpace.s))
@@ -76,7 +76,7 @@ internal fun ConnectorsSection(state: ConnectorsUiState, onIntent: (VaultFlowInt
                 if (i > 0 || state.rows.isNotEmpty()) VfDivider(Modifier.padding(vertical = VfSpace.xs))
                 PlatformRow(r)
             }
-            if (state.rows.isNotEmpty()) VfButton("Refresh connectors", { onIntent(ConnectorsIntent.PullNow) }, kind = ButtonKind.GHOST, icon = VfIcons.Refresh, compact = true)
+            if (state.rows.isNotEmpty()) VfButton("Update now", { onIntent(ConnectorsIntent.PullNow) }, kind = ButtonKind.GHOST, icon = VfIcons.Refresh, compact = true)
         }
     }
 }

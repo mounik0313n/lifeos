@@ -44,7 +44,7 @@ internal const val DESK_MCP_ID = "desk_mcp"
 internal fun mcpDestination(content: @Composable () -> Unit) = ExtraDestination(
     nav = NavItem(DESK_MCP_ID, "Local MCP", VfIcons.Command, group = "Desk"),
     title = "Local MCP",
-    subtitle = "Let a local assistant app (stdio only) read your own data and PROPOSE changes you approve",
+    subtitle = "Let another assistant app on this laptop read your data and suggest changes you approve",
     content = content,
 )
 

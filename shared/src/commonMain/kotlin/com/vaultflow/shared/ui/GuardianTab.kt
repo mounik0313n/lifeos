@@ -40,6 +40,7 @@ import com.vaultflow.shared.ui.theme.VfSpace
  * sandbox probes, Run checks now / Deep check, dead letters and clock-skew quarantines. In safe mode this
  * is the Repair screen the app opens on.
  */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun GuardianTab(state: VaultFlowUiState, onIntent: (VaultFlowIntent) -> Unit) {
     val g = state.guardian
@@ -52,7 +53,7 @@ fun GuardianTab(state: VaultFlowUiState, onIntent: (VaultFlowIntent) -> Unit) {
         if (g.safeMode) {
             item(key = "safe") {
                 Banner(
-                    "The last 2 starts did not finish. Brain, embedder and work sensor are off.",
+                    "The last 2 starts did not finish. The assistant, search by similar words and the work tracker are paused.",
                     tone = Tone.DANGER,
                     icon = VfIcons.Shield,
                     title = "Safe mode: core only (capture, reminders, view)",
@@ -64,16 +65,16 @@ fun GuardianTab(state: VaultFlowUiState, onIntent: (VaultFlowIntent) -> Unit) {
         item(key = "run") {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
                 VfButton(if (g.running) "Checking…" else "Run checks now", { onIntent(GuardianIntent.RunChecks) }, kind = ButtonKind.PRIMARY, icon = VfIcons.Refresh, enabled = !g.running)
-                if (GuardianGates.showsProbes(g)) VfButton("Deep check (sandbox rebuild)", { onIntent(GuardianIntent.RunDeepChecks) }, icon = VfIcons.Database, enabled = !g.running)
+                if (GuardianGates.showsProbes(g)) VfButton("Deep check", { onIntent(GuardianIntent.RunDeepChecks) }, kind = ButtonKind.GHOST, icon = VfIcons.Database, enabled = !g.running)
                 Spacer(Modifier.weight(1f))
                 val bad = g.incidents.size
                 VfChip(
-                    if (bad == 0) "All healthy" else "$bad open incident${if (bad == 1) "" else "s"}",
+                    if (bad == 0) "All good" else "$bad problem${if (bad == 1) "" else "s"}",
                     tone = if (bad == 0) Tone.SUCCESS else Tone.DANGER,
                     icon = if (bad == 0) VfIcons.Check else VfIcons.Warning,
                 )
             }
-            val last = g.lastRunAtMs?.let { "Last run ${IstFormatter.formatShort(it)} (${g.lastTrigger}, ${g.lastDurationMs ?: 0} ms)" } ?: "Not run yet"
+            val last = g.lastRunAtMs?.let { "Last checked ${IstFormatter.formatShort(it)}" } ?: "Not checked yet"
             val deep = g.lastDeepAtMs?.let { " · last deep check ${IstFormatter.formatShort(it)}" } ?: ""
             Text(last + deep, style = Vf.type.caption, color = c.textFaint, modifier = Modifier.padding(top = VfSpace.xs))
             g.message?.let { Banner(it, tone = Tone.INFO, modifier = Modifier.padding(top = VfSpace.s)) }
@@ -81,9 +82,9 @@ fun GuardianTab(state: VaultFlowUiState, onIntent: (VaultFlowIntent) -> Unit) {
         if (state.deadLetters.isNotEmpty() || state.quarantine.isNotEmpty()) {
             item(key = "h2") { H2Banners(state, onIntent) }
         }
-        item(key = "inc-h") { SectionHeader("Open incidents", count = g.incidents.size) }
+        item(key = "inc-h") { SectionHeader("Problems", count = g.incidents.size) }
         if (g.incidents.isEmpty()) {
-            item(key = "inc-none") { Text("None. Guardian heals what it can on its own.", style = Vf.type.bodySmall, color = c.textMuted) }
+            item(key = "inc-none") { Text("None. Saathi fixes what it can on its own.", style = Vf.type.bodySmall, color = c.textMuted) }
         }
         items(g.incidents, key = { "i-${it.id}" }) { inc ->
             // Incident: glass card with a red hairline border and a glowing red light.
@@ -93,42 +94,40 @@ fun GuardianTab(state: VaultFlowUiState, onIntent: (VaultFlowIntent) -> Unit) {
                     Spacer(Modifier.width(VfSpace.s + VfSpace.xxs))
                     Column(Modifier.weight(1f)) {
                         Text(inc.summary, style = Vf.type.bodyStrong, color = c.text)
-                        Text(
-                            "${inc.status} · since ${IstFormatter.formatShort(inc.openedAtMs)} · ${inc.fingerprint}",
-                            style = Vf.type.mono.copy(fontSize = Vf.type.caption.fontSize),
-                            color = c.textMuted,
-                        )
+                        Text("Since ${IstFormatter.formatShort(inc.openedAtMs)}", style = Vf.type.caption, color = c.textMuted)
                     }
                     VfButton("Fix", { onIntent(GuardianIntent.Repair(inc.id)) }, kind = ButtonKind.PRIMARY, compact = true)
                 }
             }
         }
         item(key = "comp") {
-            SectionHeader("Components", count = g.components.size)
+            SectionHeader("Parts of the app", count = g.components.size)
             VfCard {
                 g.components.forEachIndexed { i, comp ->
                     if (i > 0) VfDivider(Modifier.padding(vertical = VfSpace.xs))
                     Row(Modifier.fillMaxWidth().padding(vertical = VfSpace.xxs), verticalAlignment = Alignment.CenterVertically) {
                         com.vaultflow.shared.ui.kit.GlowDot(lightColor(comp.light, c))
                         Spacer(Modifier.width(VfSpace.xs))
-                        Text(comp.label, style = Vf.type.body, color = c.text, modifier = Modifier.width(VfSpace.huge * 4))
+                        // Plain part name + status word; the technical detail sits under "Technical details".
+                        Text(plainComponentLabel(comp.id, comp.label), style = Vf.type.body, color = c.text, modifier = Modifier.weight(1f))
                         Text(
                             buildString {
-                                append(comp.detail)
-                                if (comp.suspect) append(" · heartbeat stale")
-                                comp.rootCause?.let { append(" · caused by $it") }
+                                append(plainComponentStatus(comp.light))
+                                if (comp.suspect && comp.light != "RED") append(" · not responding lately")
+                                comp.rootCause?.let { append(" · because of ${plainComponentLabel(it, it).lowercase()}") }
                             },
                             style = Vf.type.bodySmall,
                             color = c.textMuted,
-                            modifier = Modifier.weight(1f),
                         )
                     }
                 }
             }
         }
         if (GuardianGates.showsProbes(g)) item(key = "probes") {
-            SectionHeader("Sandbox probes", count = g.probes.size)
-            Row(horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
+            // Technical: self-tests on a scratch copy, with timings and the incident fingerprints (screens audit 2026-12-26).
+            com.vaultflow.shared.ui.kit.DetailsDisclosure(Modifier.padding(top = VfSpace.s), label = "Technical details", hideLabel = "Hide technical details") {
+            Text("Self-tests on a scratch copy (${g.probes.size})", style = Vf.type.label, color = c.textMuted)
+            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(VfSpace.s), verticalArrangement = Arrangement.spacedBy(VfSpace.xs)) {
                 for (p in g.probes) {
                     VfChip(
                         "${p.name.replace('_', ' ')} · ${p.ms} ms",
@@ -141,7 +140,11 @@ fun GuardianTab(state: VaultFlowUiState, onIntent: (VaultFlowIntent) -> Unit) {
                     )
                 }
             }
-            Text("Mutual watchdog: ${g.peerWatchdog}", style = Vf.type.caption, color = c.textFaint, modifier = Modifier.padding(top = VfSpace.s))
+            for (comp in g.components) Text("${plainComponentLabel(comp.id, comp.label)}: ${comp.detail}", style = Vf.type.caption, color = c.textFaint)
+            Text("Other device check-in: ${g.peerWatchdog}", style = Vf.type.caption, color = c.textFaint, modifier = Modifier.padding(top = VfSpace.s))
+            g.lastRunAtMs?.let { Text("Last run ${IstFormatter.formatShort(it)} (${g.lastTrigger}, ${g.lastDurationMs ?: 0} ms)", style = Vf.type.caption, color = c.textFaint) }
+            for (inc in g.incidents) Text("${inc.summary}: ${inc.status} · ${inc.fingerprint}", style = Vf.type.mono.copy(fontSize = Vf.type.caption.fontSize), color = c.textFaint)
+            }
         }
     }
 }
@@ -174,7 +177,7 @@ internal fun QuarantineBanner(qn: QuarantineUi, onIntent: (VaultFlowIntent) -> U
     Banner(
         "Accept applies them now (they win edits until real time catches up). Discard drops them; the device must resend.",
         tone = Tone.WARNING,
-        title = "Device ${qn.node}: clock is ${qn.aheadMin / 60} h ahead. ${qn.held} change(s) held, not applied.",
+        title = "Another device's clock is ${qn.aheadMin / 60} h ahead. ${qn.held} change${if (qn.held == 1) "" else "s"} on hold.",
     ) {
         VfButton("Accept", { onIntent(GuardianIntent.AcceptQuarantine(qn.node)) }, compact = true)
         VfButton("Discard", { onIntent(GuardianIntent.DiscardQuarantine(qn.node)) }, kind = ButtonKind.GHOST, compact = true)
@@ -186,4 +189,27 @@ private fun lightColor(light: String, c: VfColors): Color = when (light) {
     "YELLOW" -> c.warning
     "RED" -> c.danger
     else -> c.borderStrong
+}
+
+/** Plain names for the app's parts (screens audit 2026-12-26: no "event store", "projections", "model"). */
+internal fun plainComponentLabel(id: String, fallback: String): String = when (id) {
+    "EVENT_STORE" -> "Your saved data"
+    "PROJECTIONS" -> "Lists and search"
+    "CAPTURE_QUEUE" -> "Quick capture"
+    "APPROVALS" -> "Approvals"
+    "REMINDERS" -> "Reminders"
+    "DESK_SCHEDULER" -> "Laptop reminders"
+    "WORK_SENSOR" -> "Work tracking"
+    "CHAT_MODEL" -> "Ask"
+    "EMBEDDER" -> "Similar-word search"
+    "SYNC" -> "Sync"
+    "PROBES" -> "Self-tests"
+    else -> fallback
+}
+
+internal fun plainComponentStatus(light: String): String = when (light) {
+    "GREEN" -> "Working"
+    "YELLOW" -> "Slow"
+    "RED" -> "Not working"
+    else -> "Not checked yet"
 }

@@ -109,7 +109,11 @@ internal fun PlanDraftCard(d: PlanDraftUi, onIntent: (VaultFlowIntent) -> Unit) 
                 Text(planDraftHeading(HumanFormat.friendlyDay(d.day, LocalVfNowMs.current), d.scope), style = Vf.type.bodyStrong, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Text(
-                "${d.blocks.size} blocks · ${d.supersededCount} moved off · ${d.notTodayCount} not today",
+                listOfNotNull(
+                    "${d.blocks.size} block${if (d.blocks.size == 1) "" else "s"}",
+                    d.supersededCount.takeIf { it > 0 }?.let { "replaces $it" },
+                    d.notTodayCount.takeIf { it > 0 }?.let { "$it don't fit" },
+                ).joinToString(" · "),
                 style = Vf.type.caption,
                 color = c.textFaint,
             )

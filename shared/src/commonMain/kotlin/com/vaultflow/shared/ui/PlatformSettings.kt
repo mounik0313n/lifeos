@@ -59,7 +59,8 @@ object PhoneSettingsRows {
         val lastOk = (peers.mapNotNull { it.state?.lastOkAtMs } + listOfNotNull(state.lastSession?.takeIf { it.ok }?.startedAtMs)).maxOrNull()
         val lastFailed = state.lastSession?.let { !it.ok } == true
         val body = buildList {
-            add(if (peers.isEmpty()) "Not paired" else "Paired with " + peers.joinToString(", ") { it.node })
+            // Screens audit 2026-12-26: no node ids on screen ("Linked to your laptop", not "Paired with n_391cb…").
+            add(if (peers.isEmpty()) "Not paired" else if (peers.size == 1) "Linked to your laptop" else "Linked to ${peers.size} devices")
             if (peers.isNotEmpty()) add(lastOk?.let { "last sync " + formatTime(it) } ?: "never synced")
             if (!linkInstalled) add("install the ${com.vaultflow.shared.AppBrand.LINK_NAME} app to sync")
             note?.let { add(it) }
@@ -69,7 +70,7 @@ object PhoneSettingsRows {
             peers.isEmpty() -> "Not paired"
             syncing -> "Syncing…"
             lastFailed -> "Last sync failed"
-            else -> "Paired"
+            else -> "Linked"
         }
         val actions = buildList {
             add(pair)

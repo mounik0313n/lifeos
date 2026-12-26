@@ -23,7 +23,18 @@ data class ProjectUiModel(
     val archived: Boolean,
     val deadline: Long?,
     val openTasks: Int,
-)
+    /** Done tasks in this project (0 = none yet); with [openTasks] it places the project on the board. */
+    val doneTasks: Int = 0,
+) {
+    /** Board column: no open work and something done = Done; open and done = In progress; else To do. */
+    val stage: ProjectStage get() = when {
+        openTasks == 0 && doneTasks > 0 -> ProjectStage.DONE
+        openTasks > 0 && doneTasks > 0 -> ProjectStage.IN_PROGRESS
+        else -> ProjectStage.TODO
+    }
+}
+
+enum class ProjectStage { TODO, IN_PROGRESS, DONE }
 
 data class HabitUiModel(
     val id: String,
@@ -35,6 +46,8 @@ data class HabitUiModel(
     val scheduledToday: Boolean,
     val doneToday: Boolean,
     val streak: Int,
+    /** This IST week, Monday first (empty = unknown; the row then shows no grid). */
+    val week: List<com.vaultflow.shared.store.HabitWeekDay> = emptyList(),
 )
 
 /** Goals tab + task-editor state (Slice 5a). */

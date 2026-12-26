@@ -524,7 +524,7 @@ private fun SlotsCard(m: DashboardModel, modifier: Modifier, onClick: () -> Unit
     val c = Vf.colors
     DashCard("Ideal week", if (m.slotsDueWeek == 0) "—" else "${m.slotsKeptWeek}/${m.slotsDueWeek} kept", modifier, onClick) {
         if (m.slotsDueWeek == 0) {
-            Empty("Add slots on the Life screen, e.g. \"gym mon wed fri 07:00-08:00\". The planner keeps them for you.")
+            Empty("Add slots on the Life screen, e.g. \"gym mon wed fri 07:00-08:00\". Your plan keeps them for you.")
             return@DashCard
         }
         HBar(m.slotsKeptWeek.toFloat() / m.slotsDueWeek, null, c.accent, Modifier.fillMaxWidth())

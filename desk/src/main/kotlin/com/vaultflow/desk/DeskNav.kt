@@ -52,18 +52,18 @@ internal object DeskNav {
     )
 
     val more = listOf(
-        Entry(VaultFlowTab.TODAY.name, "More for today", "Other options, up next and the Morning briefing", VfIcons.Sun),
+        Entry(VaultFlowTab.TODAY.name, "More for today", "Up next, other options and the morning briefing", VfIcons.Sun),
         Entry(VaultFlowTab.HEALTH.name, "System", "Checks, problems and repairs", VfIcons.System),
-        Entry(VaultFlowTab.NIGHT.name, "Night", "Overnight prep, Morning Pack and backups", VfIcons.Moon),
-        Entry(DESK_CONNECTORS_ID, "Connectors", "Google Takeout and other imports", VfIcons.Database),
-        Entry(DESK_SYNC_ID, "Sync", "Phone and laptop, on Wi-Fi or Tailscale · end-to-end encrypted", VfIcons.Link),
-        Entry(DESK_RULES_ID, "Rules", "When something happens, do something", VfIcons.Flag),
-        Entry(DESK_SCRIPTS_ID, "Scripts", "Laptop scripts the assistant may ask to run", VfIcons.Command),
+        Entry(VaultFlowTab.NIGHT.name, "Night", "Overnight prep, morning briefing and backups", VfIcons.Moon),
+        Entry(DESK_CONNECTORS_ID, "Import", "Bring in Google Takeout files", VfIcons.Database),
+        Entry(DESK_SYNC_ID, "Sync", "Keep your phone and this laptop in step", VfIcons.Link),
+        Entry(DESK_RULES_ID, "Rules", "Small suggestions when something happens", VfIcons.Flag),
+        Entry(DESK_SCRIPTS_ID, "Scripts", "Laptop scripts Saathi may ask to run", VfIcons.Command),
         Entry(DESK_MCP_ID, "Local MCP", "Let other apps on this laptop use ${com.vaultflow.shared.AppBrand.NAME}", VfIcons.Command),
         Entry(DESK_VOICE_ID, "Voice", "Offline speech in and out", VfIcons.Mic),
         Entry(DESK_EXPORT_ID, "Export my data", "Readable copy of your vault", VfIcons.Archive),
-        Entry(DESK_SECURITY_ID, "Security", "App lock and the database key", VfIcons.Shield),
-        Entry(SETTINGS_ID, "Settings", "Appearance, device and storage", VfIcons.Settings),
+        Entry(DESK_SECURITY_ID, "Security", "App lock and how your data is protected", VfIcons.Shield),
+        Entry(SETTINGS_ID, "Settings", "Language, appearance and storage", VfIcons.Settings),
     )
 
     val layout = SidebarLayout(
@@ -78,7 +78,7 @@ internal object DeskNav {
     /** The two hub pages; [present] = ids this build actually wires (Voice / Export are optional). */
     fun hubs(present: Set<String>): List<ExtraDestination> = listOf(
         hub(DESK_HUB_LIFE_ID, "Life", "Health, goals, skills and work", VfIcons.Sun, life, present),
-        hub(DESK_HUB_MORE_ID, "More", "Today, system, sync, connectors and settings", VfIcons.Command, more, present),
+        hub(DESK_HUB_MORE_ID, "More", "Sync, backups, system checks and settings", VfIcons.Command, more, present),
     )
 
     private fun hub(id: String, title: String, subtitle: String, icon: ImageVector, entries: List<Entry>, present: Set<String>) = ExtraDestination(

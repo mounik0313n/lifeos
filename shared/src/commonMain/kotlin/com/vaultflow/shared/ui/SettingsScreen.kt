@@ -53,15 +53,18 @@ internal fun SettingsScreen(
     labs: Boolean = false,
     onLabs: (Boolean) -> Unit = {},
 ) {
-    Column(Modifier.readableWidth().fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(VfSpace.l)) {
-        if (onRunSetup != null) VfCard {
-            SettingRow(VfIcons.Target, tr(S.SET_YOUR_SETUP), tr(S.SET_YOUR_SETUP_BODY)) {
-                VfButton(tr(S.SET_RUN_SETUP), onRunSetup, kind = ButtonKind.GHOST, icon = VfIcons.Refresh, compact = true)
-            }
-        }
-        // UI language (docs/plans/ui-language.md): one Undoable profile.set; task text is never translated.
+    Column(Modifier.readableWidth().fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = VfSpace.huge), verticalArrangement = Arrangement.spacedBy(VfSpace.s)) {
+        // Screens audit 2026-12-26: grouped (General · Your data · Connectors · Sync · Labs), plain words, tech behind Details.
+        SectionHeader(tr(S.SET_GROUP_GENERAL))
         VfCard {
-            SettingRow(VfIcons.Sparkle, tr(S.SET_LANGUAGE), tr(S.SET_LANGUAGE_BODY)) {
+            if (onRunSetup != null) {
+                SettingRow(VfIcons.Target, tr(S.SET_YOUR_SETUP), tr(S.SET_YOUR_SETUP_BODY)) {
+                    VfButton(tr(S.SET_RUN_SETUP), onRunSetup, kind = ButtonKind.GHOST, icon = VfIcons.Refresh, compact = true)
+                }
+                VfDivider(Modifier.padding(vertical = VfSpace.m))
+            }
+            // UI language (docs/plans/ui-language.md): one Undoable profile.set; task text is never translated.
+            SettingRow(VfIcons.Sparkle, tr(S.SET_LANGUAGE), tr(S.SET_LANGUAGE_BODY), stackTrailing = Vf.compact) {
                 Segmented(
                     UiLang.entries.map { it to it.nativeName },
                     UiLang.fromCode(state.language),
@@ -69,54 +72,56 @@ internal fun SettingsScreen(
                     description = tr(S.SET_LANGUAGE),
                 )
             }
-        }
-        VfCard {
-            SettingRow(VfIcons.Sun, tr(S.SET_APPEARANCE), tr(S.SET_APPEARANCE_BODY)) {
+            VfDivider(Modifier.padding(vertical = VfSpace.m))
+            SettingRow(VfIcons.Sun, tr(S.SET_APPEARANCE), tr(S.SET_APPEARANCE_BODY), stackTrailing = Vf.compact) {
                 Segmented(
                     listOf(ThemeMode.SYSTEM to tr(S.SET_THEME_SYSTEM), ThemeMode.LIGHT to tr(S.SET_THEME_LIGHT), ThemeMode.DARK to tr(S.SET_THEME_DARK)),
                     theme,
                     onTheme,
-                    description = "Theme",
+                    description = tr(S.SET_APPEARANCE),
                 )
             }
-        }
-        VfCard {
-            SettingRow(VfIcons.Sparkle, "Labs", if (Vf.compact) "Show early features: Skill map." else "Show early features: Local MCP, Skill map, Takeout import, Scripts.") {
-                Segmented(listOf(false to "Off", true to "On"), labs, onLabs, description = "Labs")
+            if (!Vf.compact) {
+                VfDivider(Modifier.padding(vertical = VfSpace.m))
+                SettingRow(VfIcons.Command, "Keyboard", "Ctrl 1–7 switch screens · Ctrl K search · Enter adds a capture.") {}
             }
         }
-        // Assistant self-updates: an audit view only (never in the Ask thread). Count + last result; details fold out.
-        if (labs) AssistantUpdatesCard(state.brainUpdates, onIntent)
+        SectionHeader(tr(S.SET_GROUP_DATA))
         VfCard {
-            SettingRow(VfIcons.Database, "Vault", if (state.dbReady) "SQLCipher database open on this device." else state.dbError ?: "Opening…") {
+            SettingRow(VfIcons.Database, tr(S.SET_VAULT), if (state.dbReady) tr(S.SET_VAULT_BODY) else state.dbError ?: "Opening…") {
                 VfChip(if (state.dbReady) "Ready" else "Opening", tone = if (state.dbReady) Tone.SUCCESS else Tone.WARNING)
             }
             VfDivider(Modifier.padding(vertical = VfSpace.m))
-            SettingRow(VfIcons.Shield, "Network", "This app keeps your data on your devices. No accounts, no telemetry.") {
-                VfChip("Offline-first", tone = Tone.ACCENT)
-            }
-            if (!Vf.compact) VfDivider(Modifier.padding(vertical = VfSpace.m))
-            if (!Vf.compact) SettingRow(VfIcons.Command, "Keyboard", "Ctrl 1–9 switch screens · Ctrl K search · Enter adds a capture.") {
-                VfChip(state.appLabel)
-            }
+            SettingRow(VfIcons.Shield, tr(S.SET_PRIVACY), tr(S.SET_PRIVACY_BODY)) {}
         }
         ConnectorsSection(state.connectors, onIntent, platform.connectorRows) // Connectors (hidden when the platform has none)
         DataToolsSection(state.dataTools, onIntent) // Data: starter pack + remove test data (DataToolsSection.kt)
         if (platform.syncRows.isNotEmpty()) {
-            SectionHeader("Sync", caption = "Phone and laptop, end-to-end encrypted, on your own network.")
+            SectionHeader("Sync", caption = "Phone and laptop, privately, on your own network.")
             PlatformRowsCard(platform.syncRows)
         }
-        // Developer details (moved out of Vault / Ask so day-to-day screens stay jargon-free); only where wired.
-        if (SettingsGates.showsDeveloper(state)) SectionHeader("Developer", caption = "Technical status for debugging")
-        if (SettingsGates.showsDeveloper(state)) VfCard {
-            SettingRow(VfIcons.Sparkle, "Reflex classifier", state.vault.reflexStatus) {
-                VfButton("Retrain", { onIntent(VaultIntent.RetrainReflex) }, kind = ButtonKind.GHOST, icon = VfIcons.Refresh, compact = true)
+        SectionHeader(tr(S.SET_GROUP_LABS))
+        VfCard {
+            SettingRow(VfIcons.Sparkle, tr(S.SET_GROUP_LABS), tr(S.SET_LABS_BODY) + if (Vf.compact) " Skill map." else " Local MCP, Skill map, Takeout import, Scripts.") {
+                Segmented(listOf(false to "Off", true to "On"), labs, onLabs, description = tr(S.SET_GROUP_LABS))
             }
-            VfDivider(Modifier.padding(vertical = VfSpace.m))
-            SettingRow(VfIcons.Search, "Semantic search", state.vault.semanticStatus) {
-                VfChip(if (state.vault.semanticOn) "On" else "Off", tone = if (state.vault.semanticOn) Tone.AI else Tone.NEUTRAL)
+            // Technical status (Desk only, where the night tooling is wired): collapsed so day-to-day Settings stay plain.
+            if (SettingsGates.showsDeveloper(state)) {
+                VfDivider(Modifier.padding(vertical = VfSpace.m))
+                com.vaultflow.shared.ui.kit.DetailsDisclosure(label = "Technical details", hideLabel = "Hide technical details") {
+                    SettingRow(VfIcons.Sparkle, "Sorting of new captures", state.vault.reflexStatus) {
+                        VfButton("Retrain", { onIntent(VaultIntent.RetrainReflex) }, kind = ButtonKind.GHOST, icon = VfIcons.Refresh, compact = true)
+                    }
+                    VfDivider(Modifier.padding(vertical = VfSpace.s))
+                    SettingRow(VfIcons.Search, "Search by similar words", state.vault.semanticStatus) {
+                        VfChip(if (state.vault.semanticOn) "On" else "Off", tone = if (state.vault.semanticOn) Tone.ACCENT else Tone.NEUTRAL)
+                    }
+                }
             }
-        }    }
+        }
+        // Assistant self-updates: an audit view only (never in the Ask thread). Count + last result; details fold out.
+        if (labs) AssistantUpdatesCard(state.brainUpdates, onIntent)
+    }
 }
 
 /** A card of [PlatformSettingRow]s: title, body, status chip and the row's buttons. */
@@ -149,8 +154,9 @@ internal fun PlatformRow(r: PlatformSettingRow) {
     }
 }
 
+/** One settings row: icon, title, one plain line; [trailing] control at the end, or under the text on narrow phones. */
 @Composable
-private fun SettingRow(icon: ImageVector, title: String, body: String, trailing: @Composable () -> Unit) {
+private fun SettingRow(icon: ImageVector, title: String, body: String, stackTrailing: Boolean = false, trailing: @Composable () -> Unit) {
     val c = Vf.colors
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, tint = c.textMuted, modifier = Modifier.size(VfSize.iconM))
@@ -158,8 +164,11 @@ private fun SettingRow(icon: ImageVector, title: String, body: String, trailing:
         Column(Modifier.weight(1f)) {
             Text(title, style = Vf.type.bodyStrong, color = c.text)
             Text(body, style = Vf.type.bodySmall, color = c.textMuted)
+            if (stackTrailing) Row(Modifier.padding(top = VfSpace.s)) { trailing() }
         }
-        Spacer(Modifier.width(VfSpace.m))
-        trailing()
+        if (!stackTrailing) {
+            Spacer(Modifier.width(VfSpace.m))
+            trailing()
+        }
     }
 }

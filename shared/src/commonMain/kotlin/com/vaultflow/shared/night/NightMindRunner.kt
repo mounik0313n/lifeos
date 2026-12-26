@@ -42,19 +42,20 @@ object NightSteps {
     const val MORNING_PACK = "J-morning-pack"
     const val REPORT = "K-night-report"
 
+    // Plain step names (screens audit 2026-12-26); shown on the Night screen.
     val LABELS: Map<String, String> = linkedMapOf(
-        INGEST to "Ingest + normalize",
-        PHONE_SYNC to "Phone delta sync",
-        WORK_TIMELINE to "Desk work timeline",
-        STATS to "Stats",
-        EMBED to "Embed new items",
-        MEMORY to "Memory consolidate",
-        ANTICIPATE to "Anticipate (plan preview)",
-        JUDGE to "Judge yesterday's runs",
-        RETRAIN to "Retrain Reflex",
-        EVAL_GATES to "Eval gates",
-        BACKUP to "Backup + restore drill",
-        MORNING_PACK to "Morning Pack",
+        INGEST to "Gather today's data",
+        PHONE_SYNC to "Sync with phone",
+        WORK_TIMELINE to "Close today's work log",
+        STATS to "Daily numbers",
+        EMBED to "Index new items for search",
+        MEMORY to "Sum up the day",
+        ANTICIPATE to "Draft tomorrow's plan",
+        JUDGE to "Review yesterday's answers",
+        RETRAIN to "Improve quick sorting",
+        EVAL_GATES to "Safety checks",
+        BACKUP to "Backup and restore test",
+        MORNING_PACK to "Morning briefing",
         REPORT to "Night report",
     )
 

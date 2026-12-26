@@ -133,7 +133,7 @@ internal fun VoiceStrip(voice: DeskVoice) {
                 VfButton("Cancel", { voice.session.cancel() }, kind = ButtonKind.GHOST, compact = true)
             }
         }
-        is VoiceState.Running -> StripText(if (s.route == VoiceRoute.CAPTURE) "Saving…" else "Thinking (local model)…")
+        is VoiceState.Running -> StripText(if (s.route == VoiceRoute.CAPTURE) "Saving…" else "Thinking…")
         is VoiceState.Speaking -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
             Icon(VfIcons.Sparkle, null, tint = c.accent, modifier = Modifier.size(VfSize.iconS))
             Text(s.message.take(200), style = Vf.type.body, color = c.text, modifier = Modifier.weight(1f, fill = false))
@@ -179,15 +179,14 @@ internal fun VoicePanel(voice: DeskVoice) {
         verticalArrangement = Arrangement.spacedBy(VfSpace.l),
     ) {
         Text(
-            "Speech-to-text runs with whisper.cpp on this PC; replies use the built-in Windows voice. Audio stays in memory " +
-                "(or a temp file deleted right after transcription) and is never saved. Voice notes are not available yet.",
+            "Speech is turned into text on this laptop and replies use the Windows voice. Your audio is never saved. Voice notes are not available yet.",
             style = Vf.type.bodySmall,
             color = c.textMuted,
         )
 
         VfCard {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Speech model", style = Vf.type.title, color = c.text, modifier = Modifier.weight(1f))
+                Text("Speech files", style = Vf.type.title, color = c.text, modifier = Modifier.weight(1f))
                 VfChip(
                     if (files.ok) "Verified" else "Not ready",
                     tone = if (files.ok) Tone.SUCCESS else Tone.DANGER,
@@ -195,7 +194,7 @@ internal fun VoicePanel(voice: DeskVoice) {
                 )
             }
             val statusText = when (files.state) {
-                VoiceFilesState.VERIFIED -> "${files.detail} · hashed in ${files.hashMs} ms"
+                VoiceFilesState.VERIFIED -> "Installed and checked."
                 VoiceFilesState.NOT_CHECKED -> "Checking…"
                 VoiceFilesState.MISSING -> "Missing: ${files.detail}"
                 VoiceFilesState.HASH_MISMATCH -> "Hash mismatch, refused: ${files.detail}"
@@ -204,7 +203,10 @@ internal fun VoicePanel(voice: DeskVoice) {
                 VoiceFilesState.FOREIGN_DLL -> "Refused: ${files.detail}"
             }
             Text(statusText, style = Vf.type.bodySmall, color = if (files.ok) c.textMuted else c.danger, modifier = Modifier.padding(top = VfSpace.xs))
-            Text(settings.whisperDir, style = Vf.type.mono, color = c.textFaint, modifier = Modifier.padding(top = VfSpace.xxs))
+            com.vaultflow.shared.ui.kit.DetailsDisclosure {
+                Text(settings.whisperDir, style = Vf.type.mono, color = c.textFaint)
+                if (files.ok) Text("${files.detail} · checked in ${files.hashMs} ms", style = Vf.type.caption, color = c.textFaint)
+            }
             Row(Modifier.padding(top = VfSpace.s)) {
                 VfButton("Re-check files", { voice.recheckFiles() }, icon = VfIcons.Refresh, compact = true)
             }
@@ -252,7 +254,7 @@ internal fun VoicePanel(voice: DeskVoice) {
                         onPick = { picked -> voice.update { it.copy(sapiVoice = if (picked == "Windows default voice") "" else picked) } },
                     )
                 }
-                Text("Engine: ${settings.ttsEngine}. Piper is optional and refused until installed and pinned.", style = Vf.type.caption, color = c.textFaint)
+                Text("Uses the voice built into Windows.", style = Vf.type.caption, color = c.textFaint)
                 Row(horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
                     VfButton("Test voice", { voice.testSpeak() }, kind = ButtonKind.PRIMARY, icon = VfIcons.Play, compact = true)
                     VfButton("Stop", { voice.session.stopSpeaking() }, kind = ButtonKind.GHOST, compact = true)

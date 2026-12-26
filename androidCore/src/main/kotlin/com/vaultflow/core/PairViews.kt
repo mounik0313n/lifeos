@@ -31,7 +31,7 @@ internal class PairViews(private val a: Activity, private val on: Actions) {
 
     private val dp = a.resources.displayMetrics.density
     val status = TextView(a).apply { setText(R.string.sync_starting) }
-    private val digits = TextView(a).apply { textSize = 44f; gravity = Gravity.CENTER; visibility = View.GONE }
+    private val digits = TextView(a).apply { textSize = 56f; gravity = Gravity.CENTER; visibility = View.GONE }
     private val question = TextView(a).apply { setText(R.string.pair_sas_question); textSize = 18f; visibility = View.GONE }
     private val matchRow = row(button(R.string.pair_match) { on.confirm(true) }, button(R.string.pair_no_match) { on.confirm(false) }).apply { visibility = View.GONE }
     private val found = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
@@ -60,6 +60,9 @@ internal class PairViews(private val a: Activity, private val on: Actions) {
         addView(button(R.string.pair_save_address) { on.saveLaptopAddress(laptopAddress.text.toString()) })
     }
 
+    private val syncNowButton = button(R.string.pair_sync_now) { on.syncNow() }
+    private val unpairButton = button(R.string.pair_unpair_all) { on.unpairAll() }
+
     val root: View = LinearLayout(a).apply {
         orientation = LinearLayout.VERTICAL
         val pad = (16 * dp).toInt()
@@ -75,19 +78,22 @@ internal class PairViews(private val a: Activity, private val on: Actions) {
         addView(button(R.string.pair_other_ways) { other.visibility = View.VISIBLE; on.showOtherWays() })
         addView(other)
         addView(laptopAddressRow)
-        addView(button(R.string.pair_sync_now) { on.syncNow() })
-        addView(button(R.string.pair_unpair_all) { on.unpairAll() })
+        addView(syncNowButton)
+        addView(unpairButton)
     }
 
     /** Main thread only. [extra] = LINK hints that need the composition. */
     fun render(s: PhoneSyncUiState, extra: String) {
+        // Screens audit 2026-12-26: readable status, no node ids or counters ("Linked to your laptop · last sync 14:10").
         status.text = buildString {
-            append(if (s.peers.isEmpty()) "Not paired" else "Paired: " + s.peers.joinToString { it.node })
-            s.lastSession?.let { append("\nLast sync: ${if (it.ok) "ok" else "failed"} · sent ${it.sent} · received ${it.received}") }
+            append(if (s.peers.isEmpty()) "Not paired yet" else if (s.peers.size == 1) "Linked to your laptop" else "Linked to ${s.peers.size} devices")
+            s.lastSession?.let { append(if (it.ok) " · last sync ${com.vaultflow.shared.ui.IstFormatter.formatTime(it.startedAtMs)}" else " · last sync failed") }
             s.message?.let { append(if (s.warning) "\nWarning: $it" else "\n$it") }
             append(extra)
-            s.peers.forEach { p -> (p.tailnetHint ?: p.manualAddress)?.let { append("\nApart: ${p.node} via $it") } }
+            if (s.peers.any { (it.tailnetHint ?: it.manualAddress) != null }) append("\nAlso syncs when you are away (Tailscale).")
         }
+        syncNowButton.visibility = if (s.peers.isEmpty()) View.GONE else View.VISIBLE
+        unpairButton.visibility = if (s.peers.isEmpty()) View.GONE else View.VISIBLE
         val sas = s.sas
         digits.text = sas?.digits.orEmpty()
         for (v in listOf(digits, question, matchRow)) v.visibility = if (sas != null) View.VISIBLE else View.GONE

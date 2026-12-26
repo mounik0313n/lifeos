@@ -94,7 +94,7 @@ internal suspend fun onboardingSelfTest(db: VaultFlowDatabase, nodeId: String, a
                 canPair = phone,
                 draft = OnboardingAnswers(displayName = "Asha", goals = OnboardingService.STARTER_GOALS.take(2)),
                 permissions = if (phone) listOf(PermissionRowUi("notifications", "Notifications", "Reminders.", true), PermissionRowUi("usage", "Usage access", "Screen time.", false)) else emptyList(),
-                facts = if (phone) emptyList() else listOf(DeviceFactUi("Assistant model", "Ready", true), DeviceFactUi("Phone sync", "Off", false)),
+                facts = if (phone) emptyList() else listOf(DeviceFactUi("Assistant", "Ready", true), DeviceFactUi("Phone sync", "Off", false)),
             )
             val png = runCatching {
                 if (phone) UiSelfTest.renderPng(UiSelfTest.PHONE_W * 2, UiSelfTest.PHONE_H * 2, 2f) { VfTheme(ThemeMode.DARK) { OnboardingScreen(state, null) } }

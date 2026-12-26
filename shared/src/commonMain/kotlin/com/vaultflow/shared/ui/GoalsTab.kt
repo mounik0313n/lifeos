@@ -27,7 +27,12 @@ import com.vaultflow.shared.ui.kit.Banner
 import com.vaultflow.shared.ui.kit.ButtonKind
 import com.vaultflow.shared.ui.kit.EmptyArt
 import com.vaultflow.shared.ui.kit.EmptyState
-import com.vaultflow.shared.ui.kit.ProgressRing
+import com.vaultflow.shared.ui.kit.BoardColumns
+import com.vaultflow.shared.ui.kit.ProgressText
+import com.vaultflow.shared.ui.kit.StreakPill
+import com.vaultflow.shared.ui.kit.VfProgressBar
+import com.vaultflow.shared.ui.kit.WeekDay
+import com.vaultflow.shared.ui.kit.WeekGrid
 import com.vaultflow.shared.ui.kit.SectionHeader
 import com.vaultflow.shared.ui.kit.Tone
 import com.vaultflow.shared.ui.kit.VfButton
@@ -43,9 +48,9 @@ import com.vaultflow.shared.ui.theme.VfSize
 import com.vaultflow.shared.ui.theme.VfSpace
 
 /**
- * Goals tab (Slice 5a): goals with progress rings and their projects, projects without a goal, and
- * habits (right rail) with a "done today" check, streak ring and schedule. Add / edit / archive
- * everything. Emits intents only. Goal progress = share of its projects with no open tasks.
+ * Goals tab (Slice 5a; screens audit 2026-12-26): goals with a progress bar ("65% · 13/20 tasks"), a project board
+ * (To do / In progress / Done; stacked on phone), and habits (right rail) with a week grid, a streak pill and a
+ * "done today" check. Add / edit / archive everything. Emits intents only.
  */
 @Composable
 fun GoalsTab(goals: GoalsUiState, onIntent: (VaultFlowIntent) -> Unit) {
@@ -62,47 +67,54 @@ fun GoalsTab(goals: GoalsUiState, onIntent: (VaultFlowIntent) -> Unit) {
             SectionHeader("Goals", count = goals.goals.count { !it.archived }) {
                 VfButton(if (showArchived) "Hide archived" else "Show archived", { showArchived = !showArchived }, kind = ButtonKind.GHOST, compact = true)
             }
-            AddToggle("New goal") { close -> GoalForm(null) { t, a, m, tg, p -> onIntent(GoalsIntent.AddGoal(t, a, m, tg, p)); close() } }
             val visibleGoals = goals.goals.filter { showArchived || !it.archived }
-            if (visibleGoals.isEmpty()) EmptyState(EmptyArt.TARGET, "No goals yet", "Add a goal, then hang projects and tasks under it.")
-            Column(verticalArrangement = Arrangement.spacedBy(VfSpace.m)) {
-                for (g in visibleGoals) {
-                    GoalCard(g, goals.projects.filter { it.goalId == g.id && (showArchived || !it.archived) }, goals.goals, onIntent)
+            if (visibleGoals.isEmpty()) {
+                VfCard {
+                    EmptyState(EmptyArt.TARGET, "No goals yet", "A goal is something you are working towards, like \u201cRun a half marathon\u201d.")
+                    AddToggle("Add your first goal") { close -> GoalForm(null) { t, a, m, tg, p -> onIntent(GoalsIntent.AddGoal(t, a, m, tg, p)); close() } }
                 }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(VfSpace.m)) {
+                    for (g in visibleGoals) {
+                        GoalCard(g, goals.projects.filter { it.goalId == g.id && (showArchived || !it.archived) }, goals.goals, onIntent)
+                    }
+                }
+                AddToggle("New goal") { close -> GoalForm(null) { t, a, m, tg, p -> onIntent(GoalsIntent.AddGoal(t, a, m, tg, p)); close() } }
             }
-            val goalIds = goals.goals.map { it.id }.toSet()
-            val loose = goals.projects.filter { (it.goalId == null || it.goalId !in goalIds) && (showArchived || !it.archived) }
-            SectionHeader("Projects without a goal", count = loose.size)
-            VfCard {
-                if (loose.isEmpty()) Text("None.", style = Vf.type.bodySmall, color = Vf.colors.textMuted)
-                loose.forEachIndexed { i, p ->
-                    if (i > 0) VfDivider(Modifier.padding(vertical = VfSpace.xs))
-                    ProjectRow(p, goals.goals, onIntent)
-                }
-                AddToggle("New project") { close ->
-                    ProjectForm(null, null, goals.goals) { t, gid, a, d -> onIntent(GoalsIntent.AddProject(t, gid, a, d)); close() }
-                }
+            val projects = goals.projects.filter { showArchived || !it.archived }
+            SectionHeader("Projects", count = projects.size)
+            if (projects.isEmpty()) {
+                Text("No projects yet. A project groups the tasks for one goal.", style = Vf.type.bodySmall, color = Vf.colors.textMuted)
+            } else {
+                BoardColumns(
+                    columns = listOf(
+                        "To do" to projects.filter { it.stage == ProjectStage.TODO },
+                        "In progress" to projects.filter { it.stage == ProjectStage.IN_PROGRESS },
+                        "Done" to projects.filter { it.stage == ProjectStage.DONE },
+                    ),
+                    stacked = compact,
+                    empty = "Nothing here",
+                ) { p -> ProjectCard(p, goals.goals, onIntent) }
+            }
+            AddToggle("New project") { close ->
+                ProjectForm(null, null, goals.goals) { t, gid, a, d -> onIntent(GoalsIntent.AddProject(t, gid, a, d)); close() }
             }
         }
         if (!compact || habitsTab) Column(Modifier.then(if (compact) Modifier.weight(1f) else Modifier.width(VfSize.inspector)).fillMaxHeight().verticalScroll(rememberScrollState()).padding(bottom = VfSpace.huge)) {
             val visibleHabits = goals.habits.filter { showArchived || !it.archived }
             val dueToday = visibleHabits.filter { it.scheduledToday && !it.archived }
-            SectionHeader("Habits", count = visibleHabits.size, caption = "${dueToday.count { it.doneToday }}/${dueToday.size} today")
-            VfCard {
-                if (visibleHabits.isEmpty()) Text("No habits yet.", style = Vf.type.bodySmall, color = Vf.colors.textMuted)
-                visibleHabits.forEachIndexed { i, h ->
-                    if (i > 0) VfDivider(Modifier.padding(vertical = VfSpace.s))
-                    HabitRow(h, onIntent)
+            SectionHeader("Habits", count = visibleHabits.size, caption = if (dueToday.isEmpty()) null else "${dueToday.count { it.doneToday }} of ${dueToday.size} done today")
+            if (visibleHabits.isEmpty()) {
+                VfCard {
+                    EmptyState(EmptyArt.CHECK, "No habits yet", "Small things you repeat, like \u201cRead 20 pages\u201d. Each one gets a slot in your day.")
+                    AddToggle("Add your first habit") { close -> HabitForm(null) { t, s, tg, d -> onIntent(GoalsIntent.AddHabit(t, s, tg, d)); close() } }
                 }
-                Spacer(Modifier.padding(top = VfSpace.xs))
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(VfSpace.s)) {
+                    for (h in visibleHabits) VfCard { HabitRow(h, onIntent) }
+                }
                 AddToggle("New habit") { close -> HabitForm(null) { t, s, tg, d -> onIntent(GoalsIntent.AddHabit(t, s, tg, d)); close() } }
             }
-            Text(
-                "Schedule: daily, weekdays, or days like mon,wed,fri. Scheduled habits get a block in today's plan.",
-                style = Vf.type.caption,
-                color = Vf.colors.textFaint,
-                modifier = Modifier.padding(top = VfSpace.s),
-            )
         }
     }
     }
@@ -112,8 +124,8 @@ fun GoalsTab(goals: GoalsUiState, onIntent: (VaultFlowIntent) -> Unit) {
 private fun GoalCard(goal: GoalUiModel, projects: List<ProjectUiModel>, allGoals: List<GoalUiModel>, onIntent: (VaultFlowIntent) -> Unit) {
     var editing by remember(goal.id) { mutableStateOf(false) }
     val c = Vf.colors
-    val doneProjects = projects.count { it.openTasks == 0 }
-    val progress = if (projects.isEmpty()) 0f else doneProjects.toFloat() / projects.size
+    val done = projects.sumOf { it.doneTasks }
+    val total = done + projects.sumOf { it.openTasks }
     VfCard(Modifier.animateContentSize(VfMotion.expand)) {
         if (editing) {
             GoalForm(goal) { t, a, m, tg, p ->
@@ -124,55 +136,70 @@ private fun GoalCard(goal: GoalUiModel, projects: List<ProjectUiModel>, allGoals
             return@VfCard
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            ProgressRing(progress, size = VfSize.ringL, stroke = VfSpace.xs + VfSpace.xxs, label = "${(progress * 100).toInt()}%", description = "${goal.title} progress")
-            Spacer(Modifier.width(VfSpace.l))
             Column(Modifier.weight(1f)) {
                 Text(goal.title + if (goal.archived) " (archived)" else "", style = Vf.type.title, color = c.text)
-                Row(Modifier.padding(top = VfSpace.xs), horizontalArrangement = Arrangement.spacedBy(VfSpace.xs)) {
-                    if (goal.area.isNotEmpty()) VfChip(goal.area, tone = Tone.NEUTRAL)
-                    val metric = listOf(goal.target, goal.metric).filter { it.isNotEmpty() }.joinToString(" ")
-                    if (metric.isNotEmpty()) VfChip(metric, icon = VfIcons.Target)
-                    if (goal.period.isNotEmpty()) VfChip(goal.period, icon = VfIcons.Plan)
-                }
-                Text("$doneProjects of ${projects.size} projects clear", style = Vf.type.caption, color = c.textFaint, modifier = Modifier.padding(top = VfSpace.xs))
+                val meta = listOfNotNull(
+                    goal.area.ifEmpty { null },
+                    listOf(goal.target, goal.metric).filter { it.isNotEmpty() }.joinToString(" ").ifEmpty { null },
+                    goal.period.ifEmpty { null },
+                ).joinToString(" \u00b7 ")
+                if (meta.isNotEmpty()) Text(meta, style = Vf.type.caption, color = c.textFaint, modifier = Modifier.padding(top = VfSpace.xxs))
             }
             VfIconButton(VfIcons.Edit, "Edit goal ${goal.title}", { editing = true })
             VfIconButton(VfIcons.Archive, if (goal.archived) "Restore goal" else "Archive goal", { onIntent(GoalsIntent.SetGoalArchived(goal.id, !goal.archived)) })
         }
-        if (projects.isNotEmpty()) VfDivider(Modifier.padding(vertical = VfSpace.m))
-        for (p in projects) ProjectRow(p, allGoals, onIntent)
+        Spacer(Modifier.padding(top = VfSpace.s))
+        if (total > 0) {
+            VfProgressBar(
+                done.toFloat() / total,
+                title = if (projects.size == 1) projects.first().title else "${projects.size} projects",
+                value = ProgressText.line(done, total, "tasks"),
+                description = "${goal.title}: ${ProgressText.line(done, total, "tasks")}",
+            )
+        } else {
+            VfProgressBar(0f, title = if (projects.isEmpty()) "No projects yet" else "No tasks yet", value = "0%")
+        }
         AddToggle("Project in this goal") { close ->
             ProjectForm(null, goal.id, allGoals) { t, gid, a, d -> onIntent(GoalsIntent.AddProject(t, gid, a, d)); close() }
         }
     }
 }
 
+/** One project on the board: title, goal / due line, open tasks, quiet edit + archive. */
 @Composable
-private fun ProjectRow(p: ProjectUiModel, goals: List<GoalUiModel>, onIntent: (VaultFlowIntent) -> Unit) {
+private fun ProjectCard(p: ProjectUiModel, goals: List<GoalUiModel>, onIntent: (VaultFlowIntent) -> Unit) {
     var editing by remember(p.id) { mutableStateOf(false) }
     val c = Vf.colors
-    if (editing) {
-        ProjectForm(p, p.goalId, goals) { t, gid, a, d ->
-            onIntent(GoalsIntent.EditProject(p.id, t, gid, a, d))
-            editing = false
-        }
-        VfButton("Cancel", { editing = false }, kind = ButtonKind.GHOST, compact = true)
-        return
-    }
-    Row(Modifier.fillMaxWidth().padding(vertical = VfSpace.xxs), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.width(VfSpace.xl)) {
-            androidx.compose.material3.Icon(VfIcons.ChevronRight, null, tint = c.textFaint, modifier = Modifier.width(VfSize.iconS))
-        }
-        Column(Modifier.weight(1f)) {
+    com.vaultflow.shared.ui.kit.VfSurface(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(VfSpace.m)) {
+            if (editing) {
+                ProjectForm(p, p.goalId, goals) { t, gid, a, d ->
+                    onIntent(GoalsIntent.EditProject(p.id, t, gid, a, d))
+                    editing = false
+                }
+                VfButton("Cancel", { editing = false }, kind = ButtonKind.GHOST, compact = true)
+                return@Column
+            }
             Text(p.title + if (p.archived) " (archived)" else "", style = Vf.type.bodyStrong, color = c.text)
-            val meta = listOfNotNull(p.area.ifEmpty { null }, p.deadline?.let { "due ${DateInput.formatDate(it)}" }).joinToString(" · ")
-            if (meta.isNotEmpty()) Text(meta, style = Vf.type.caption, color = c.textFaint)
+            val goalTitle = goals.firstOrNull { it.id == p.goalId }?.title
+            val meta = listOfNotNull(goalTitle, p.deadline?.let { "due ${HumanFormat.dayLabel(it)}" }).joinToString(" \u00b7 ")
+            if (meta.isNotEmpty()) Text(meta, style = Vf.type.caption, color = c.textFaint, maxLines = 2)
+            Row(Modifier.fillMaxWidth().padding(top = VfSpace.xs), verticalAlignment = Alignment.CenterVertically) {
+                val total = p.openTasks + p.doneTasks
+                Text(
+                    if (total == 0) "No tasks yet" else "${p.doneTasks}/$total tasks done",
+                    style = Vf.type.caption,
+                    color = c.textMuted,
+                    modifier = Modifier.weight(1f),
+                )
+                VfIconButton(VfIcons.Edit, "Edit project ${p.title}", { editing = true }, size = VfSize.controlS)
+                VfIconButton(VfIcons.Archive, if (p.archived) "Restore project" else "Archive project", { onIntent(GoalsIntent.SetProjectArchived(p.id, !p.archived)) }, size = VfSize.controlS)
+            }
         }
-        VfChip(if (p.openTasks == 0) "clear" else "${p.openTasks} open", tone = if (p.openTasks == 0) Tone.SUCCESS else Tone.NEUTRAL)
-        VfIconButton(VfIcons.Edit, "Edit project ${p.title}", { editing = true }, size = VfSize.controlS)
-        VfIconButton(VfIcons.Archive, if (p.archived) "Restore project" else "Archive project", { onIntent(GoalsIntent.SetProjectArchived(p.id, !p.archived)) }, size = VfSize.controlS)
     }
 }
+
+private val WEEK_LETTERS = listOf("M", "T", "W", "T", "F", "S", "S")
 
 @Composable
 private fun HabitRow(h: HabitUiModel, onIntent: (VaultFlowIntent) -> Unit) {
@@ -187,23 +214,10 @@ private fun HabitRow(h: HabitUiModel, onIntent: (VaultFlowIntent) -> Unit) {
         return
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(contentAlignment = Alignment.Center) {
-            ProgressRing(
-                progress = (h.streak.coerceAtMost(7)) / 7f,
-                color = c.accent,
-                label = "${h.streak}",
-                description = "${h.title} streak ${h.streak}",
-            )
-        }
-        Spacer(Modifier.width(VfSpace.m))
         Column(Modifier.weight(1f)) {
-            Text(h.title + if (h.archived) " (archived)" else "", style = Vf.type.bodyStrong, color = if (h.doneToday) c.textMuted else c.text)
-            val meta = listOfNotNull(h.schedule, "${h.durationMin} min", h.target.ifEmpty { null }, if (h.scheduledToday) null else "not today").joinToString(" · ")
+            Text(h.title + if (h.archived) " (archived)" else "", style = Vf.type.bodyStrong, color = c.text)
+            val meta = listOfNotNull(habitSchedule(h.schedule), "${h.durationMin} min", h.target.ifEmpty { null }).joinToString(" \u00b7 ")
             Text(meta, style = Vf.type.caption, color = c.textFaint)
-            Row {
-                VfButton("Edit", { editing = true }, kind = ButtonKind.GHOST, compact = true)
-                VfButton(if (h.archived) "Restore" else "Archive", { onIntent(GoalsIntent.SetHabitArchived(h.id, !h.archived)) }, kind = ButtonKind.GHOST, compact = true)
-            }
         }
         VfCheck(
             checked = h.doneToday,
@@ -213,6 +227,30 @@ private fun HabitRow(h: HabitUiModel, onIntent: (VaultFlowIntent) -> Unit) {
             tone = Tone.SUCCESS,
         )
     }
+    if (h.week.size == 7) {
+        WeekGrid(
+            h.week.mapIndexed { i, d -> WeekDay(WEEK_LETTERS[i], d.scheduled, d.done, d.today) },
+            Modifier.padding(top = VfSpace.s),
+            description = "${h.title}: ${h.week.count { it.done }} of ${h.week.count { it.scheduled }} done this week",
+        )
+    }
+    Row(Modifier.fillMaxWidth().padding(top = VfSpace.s), verticalAlignment = Alignment.CenterVertically) {
+        StreakPill(h.streak)
+        if (!h.scheduledToday && !h.doneToday) {
+            Spacer(Modifier.width(VfSpace.xs))
+            VfChip("Not today")
+        }
+        Spacer(Modifier.weight(1f))
+        VfButton("Edit", { editing = true }, kind = ButtonKind.GHOST, compact = true)
+        VfButton(if (h.archived) "Restore" else "Archive", { onIntent(GoalsIntent.SetHabitArchived(h.id, !h.archived)) }, kind = ButtonKind.GHOST, compact = true)
+    }
+}
+
+/** "daily" / "weekdays" / "Mon, Wed, Fri" (the stored schedule in plain words). */
+internal fun habitSchedule(schedule: String): String = when (schedule.trim().lowercase()) {
+    "daily" -> "Every day"
+    "weekdays" -> "Weekdays"
+    else -> schedule.split(',').map { it.trim() }.filter { it.isNotEmpty() }.joinToString(", ") { it.replaceFirstChar { ch -> ch.uppercase() } }
 }
 
 @Composable
@@ -284,7 +322,7 @@ private fun HabitForm(initial: HabitUiModel?, onSave: (String, String, String, S
     Column(verticalArrangement = Arrangement.spacedBy(VfSpace.s)) {
         Field("Habit", title) { title = it }
         Row(horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
-            Field("Schedule", schedule, Modifier.weight(1f)) { schedule = it }
+            Field("Days (daily, weekdays or mon,wed,fri)", schedule, Modifier.weight(1f)) { schedule = it }
             Field("Minutes", duration, Modifier.weight(1f)) { duration = it }
         }
         Field("Target (optional, e.g. 20 pages)", target) { target = it }

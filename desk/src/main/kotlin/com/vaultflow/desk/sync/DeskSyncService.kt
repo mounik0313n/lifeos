@@ -226,7 +226,7 @@ internal class DeskSyncService(
                         refresh()
                     },
                     paired = { node ->
-                        _state.update { it.copy(offer = null, message = "Paired with $node") }
+                        _state.update { it.copy(offer = null, message = "Paired. The phone can sync now.") }
                         scope.launch {
                             offers.cancel()
                             refresh()
@@ -304,7 +304,7 @@ internal class DeskSyncService(
     suspend fun pairWithAddress(address: String, decide: suspend (SasPrompt) -> Boolean): Result<String> {
         val ring = keyring ?: return Result.failure(IllegalStateException("sync not started"))
         val result = runCatching { TcpSasPairing.pair(nodeId, ring, address, _state.value.listening.orEmpty(), decide) }
-        message(result.fold({ "Paired with $it" }, { "Pairing failed: ${it.message ?: it::class.simpleName}" }))
+        message(result.fold({ "Paired. The other device can sync now." }, { "Pairing failed: ${it.message ?: it::class.simpleName}" }))
         refresh()
         return result
     }
@@ -326,7 +326,7 @@ internal class DeskSyncService(
             val payload = PairingQrPayload.decode(code.trim())
             TcpSyncPairing.pair(nodeId, ring, payload, _state.value.listening.orEmpty())
         }
-        message(result.fold({ "Paired with $it" }, { "Pairing failed: ${it::class.simpleName}" }))
+        message(result.fold({ "Paired. The other device can sync now." }, { "Pairing failed. Try again." }))
         refresh()
         return result
     }

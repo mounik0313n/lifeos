@@ -20,6 +20,18 @@ object HumanFormat {
         return dt.hour == 23 && dt.minute == 59
     }
 
+    /** "just now" / "2 min ago" / "3 h ago" / "yesterday" / "Fri 27 Dec" for a past [thenMs] (screens audit 2026-12-26). */
+    fun ago(thenMs: Long, nowMs: Long): String {
+        val d = nowMs - thenMs
+        return when {
+            d < 60_000L -> "just now"
+            d < 3_600_000L -> "${d / 60_000L} min ago"
+            dayOffset(thenMs, nowMs) == 0 -> "${d / 3_600_000L} h ago"
+            dayOffset(thenMs, nowMs) == -1 -> "yesterday"
+            else -> dayLabel(thenMs)
+        }
+    }
+
     /** "Fri 27 Dec" in IST ("శుక్ర 27 డిసెంబర్" / "शुक्र 27 दिसंबर"). */
     fun dayLabel(epochMs: Long, lang: UiLang = EN): String = dateLabel(IstTime.toLocalDateTime(epochMs).date, lang)
 

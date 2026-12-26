@@ -37,8 +37,12 @@ kotlin {
         }
     }
 
-    iosArm64()
-    iosSimulatorArm64()
+    // Owner decision 2026-12-26: iOS not needed now (Android + Desk only). Turn back on with -Pvf.ios=true / gradle.properties.
+    val iosOn = providers.gradleProperty("vf.ios").orNull == "true"
+    if (iosOn) {
+        iosArm64()
+        iosSimulatorArm64()
+    }
 
     jvmToolchain(21)
 
@@ -70,8 +74,10 @@ kotlin {
                 implementation(libs.bouncycastle.bcprov)
             }
         }
-        iosMain.dependencies {
-            implementation(libs.sqldelight.native.driver)
+        if (iosOn) {
+            iosMain.dependencies {
+                implementation(libs.sqldelight.native.driver)
+            }
         }
         commonTest.dependencies {
             implementation(kotlin("test"))

@@ -94,6 +94,10 @@ import org.jetbrains.skia.Image
  * (ImageComposeScene, 1280×800) with SYNTHETIC data in light and dark, asserts no crash and
  * non-empty content (enough distinct colours), and optionally writes PNGs. Opens no DB, no window.
  */
+/** Selftest-only synthetic habit week (Mon = 0); day 4 (Friday) is today. */
+internal fun synthWeek(scheduled: Set<Int>, done: Set<Int>): List<com.vaultflow.shared.store.HabitWeekDay> =
+    (0 until 7).map { com.vaultflow.shared.store.HabitWeekDay(scheduled = it in scheduled, done = it in done, today = it == 4) }
+
 internal object UiSelfTest {
     const val WIDTH = 1280
     const val HEIGHT = 800
@@ -418,9 +422,9 @@ internal object SyntheticUi {
     private val user = listOf(CapSource.USER)
 
     private val projects = listOf(
-        ProjectUiModel("p1", "VaultFlow launch", "g1", "work", false, at(23, 59, 31), 4),
+        ProjectUiModel("p1", "Beta launch", "g1", "work", false, at(23, 59, 31), 4, doneTasks = 6),
         ProjectUiModel("p2", "Kitchen renovation", "g2", "home", false, null, 2),
-        ProjectUiModel("p3", "Half marathon block", "g3", "health", false, null, 0),
+        ProjectUiModel("p3", "Half marathon block", "g3", "health", false, null, 0, doneTasks = 9),
     )
 
     private fun item(
@@ -444,9 +448,9 @@ internal object SyntheticUi {
     )
 
     private val nowItems = listOf(
-        item("i1", "Write onboarding copy for the VaultFlow beta", at(17, 0), priority = 3, est = 90, energy = 4, project = "p1", area = "work", body = "Three screens: welcome, privacy promise, first capture."),
-        item("i2", "Send invoice to Studio North", at(16, 0), priority = 2, est = 15, project = "p1", area = "money", reminder = true),
-        item("i3", "Pay electricity bill", at(11, 0), priority = 2, est = 10, area = "money"),
+        item("i1", "Write onboarding copy for the Saathi beta", at(17, 0), priority = 3, est = 90, energy = 4, project = "p1", area = "work", body = "Three screens: welcome, privacy promise, first capture."),
+        item("i2", "Send invoice to Studio North", at(16, 0), priority = 2, est = 15, project = "p1", area = "work", reminder = true),
+        item("i3", "Pay electricity bill", at(11, 0), priority = 2, est = 10, area = "home"),
         item("i4", "Book physio appointment", at(10, 0, 26), area = "health", est = 10),
         item("i5", "Buy groceries for the week", area = "home", est = 40),
         item("i6", "Morning run 5 km", done = true, area = "health"),
@@ -468,7 +472,7 @@ internal object SyntheticUi {
             PlanBlockUiModel("b1", null, "Morning run", at(7, 0), at(7, 45), false, kind = "habit", status = "done"),
             PlanBlockUiModel("b2", "i10", "Inbox triage", at(9, 0), at(9, 30), false, status = "done"),
             PlanBlockUiModel("b3", "i11", "Refactor sync tests", at(11, 0), at(12, 30), false, status = "done"),
-            PlanBlockUiModel("b4", "i1", "Write onboarding copy for the VaultFlow beta", at(13, 45), at(15, 15), true, status = "started"),
+            PlanBlockUiModel("b4", "i1", "Write onboarding copy for the Saathi beta", at(13, 45), at(15, 15), true, status = "started"),
             PlanBlockUiModel("b5", "i3", "Pay electricity bill", at(15, 30), at(15, 45), false, overdue = true),
             PlanBlockUiModel("b6", "i2", "Send invoice to Studio North", at(16, 0), at(16, 30), false, skips = 1),
             PlanBlockUiModel("b7", null, "Read 20 pages", at(18, 0), at(18, 30), false, kind = "habit"),
@@ -535,15 +539,16 @@ internal object SyntheticUi {
 
     private val goals = GoalsUiState(
         goals = listOf(
-            GoalUiModel("g1", "Ship the VaultFlow beta", "work", "beta users", "25", "Q1 2027", false),
+            GoalUiModel("g1", "Ship the Saathi beta", "work", "beta users", "25", "Q1 2027", false),
             GoalUiModel("g2", "Finish the kitchen", "home", "", "", "Q1 2027", false),
             GoalUiModel("g3", "Run a half marathon", "health", "km per week", "30", "2027", false),
         ),
-        projects = projects + ProjectUiModel("p4", "Learn Kannada basics", null, "learning", false, null, 3),
+        projects = projects + ProjectUiModel("p4", "Learn Kannada basics", null, "learning", false, null, 3, doneTasks = 1),
         habits = listOf(
-            HabitUiModel("h1", "Morning run", "mon,wed,fri", "5 km", 45, false, true, true, 12),
-            HabitUiModel("h2", "Read 20 pages", "daily", "20 pages", 30, false, true, false, 4),
-            HabitUiModel("h3", "Weekly review", "sun", "", 30, false, false, false, 7),
+            // Synthetic week (selftest only): Friday is "today"; Mon..Sun.
+            HabitUiModel("h1", "Morning run", "mon,wed,fri", "5 km", 45, false, true, true, 12, week = synthWeek(setOf(0, 2, 4), setOf(0, 2, 4))),
+            HabitUiModel("h2", "Read 20 pages", "daily", "20 pages", 30, false, true, false, 4, week = synthWeek((0..6).toSet(), setOf(0, 1, 2, 3))),
+            HabitUiModel("h3", "Weekly review", "sun", "", 30, false, false, false, 7, week = synthWeek(setOf(6), emptySet())),
         ),
     )
 
@@ -556,8 +561,8 @@ internal object SyntheticUi {
         semanticStatus = "Semantic search on · 42/42 indexed",
         reflexStatus = "Reflex: trained on 186 labels",
         results = listOf(
-            vaultRow(nowItems[1], listOf("keyword", "semantic"), "VaultFlow launch"),
-            vaultRow(item("v2", "Studio North payment terms", kind = "note", body = "Invoice net-30, send the PDF to their accounts inbox."), listOf("semantic", "linked"), "VaultFlow launch", via = "Studio North"),
+            vaultRow(nowItems[1], listOf("keyword", "semantic"), "Beta launch"),
+            vaultRow(item("v2", "Studio North payment terms", kind = "note", body = "Invoice net-30, send the PDF to their accounts inbox."), listOf("semantic", "linked"), "Beta launch", via = "Studio North"),
             vaultRow(item("v3", "Courier invoice photo", kind = "note", body = "Scanned receipt, 2 pages.", caps = listOf(CapSource("OCR"))), listOf("keyword"), trusted = false),
         ),
         clarify = listOf(ClarifyUiModel("c1", "i5", "Buy groceries for the week", "area", "Which area is this?", listOf("home", "money", "personal"))),
@@ -566,7 +571,7 @@ internal object SyntheticUi {
     private val pack = MorningPackUiModel(
         day = "2026-12-25", kind = "full", builtAt = at(5, 10),
         entries = listOf(
-            PackEntry(PackEntryKind.TOP_TASKS, "Write onboarding copy for the VaultFlow beta", "P3 · 90 min", listOf("USER")),
+            PackEntry(PackEntryKind.TOP_TASKS, "Write onboarding copy for the Saathi beta", "P3 · 90 min", listOf("USER")),
             PackEntry(PackEntryKind.TOP_TASKS, "Send invoice to Studio North", "due 16:00", listOf("USER")),
             PackEntry(PackEntryKind.PLAN_PREVIEW, "Deep work 13:45–15:15", "task", listOf("USER")),
             PackEntry(PackEntryKind.HABITS_DUE, "Read 20 pages", "streak 4", listOf("USER")),
@@ -580,13 +585,13 @@ internal object SyntheticUi {
         lastRun = NightRunView(
             "n42", "2026-12-25", "auto", "done", at(1, 2), at(1, 14),
             listOf(
-                NightStepView("A", "Ingest + normalize", JobStatus.DONE, "128 signals", 820, 1, null),
-                NightStepView("B", "Stats", JobStatus.DONE, "money, health, usage", 410, 1, null),
-                NightStepView("C", "Embed new items", JobStatus.DONE, "14 items", 2300, 1, null),
-                NightStepView("D", "Memory consolidate", JobStatus.DONE, "5 episodes · 3 facts", 6100, 1, null),
-                NightStepView("F", "Judge yesterday", JobStatus.NOT_IMPLEMENTED, "", null, 0, null),
-                NightStepView("I", "Backup", JobStatus.DONE, "age · 2.1 MiB", 950, 1, null),
-                NightStepView("J", "Morning Pack", JobStatus.DONE, "6 entries", 120, 1, null),
+                NightStepView("A", "Gather today's data", JobStatus.DONE, "128 signals", 820, 1, null),
+                NightStepView("B", "Stats", JobStatus.DONE, "health, usage", 410, 1, null),
+                NightStepView("C", "Index new items for search", JobStatus.DONE, "14 items", 2300, 1, null),
+                NightStepView("D", "Sum up the day", JobStatus.DONE, "5 episodes · 3 facts", 6100, 1, null),
+                NightStepView("F", "Review yesterday's answers", JobStatus.NOT_IMPLEMENTED, "", null, 0, null),
+                NightStepView("I", "Backup and restore test", JobStatus.DONE, "age · 2.1 MiB", 950, 1, null),
+                NightStepView("J", "Morning briefing", JobStatus.DONE, "6 entries", 120, 1, null),
             ),
         ),
         backupAvailable = true,
@@ -658,7 +663,7 @@ internal object SyntheticUi {
         draft = com.vaultflow.shared.onboarding.OnboardingAnswers(displayName = "Asha"),
         goalInput = if (step == OnboardingStep.GOALS) "Read 12 books" else "",
         facts = listOf(
-            DeviceFactUi("Assistant model", "qwen3-8b-q4 · verified", ok = true),
+            DeviceFactUi("Assistant", "Ready", ok = true),
             DeviceFactUi("Command bar", "Ctrl Shift Space", ok = true),
             DeviceFactUi("Sync", "not paired yet", ok = false),
         ),

@@ -223,7 +223,7 @@ fun VaultFlowApp(
       val placeNavigate: (String) -> Unit = { id -> navigate(phoneNav?.resolve(id, present) ?: id) }
       val moreHub = phoneNav?.moreId?.let { moreId ->
           ExtraDestination(NavItem(moreId, S.NAV_MORE.of(lang), VfIcons.Command), S.NAV_MORE.of(lang), S.SUB_MORE.of(lang)) {
-              MorePage(phoneNav, phoneNav.moreIds(presentIds), baseItems + settings.nav, lang, placeNavigate)
+              MorePage(phoneNav, phoneNav.moreIds(presentIds), baseItems + settings.nav, lang, placeNavigate, extras.associate { it.nav.id to it.subtitle })
           }
       }
       val shown = extras + listOfNotNull(moreHub)
@@ -429,8 +429,8 @@ private fun tabSubtitle(state: VaultFlowUiState, nowMs: Long?, lang: UiLang): St
     VaultFlowTab.ASK -> S.SUB_ASK.of(lang)
     VaultFlowTab.GOALS -> "${state.goals.goals.count { !it.archived }} goals · ${state.goals.habits.count { !it.archived }} habits"
     VaultFlowTab.VAULT -> "Everything you've captured, searchable on this device"
-    VaultFlowTab.NIGHT -> "Night Mind, Morning Pack, backups and memory"
-    VaultFlowTab.HEALTH -> if (state.guardian.safeMode) "Safe mode · core features only until repaired" else "Guardian checks, incidents and repairs"
+    VaultFlowTab.NIGHT -> "Overnight prep, morning briefing, backups and what Saathi remembers"
+    VaultFlowTab.HEALTH -> if (state.guardian.safeMode) "Safe mode · core features only until repaired" else "Checks, problems and repairs"
     VaultFlowTab.TODAY -> (nowMs?.let { HumanFormat.longDate(it, lang) + " · " } ?: "") + S.SUB_TODAY.of(lang)
 }
 
@@ -451,6 +451,30 @@ internal fun localizedExtra(e: ExtraDestination, lang: UiLang): ExtraDestination
 
 internal fun humanize(code: String): String = code.replace('_', ' ').replace('-', ' ').trim().replaceFirstChar { it.uppercase() }
 
+/** Plain banner titles for known card / warning kinds (screens audit 2026-12-26); unknown codes fall back to [humanize]. */
+internal fun plainBannerTitle(code: String): String = when (code) {
+    "exact_alarm_fallback" -> "Reminders may be a few minutes late. Allow exact alarms in phone settings."
+    "backup_overdue" -> "Backup is overdue"
+    "sync_conflict" -> "Changed on both devices"
+    "undo_conflict" -> "Couldn't undo: it was changed since"
+    "memory_conflict" -> "Two notes disagree"
+    "sync_gap", "sync_fork" -> "Some changes couldn't sync"
+    "sync_rejected" -> "A change from the other device was refused"
+    "sync_disabled" -> "Sync is off"
+    "skew_quarantine" -> "Changes on hold"
+    "local_clock_jump" -> "This device's clock jumped"
+    "guardian" -> "Something needs a look"
+    "planner_failed", "ask_failed" -> "Ask couldn't answer"
+    "capture_failed", "append_failed" -> "Couldn't save"
+    else -> humanize(code)
+}
+
+/** Plain banner body for known warning message codes. */
+internal fun plainBannerBody(code: String): String = when (code) {
+    "same_field_60s" -> "The newest change was kept."
+    else -> humanize(code)
+}
+
 internal fun severityTone(severity: String): Tone = when (severity.lowercase()) {
     "error", "high", "critical" -> Tone.DANGER
     "warn", "warning", "medium" -> Tone.WARNING
@@ -461,7 +485,7 @@ internal fun severityTone(severity: String): Tone = when (severity.lowercase()) 
 @Composable
 private fun WarningBanner(w: WarningUiModel, incidents: List<IncidentUi>, onIntent: (VaultFlowIntent) -> Unit, onLeaveExtra: () -> Unit) {
     val guardianText = if (w.kind == "guardian") incidents.firstOrNull { it.componentId == w.scope }?.summary else null
-    Banner(guardianText ?: humanize(w.messageCode), tone = Tone.WARNING, title = humanize(w.kind)) {
+    Banner(guardianText ?: plainBannerBody(w.messageCode), tone = Tone.WARNING, title = plainBannerTitle(w.kind)) {
         when (w.kind) {
             "local_clock_jump" -> VfButton("Trust clock", { onIntent(GuardianIntent.TrustClock) }, compact = true)
             // Phone audit 2026-12-26: the DB never opened → the Guardian / Repair screen (safe-mode path).
@@ -517,7 +541,7 @@ private fun ShellBanner(slot: BannerSlot, state: VaultFlowUiState, onIntent: (Va
         k.startsWith("w") -> state.warnings.getOrNull(k.drop(1).toInt())?.let { WarningBanner(it, state.guardian.incidents, onIntent, onLeaveExtra) }
         k.startsWith("q") -> state.quarantine.getOrNull(k.drop(1).toInt())?.let { QuarantineBanner(it, onIntent) }
         k.startsWith("c") -> state.cards.getOrNull(k.drop(1).toInt())?.let { card ->
-            Banner(humanize(card.kind) + (card.ref?.let { " · $it" } ?: ""), tone = severityTone(card.severity)) {
+            Banner(plainBannerTitle(card.kind) + (card.ref?.let { " · $it" } ?: ""), tone = severityTone(card.severity)) {
                 VfButton("Dismiss", { onIntent(VaultFlowIntent.DismissCard(card.id)) }, kind = ButtonKind.GHOST, compact = true)
             }
         }
@@ -526,7 +550,7 @@ private fun ShellBanner(slot: BannerSlot, state: VaultFlowUiState, onIntent: (Va
 
 /** Phone More page: one short list; every row opens its destination (Today, Search vault, Ask, Settings, System, …). */
 @Composable
-private fun MorePage(layout: BottomNavLayout, ids: List<String>, items: List<NavItem>, lang: UiLang, navigate: (String) -> Unit) {
+private fun MorePage(layout: BottomNavLayout, ids: List<String>, items: List<NavItem>, lang: UiLang, navigate: (String) -> Unit, captions: Map<String, String?> = emptyMap()) {
     val c = com.vaultflow.shared.ui.theme.Vf.colors
     Column(
         Modifier.fillMaxWidth().verticalScroll(androidx.compose.foundation.rememberScrollState()),
@@ -537,7 +561,8 @@ private fun MorePage(layout: BottomNavLayout, ids: List<String>, items: List<Nav
             val item = items.firstOrNull { it.id == id }
             com.vaultflow.shared.ui.kit.ListRow(
                 title = row?.label?.of(lang) ?: item?.label ?: id,
-                subtitle = row?.caption?.of(lang),
+                // Every row gets a one-line description (screens audit 2026-12-26): configured caption, else the screen's subtitle.
+                subtitle = row?.caption?.of(lang) ?: captions[id],
                 leading = { androidx.compose.material3.Icon(item?.icon ?: VfIcons.Command, contentDescription = null, tint = c.textMuted, modifier = Modifier.size(VfSize.iconL)) },
                 trailing = { androidx.compose.material3.Icon(VfIcons.ChevronRight, contentDescription = null, tint = c.textFaint, modifier = Modifier.size(VfSize.iconL)) },
                 onClick = { navigate(id) },

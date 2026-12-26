@@ -251,7 +251,7 @@ class PhoneSyncService(
                 SyncInitiator.pair(ch, nodeId, ring, payload, myLanHint = "") // phone never listens
             }
         }
-        _state.update { it.copy(message = result.fold({ "Paired with $it" }, { "Pairing failed: ${SyncCoordinator.safeError(it)}" })) }
+        _state.update { it.copy(message = result.fold({ "Paired with your laptop." }, { "Pairing failed: ${SyncCoordinator.safeError(it)}" })) }
         refresh()
         return result
     }

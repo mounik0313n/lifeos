@@ -10,7 +10,10 @@ import com.vaultflow.shared.events.STATUS_ARCHIVED
 import com.vaultflow.shared.model.Actor
 import com.vaultflow.shared.model.Id
 import com.vaultflow.shared.model.IstTime
+import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.LocalDate
+import kotlinx.datetime.minus
+import kotlinx.datetime.plus
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -39,7 +42,12 @@ data class ProjectView(
     val status: String,
     val deadline: Long?,
     val openTasks: Int,
+    /** Tasks in this project marked done (To do / In progress / Done board). */
+    val doneTasks: Int = 0,
 )
+
+/** One day of a habit's current week (Mon..Sun, IST): scheduled that day, done that day, and whether it is today. */
+data class HabitWeekDay(val scheduled: Boolean, val done: Boolean, val today: Boolean)
 
 data class HabitView(
     val id: String,
@@ -51,6 +59,8 @@ data class HabitView(
     val scheduledToday: Boolean,
     val doneToday: Boolean,
     val streak: Int,
+    /** This IST week, Monday first (7 entries). */
+    val week: List<HabitWeekDay> = emptyList(),
 )
 
 /** Desired task fields from the item editor (full state; only changed fields become an event). */
@@ -205,10 +215,12 @@ class GoalsService(
     fun view(nowMs: Long = clockNowMs()): GoalsView {
         val today = today(nowMs)
         val openTasksByProject = queries.selectPlannableTasks().executeAsList().mapNotNull { it.project_id }.groupingBy { it }.eachCount()
+        val doneTasksByProject = q.countDoneTasksByProject().executeAsList().associate { r -> r.project_id to r.n.toInt() }
+        val monday = today.minus(DatePeriod(days = today.dayOfWeek.ordinal))
         return GoalsView(
             goals = q.selectVisibleGoals().executeAsList().map { GoalView(it.id, it.title, it.area, it.metric, it.target, it.period, it.status) },
             projects = q.selectVisibleProjects().executeAsList().map {
-                ProjectView(it.id, it.title, it.goal_id, it.area, it.status, it.deadline, openTasksByProject[it.id] ?: 0)
+                ProjectView(it.id, it.title, it.goal_id, it.area, it.status, it.deadline, openTasksByProject[it.id] ?: 0, doneTasksByProject[it.id] ?: 0)
             },
             habits = q.selectVisibleHabits().executeAsList().map { h ->
                 val doneDays = q.selectDoneHabitDays(h.id).executeAsList().mapNotNull { runCatching { LocalDate.parse(it) }.getOrNull() }.toSet()
@@ -222,6 +234,10 @@ class GoalsService(
                     scheduledToday = HabitSchedule.matches(h.schedule, today),
                     doneToday = today in doneDays,
                     streak = HabitSchedule.streak(h.schedule, doneDays, today),
+                    week = (0 until 7).map { i ->
+                        val d = monday.plus(DatePeriod(days = i))
+                        HabitWeekDay(scheduled = HabitSchedule.matches(h.schedule, d), done = d in doneDays, today = d == today)
+                    },
                 )
             },
         )

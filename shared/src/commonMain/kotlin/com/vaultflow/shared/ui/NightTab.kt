@@ -69,23 +69,22 @@ fun NightTab(night: NightUiState, onIntent: (VaultFlowIntent) -> Unit, pack: Mor
                 Banner(u.label, tone = Tone.SUCCESS) { VfButton("Undo", { onIntent(NightIntent.Undo(u)) }, kind = ButtonKind.GHOST, icon = VfIcons.Undo, compact = true) }
             }
             if (pack != null) MorningPackCard(pack, onIntent, maxPerSection = 8)
-            else EmptyState(EmptyArt.MOON, "No morning briefing yet", "Night Mind prepares one overnight: top tasks, a draft plan, habits and yesterday.")
+            else EmptyState(EmptyArt.MOON, "No morning briefing yet", "Saathi prepares one overnight: top tasks, a draft plan, habits and yesterday.")
 
-            SectionHeader("Memory", caption = "Badge = provenance. Only \u201Cyou\u201D rows can reach the planner.") {
+            SectionHeader("What Saathi remembers", caption = "Only things marked \u201Cyou\u201D are used when you ask.") {
                 VfButton(if (showArchived) "Hide archived" else "Show archived", { showArchived = !showArchived }, kind = ButtonKind.GHOST, compact = true)
             }
             val facts = night.facts.filter { showArchived || !it.archived }
             VfCard {
-                Text("Facts", style = Vf.type.overline, color = c.textMuted)
-                if (facts.isEmpty()) Text("No facts yet.", style = Vf.type.bodySmall, color = c.textMuted, modifier = Modifier.padding(top = VfSpace.xs))
+                Text("Things about you", style = Vf.type.overline, color = c.textMuted)
+                if (facts.isEmpty()) Text("Nothing yet.", style = Vf.type.bodySmall, color = c.textMuted, modifier = Modifier.padding(top = VfSpace.xs))
                 facts.forEachIndexed { i, f ->
                     if (i > 0) VfDivider(Modifier.padding(vertical = VfSpace.xs))
                     MemoryRow(
                         title = "${f.subject} \u00B7 ${f.predicate} \u00B7 ${f.obj}",
                         chips = {
-                            VfChip("${(f.confidence * 100).toInt()}%", icon = VfIcons.Check)
-                            if (f.status != "active") VfChip(f.status)
-                            if (f.superseded) VfChip("superseded", tone = Tone.WARNING)
+                            if (f.status != "active") VfChip(f.status.replaceFirstChar { it.uppercase() })
+                            if (f.superseded) VfChip("Replaced", tone = Tone.WARNING)
                             if (f.archived) VfChip("archived")
                             ProvenanceChip(f.caps)
                         },
@@ -96,18 +95,16 @@ fun NightTab(night: NightUiState, onIntent: (VaultFlowIntent) -> Unit, pack: Mor
             }
             val episodes = night.episodes.filter { showArchived || !it.archived }
             VfCard {
-                Text("Episodes", style = Vf.type.overline, color = c.textMuted)
-                if (episodes.isEmpty()) Text("No episodes yet.", style = Vf.type.bodySmall, color = c.textMuted, modifier = Modifier.padding(top = VfSpace.xs))
+                Text("Days", style = Vf.type.overline, color = c.textMuted)
+                if (episodes.isEmpty()) Text("Nothing yet.", style = Vf.type.bodySmall, color = c.textMuted, modifier = Modifier.padding(top = VfSpace.xs))
                 episodes.take(60).forEachIndexed { i, e ->
                     if (i > 0) VfDivider(Modifier.padding(vertical = VfSpace.xs))
                     MemoryRow(
                         title = e.summary,
                         chips = {
-                            VfChip(e.day, icon = VfIcons.Plan)
-                            VfChip(if (e.summarizer == "reader") "Summary" else "deterministic", tone = if (e.summarizer == "reader") Tone.AI else Tone.NEUTRAL)
-                            VfChip("imp ${(e.importance * 100).toInt()}%")
-                            if (e.sensitivity != "normal") VfChip(e.sensitivity, tone = Tone.WARNING, icon = VfIcons.Shield)
-                            if (e.archived) VfChip("archived" + (e.archiveReason?.let { ": $it" } ?: ""))
+                            VfChip(HumanFormat.friendlyDay(e.day, null), icon = VfIcons.Plan)
+                            if (e.sensitivity != "normal") VfChip(e.sensitivity.replaceFirstChar { it.uppercase() }, tone = Tone.WARNING, icon = VfIcons.Shield)
+                            if (e.archived) VfChip("Archived")
                             ProvenanceChip(e.caps)
                         },
                         archived = e.archived,
@@ -133,11 +130,11 @@ private fun NightRunCard(night: NightUiState, onIntent: (VaultFlowIntent) -> Uni
     val c = Vf.colors
     VfCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Night Mind", style = Vf.type.title, color = c.text, modifier = Modifier.weight(1f))
-            if (!night.available) VfChip("not on this device")
+            Text("Overnight prep", style = Vf.type.title, color = c.text, modifier = Modifier.weight(1f))
+            if (!night.available) VfChip("Not on this device")
         }
         Text(
-            "Runs 23:30\u201305:00 IST while Desk is open, or on Goodnight ($GOODNIGHT_COMMAND).",
+            "Runs between 23:30 and 05:00 while the laptop app is open, or when you tap Goodnight.",
             style = Vf.type.caption,
             color = c.textFaint,
             modifier = Modifier.padding(top = VfSpace.xxs),
@@ -164,10 +161,14 @@ private fun NightRunCard(night: NightUiState, onIntent: (VaultFlowIntent) -> Uni
         val run = night.lastRun
         VfDivider(Modifier.padding(vertical = VfSpace.m))
         if (run == null) {
-            Text("No night run yet.", style = Vf.type.bodySmall, color = c.textMuted)
+            Text("Not run yet.", style = Vf.type.bodySmall, color = c.textMuted)
         } else {
-            Text("Last run \u00B7 ${run.trigger} \u00B7 ${run.status}", style = Vf.type.label, color = c.textMuted)
-            Column(Modifier.padding(top = VfSpace.s), verticalArrangement = Arrangement.spacedBy(VfSpace.s)) {
+            val doneSteps = run.steps.count { it.status == JobStatus.DONE }
+            Text("Last run \u00B7 ${statusLabel(run.status)}", style = Vf.type.bodyStrong, color = c.text)
+            Text("$doneSteps of ${run.steps.size} steps done", style = Vf.type.caption, color = c.textMuted)
+            // Screens audit 2026-12-26: the step list is technical, so it sits behind "Details".
+            com.vaultflow.shared.ui.kit.DetailsDisclosure(label = "Steps", hideLabel = "Hide steps", initiallyOpen = run.steps.any { it.status == JobStatus.FAILED }) {
+            Column(verticalArrangement = Arrangement.spacedBy(VfSpace.s)) {
                 for (s in run.steps) {
                     val t = c.tone(stepTone(s.status))
                     Row(verticalAlignment = Alignment.Top) {
@@ -176,7 +177,6 @@ private fun NightRunCard(night: NightUiState, onIntent: (VaultFlowIntent) -> Uni
                         Column(Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(s.label, style = Vf.type.bodySmall, color = c.text, modifier = Modifier.weight(1f))
-                                s.ms?.let { Text("$it ms", style = Vf.type.caption, color = c.textFaint) }
                             }
                             // The dot carries the status colour; the word stays neutral (audit: no green dot + green "DONE").
                             Text(statusLabel(s.status), style = Vf.type.caption, color = c.textMuted)
@@ -185,6 +185,7 @@ private fun NightRunCard(night: NightUiState, onIntent: (VaultFlowIntent) -> Uni
                         }
                     }
                 }
+            }
             }
         }
     }
@@ -201,9 +202,9 @@ private fun BackupCard(night: NightUiState, onIntent: (VaultFlowIntent) -> Unit)
         }
         Row(Modifier.padding(top = VfSpace.m), horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
             VfButton("Back up now", { onIntent(NightIntent.BackupNow) }, icon = VfIcons.Database, compact = true)
-            VfButton("Restore drill", { onIntent(NightIntent.RunRestoreDrill(null)) }, kind = ButtonKind.GHOST, icon = VfIcons.Shield, enabled = night.backups.isNotEmpty(), compact = true)
+            VfButton("Test a restore", { onIntent(NightIntent.RunRestoreDrill(null)) }, kind = ButtonKind.GHOST, icon = VfIcons.Shield, enabled = night.backups.isNotEmpty(), compact = true)
         }
-        Text("Recovery key (age)", style = Vf.type.overline, color = c.textMuted, modifier = Modifier.padding(top = VfSpace.m))
+        Text("Recovery key", style = Vf.type.overline, color = c.textMuted, modifier = Modifier.padding(top = VfSpace.m))
         Text(night.recoveryRecipient ?: "\u2014", style = Vf.type.mono, color = c.text, maxLines = 2)
         Text(
             "Export your recovery key and keep a copy off this device: without it a backup cannot be restored.",
@@ -211,7 +212,7 @@ private fun BackupCard(night: NightUiState, onIntent: (VaultFlowIntent) -> Unit)
             color = c.danger,
             modifier = Modifier.padding(top = VfSpace.xs),
         )
-        night.identityPath?.let { Text("Identity file: $it", style = Vf.type.caption, color = c.textFaint) }
+        night.identityPath?.let { Text("Key file: $it", style = Vf.type.caption, color = c.textFaint) }
         if (night.revealedIdentity == null) {
             VfButton("Reveal recovery key", { onIntent(NightIntent.RevealRecoveryKey) }, kind = ButtonKind.GHOST, icon = VfIcons.Unlock, compact = true)
         } else {
@@ -226,17 +227,21 @@ private fun BackupCard(night: NightUiState, onIntent: (VaultFlowIntent) -> Unit)
             Row(Modifier.fillMaxWidth().padding(vertical = VfSpace.xxs), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("${b.day} \u00B7 ${IstFormatter.formatTime(b.createdAt)}", style = Vf.type.bodySmall, color = c.text)
-                    Text("${b.size / 1024} KiB" + (b.drillDetail?.let { " \u00B7 $it" } ?: ""), style = Vf.type.caption, color = c.textFaint)
+                    Text(if (b.size >= 1024L * 1024L) "${b.size / (1024L * 1024L)} MB" else "${(b.size / 1024L).coerceAtLeast(1L)} KB", style = Vf.type.caption, color = c.textFaint)
                 }
                 VfChip(
-                    "drill " + (b.drillStatus ?: "not run"),
+                    when (b.drillStatus) {
+                        null -> "Not tested"
+                        "pass", "PASS", "ok", "OK" -> "Restore tested"
+                        else -> "Restore failed"
+                    },
                     tone = when (b.drillStatus) {
                         null -> Tone.NEUTRAL
                         "pass", "PASS", "ok", "OK" -> Tone.SUCCESS
                         else -> Tone.WARNING
                     },
                 )
-                VfIconButton(VfIcons.Play, "Run restore drill on ${b.day}", { onIntent(NightIntent.RunRestoreDrill(b.id)) }, size = VfSize.controlS)
+                VfIconButton(VfIcons.Play, "Test a restore of ${b.day}", { onIntent(NightIntent.RunRestoreDrill(b.id)) }, size = VfSize.controlS)
             }
         }
     }
@@ -271,7 +276,7 @@ private fun stepTone(status: String): Tone = when (status) {
 private fun statusLabel(status: String): String = when (status) {
     JobStatus.DONE -> "Done"
     JobStatus.UNAVAILABLE -> "Unavailable"
-    JobStatus.NOT_IMPLEMENTED -> "Not built yet"
+    JobStatus.NOT_IMPLEMENTED -> "Coming later"
     JobStatus.FAILED -> "Failed"
     JobStatus.SKIPPED -> "Skipped"
     JobStatus.RUNNING -> "Running"
@@ -281,12 +286,12 @@ private fun statusLabel(status: String): String = when (status) {
 
 internal fun sectionTitle(kind: String): String = when (kind) {
     PackEntryKind.TOP_TASKS -> "Top tasks"
-    PackEntryKind.PLAN_PREVIEW -> "Draft plan (preview — open Plan to commit)"
+    PackEntryKind.PLAN_PREVIEW -> "Draft plan (open Plan to use it)"
     PackEntryKind.PLAN_TODAY -> "Today's plan"
     PackEntryKind.HABITS_DUE -> "Habits due"
     PackEntryKind.REMINDERS_TODAY -> "Reminders today"
     PackEntryKind.YESTERDAY_STATS -> "Yesterday"
-    PackEntryKind.YESTERDAY_EPISODES -> "Yesterday's episodes"
+    PackEntryKind.YESTERDAY_EPISODES -> "Yesterday in short"
     PackEntryKind.WARNINGS -> "Warnings"
     PackEntryKind.MEETINGS_TODAY -> "Meetings today"
     PackEntryKind.HEALTH -> "Health"

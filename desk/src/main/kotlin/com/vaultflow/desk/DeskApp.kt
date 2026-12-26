@@ -144,7 +144,7 @@ internal fun ApplicationScope.DeskApp(
                 ExtraDestination(
                     nav = NavItem(DESK_RULES_ID, "Rules", VfIcons.Flag, group = "Desk"),
                     title = "Rules",
-                    subtitle = "When something happens, do something; every action goes through the gates",
+                    subtitle = "Small suggestions when something happens, at most a few a day",
                 ) {
                     LaunchedEffect(Unit) { controller.refreshWork() }
                     RulesPanel(controller)
@@ -154,7 +154,7 @@ internal fun ApplicationScope.DeskApp(
                 ExtraDestination(
                     nav = NavItem(DESK_SECURITY_ID, "Security", VfIcons.Shield, group = "Desk"),
                     title = "Security",
-                    subtitle = "App lock, sensitive re-auth and the encrypted database key",
+                    subtitle = "App lock and how your data is protected",
                 ) { SecurityPanel(security) }, // H1
             )
             if (export != null) add(exportDestination(export, security)) // Readable export
@@ -163,7 +163,7 @@ internal fun ApplicationScope.DeskApp(
                     ExtraDestination(
                         nav = NavItem(DESK_VOICE_ID, "Voice", VfIcons.Mic, group = "Desk"),
                         title = "Voice",
-                        subtitle = "Offline speech: whisper.cpp in, Windows SAPI out",
+                        subtitle = "Talk to Saathi and hear replies, all on this laptop",
                     ) { VoicePanel(voice) },
                 )
             }

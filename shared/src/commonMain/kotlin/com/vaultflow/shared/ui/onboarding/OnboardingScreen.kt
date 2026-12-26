@@ -63,8 +63,13 @@ private fun OnboardingBody(state: OnboardingUiState, controller: OnboardingContr
             Modifier.widthIn(max = 640.dp).fillMaxSize().padding(horizontal = VfSpace.l, vertical = VfSpace.xl),
             verticalArrangement = Arrangement.spacedBy(VfSpace.m),
         ) {
-            Text(tr(S.OB_STEP, state.stepIndex + 1, state.steps.size), style = Vf.type.overline, color = c.textFaint)
-            Text(tr(title(state.step)), style = Vf.type.title, color = c.text)
+            // Screens audit 2026-12-26: a step progress bar and a bigger step title (purpose in 3 seconds).
+            com.vaultflow.shared.ui.kit.VfProgressBar(
+                (state.stepIndex + 1).toFloat() / state.steps.size.coerceAtLeast(1),
+                title = tr(S.OB_STEP, state.stepIndex + 1, state.steps.size),
+                height = VfSpace.xs,
+            )
+            Text(tr(title(state.step)), style = Vf.type.headline, color = c.text)
             Text(subtitle(state.step, state.isPhone), style = Vf.type.body, color = c.textMuted)
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(VfSpace.m)) {
                 when (state.step) {

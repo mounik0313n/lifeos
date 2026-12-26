@@ -8,12 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -30,7 +25,15 @@ import com.vaultflow.shared.store.DayPlanService
 import com.vaultflow.shared.store.VaultFlowRuntime
 import com.vaultflow.shared.ui.ExtraDestination
 import com.vaultflow.shared.ui.IstFormatter
+import com.vaultflow.shared.ui.kit.Banner
+import com.vaultflow.shared.ui.kit.ButtonKind
 import com.vaultflow.shared.ui.kit.NavItem
+import com.vaultflow.shared.ui.kit.SectionHeader
+import com.vaultflow.shared.ui.kit.Tone
+import com.vaultflow.shared.ui.kit.VfButton
+import com.vaultflow.shared.ui.kit.VfCard
+import com.vaultflow.shared.ui.kit.VfChip
+import com.vaultflow.shared.ui.kit.readableWidth
 import com.vaultflow.shared.ui.theme.VfIcons
 import java.io.File
 import java.util.Properties
@@ -47,9 +50,9 @@ import kotlinx.coroutines.withContext
 internal const val DESK_CONNECTORS_ID = "desk-connectors"
 
 internal fun takeoutDestination(model: TakeoutDeskModel) = ExtraDestination(
-    nav = NavItem(DESK_CONNECTORS_ID, "Connectors", VfIcons.Database, group = "Desk"),
-    title = "Connectors",
-    subtitle = "Offline Google bridge: import a Google Takeout export, no network, no Google account login",
+    nav = NavItem(DESK_CONNECTORS_ID, "Import", VfIcons.Database, group = "Desk"),
+    title = "Import",
+    subtitle = "Bring in your Google Tasks, Calendar, Keep, Fit and Contacts from a Takeout file",
 ) { TakeoutPanel(model) }
 
 internal data class TakeoutUiState(
@@ -218,64 +221,75 @@ internal class TakeoutDeskModel(
 internal fun TakeoutPanel(model: TakeoutDeskModel) {
     val s by model.state.collectAsState()
     LaunchedEffect(Unit) { model.refresh() }
-    LazyColumn(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item {
-            Text("Settings · Connectors", style = MaterialTheme.typography.titleLarge)
-            Text(
-                "On the phone, Calendar, Health Connect and Digital Wellbeing are read on-device. For Google Tasks, Keep, " +
-                    "Fit history and Contacts: go to takeout.google.com, select Tasks, Calendar, Keep, Fit and Contacts, " +
-                    "download the .zip, then import it here. Imported text is treated as external content: the assistant " +
-                    "never plans from it directly.",
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { model.chooseAndImport() }, enabled = !s.busy) { Text("Import from Google Takeout") }
-                Checkbox(checked = s.includeContactDetails, onCheckedChange = { model.setIncludeContactDetails(it) })
-                Text("Also store contact phone numbers and emails", style = MaterialTheme.typography.bodySmall)
-            }
-            s.message?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-        }
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+    val c = com.vaultflow.shared.ui.theme.Vf.colors
+    val t = com.vaultflow.shared.ui.theme.Vf.type
+    val sp = com.vaultflow.shared.ui.theme.VfSpace
+    // Kit styling (screens audit 2026-12-26): one primary action, quiet secondary actions, plain words.
+    LazyColumn(
+        modifier = Modifier.readableWidth().fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(sp.s),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = sp.huge),
+    ) {
+        item(key = "how") {
+            VfCard {
+                Text("Import from Google", style = t.title, color = c.text)
                 Text(
-                    s.watchFolder?.let { "Watching $it for new takeout-*.zip files" } ?: "Watch folder: off",
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.weight(1f),
+                    "Go to takeout.google.com, pick Tasks, Calendar, Keep, Fit and Contacts, download the .zip, then import it here. " +
+                        "Nothing signs in to Google. Imported text is kept apart from what you typed yourself.",
+                    style = t.bodySmall,
+                    color = c.textMuted,
+                    modifier = Modifier.padding(top = sp.xxs),
                 )
-                TextButton(onClick = { model.chooseWatchFolder() }) { Text(if (s.watchFolder == null) "Watch a folder" else "Change") }
-                if (s.watchFolder != null) TextButton(onClick = { model.stopWatching() }) { Text("Stop") }
+                Row(Modifier.padding(top = sp.m), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(sp.s)) {
+                    VfButton(if (s.busy) "Importing…" else "Import a Takeout file", { model.chooseAndImport() }, kind = ButtonKind.PRIMARY, icon = VfIcons.Plus, enabled = !s.busy)
+                    VfChip(
+                        if (s.includeContactDetails) "Phone numbers and emails: included" else "Phone numbers and emails: left out",
+                        selected = s.includeContactDetails,
+                        outlined = !s.includeContactDetails,
+                        onClick = { model.setIncludeContactDetails(!s.includeContactDetails) },
+                    )
+                }
+                s.message?.let { Banner(it, tone = Tone.INFO, modifier = Modifier.padding(top = sp.s)) }
+            }
+        }
+        item(key = "watch") {
+            VfCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Watch a folder", style = t.bodyStrong, color = c.text)
+                        Text(s.watchFolder?.let { "Watching $it for new Takeout files" } ?: "Off. Pick your Downloads folder to import new exports with one tap.", style = t.caption, color = c.textFaint)
+                    }
+                    VfButton(if (s.watchFolder == null) "Choose folder" else "Change", { model.chooseWatchFolder() }, kind = ButtonKind.GHOST, compact = true)
+                    if (s.watchFolder != null) VfButton("Stop", { model.stopWatching() }, kind = ButtonKind.GHOST, compact = true)
+                }
             }
         }
         items(s.pendingExports, key = { "p:$it" }) { path ->
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer), modifier = Modifier.fillMaxWidth()) {
-                Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("New export: ${File(path).name}", modifier = Modifier.weight(1f))
-                    TextButton(onClick = { model.importFrom(File(path)) }, enabled = !s.busy) { Text("Import") }
+            VfCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("New export: ${File(path).name}", style = t.bodyStrong, color = c.text, modifier = Modifier.weight(1f))
+                    VfButton("Import", { model.importFrom(File(path)) }, kind = ButtonKind.PRIMARY, compact = true, enabled = !s.busy)
                 }
             }
         }
-        if (s.history.isNotEmpty()) item { Text("Imports", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp)) }
+        if (s.history.isNotEmpty()) item(key = "hist-h") { SectionHeader("Imports", count = s.history.size) }
         items(s.history, key = { "h:" + it.importId }) { h ->
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            VfCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(
-                            "${IstFormatter.formatTime(h.at)} · ${h.added} new" + if (h.undone) " · undone" else "",
-                            style = MaterialTheme.typography.titleSmall,
-                        )
-                        Text(summaryLine(h), style = MaterialTheme.typography.bodySmall)
+                        Text("${IstFormatter.formatTime(h.at)} · ${h.added} new" + if (h.undone) " · undone" else "", style = t.bodyStrong, color = c.text)
+                        Text(summaryLine(h), style = t.caption, color = c.textMuted)
                     }
-                    if (h.importId in s.undoable) TextButton(onClick = { model.undo(h.importId) }, enabled = !s.busy) { Text("Undo import") }
+                    if (h.importId in s.undoable) VfButton("Undo import", { model.undo(h.importId) }, kind = ButtonKind.GHOST, compact = true, enabled = !s.busy)
                 }
             }
         }
-        item {
+        item(key = "note") {
             Text(
-                "Still impossible offline: live Gmail and Drive (they need Google's servers). Takeout is a snapshot; import a new one to refresh.",
-                style = MaterialTheme.typography.labelSmall,
-                modifier = Modifier.padding(top = 8.dp),
+                "Live Gmail and Drive are not possible offline. A Takeout file is a snapshot: import a new one to refresh.",
+                style = t.caption,
+                color = c.textFaint,
+                modifier = Modifier.padding(top = sp.s),
             )
         }
     }
@@ -286,8 +300,8 @@ private fun summaryLine(h: TakeoutImportSummary): String = buildString {
     if (h.eventsRemoved > 0) append("/-${h.eventsRemoved}")
     append(" · Fit days ${h.fitDays} · People ${h.peopleAdded}")
     append(" · already here ${h.alreadyImported}")
-    if (h.eventsSkipped > 0) append(" · all-day/free/cancelled skipped ${h.eventsSkipped}")
-    if (h.filesRejected > 0) append(" · files refused ${h.filesRejected}")
-    if (h.unknownTimeZones > 0) append(" · unknown time zones (read as IST) ${h.unknownTimeZones}")
+    if (h.eventsSkipped > 0) append(" · skipped ${h.eventsSkipped} all-day or cancelled")
+    if (h.filesRejected > 0) append(" · ${h.filesRejected} files not read")
+    if (h.unknownTimeZones > 0) append(" · ${h.unknownTimeZones} with no time zone (read as India time)")
     h.error?.let { append(" · failed: $it") }
 }

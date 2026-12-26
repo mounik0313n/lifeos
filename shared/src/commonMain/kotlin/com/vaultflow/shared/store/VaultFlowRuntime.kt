@@ -1057,9 +1057,9 @@ class VaultFlowRuntime(
 
     private fun GoalsView.toUi(): GoalsUiState = GoalsUiState(
         goals = goals.map { GoalUiModel(it.id, it.title, it.area, it.metric, it.target, it.period, it.status == STATUS_ARCHIVED) },
-        projects = projects.map { ProjectUiModel(it.id, it.title, it.goalId, it.area, it.status == STATUS_ARCHIVED, it.deadline, it.openTasks) },
+        projects = projects.map { ProjectUiModel(it.id, it.title, it.goalId, it.area, it.status == STATUS_ARCHIVED, it.deadline, it.openTasks, it.doneTasks) },
         habits = habits.map {
-            HabitUiModel(it.id, it.title, it.schedule, it.target, it.durationMin, it.status == STATUS_ARCHIVED, it.scheduledToday, it.doneToday, it.streak)
+            HabitUiModel(it.id, it.title, it.schedule, it.target, it.durationMin, it.status == STATUS_ARCHIVED, it.scheduledToday, it.doneToday, it.streak, it.week)
         },
     )
 

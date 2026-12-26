@@ -54,7 +54,7 @@ internal const val DESK_WORK_ID = "desk-work"
 internal fun workDestination(content: @Composable () -> Unit) = ExtraDestination(
     nav = NavItem(DESK_WORK_ID, "Work", VfIcons.Activity, group = "Desk"),
     title = "Work",
-    subtitle = "What the sensor saw today vs your plan · IST",
+    subtitle = "Where your laptop time went today, next to your plan",
     content = content,
 )
 
@@ -84,22 +84,21 @@ internal fun WorkScreen(s: DeskWorkState, nowMs: Long, onMute: (String) -> Unit,
     ) {
         item(key = "stats") {
             Row(horizontalArrangement = Arrangement.spacedBy(VfSpace.m)) {
-                Stat("Active", view?.activeSeconds?.let(::mins) ?: "–", Tone.ACCENT, Modifier.weight(1f))
-                Stat("Distraction", view?.distractionSeconds?.let(::mins) ?: "–", Tone.WARNING, Modifier.weight(1f))
-                Stat("Nudges", "${s.nudgesToday}/${s.settings?.settings?.maxNudgesPerDay ?: 3}", Tone.NEUTRAL, Modifier.weight(1f))
+                Stat("Focused", view?.activeSeconds?.let(::mins) ?: "–", Tone.ACCENT, Modifier.weight(1f))
+                Stat("Distracted", view?.distractionSeconds?.let(::mins) ?: "–", Tone.WARNING, Modifier.weight(1f))
+                Stat("Suggestions", "${s.nudgesToday}/${s.settings?.settings?.maxNudgesPerDay ?: 3}", Tone.NEUTRAL, Modifier.weight(1f))
                 VfCard(Modifier.weight(1.4f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(VfSize.dot).clip(VfRadius.pill).background(if (s.ready && s.sensorOk) c.success else c.warning))
                         Spacer(Modifier.width(VfSpace.s))
                         Text(
-                            if (!s.ready) "Starting…" else if (s.sensorOk) "Sensor running" else "Sensor error (retrying)",
+                            if (!s.ready) "Starting…" else if (s.sensorOk) "Tracking" else "Paused (retrying)",
                             style = Vf.type.bodyStrong,
                             color = c.text,
                         )
                     }
                     Text(
-                        (s.lastSampleAtMs?.let { "Last sample ${IstFormatter.formatTime(it)} · " } ?: "") +
-                            "hotkey ${s.settings?.settings?.hotkey ?: "default"} ${if (s.hotkeyRegistered) "on" else "off"}",
+                        s.lastSampleAtMs?.let { "Last check ${IstFormatter.formatTime(it)}" } ?: "Not checked yet",
                         style = Vf.type.caption,
                         color = c.textMuted,
                         modifier = Modifier.padding(top = VfSpace.xs),
@@ -113,14 +112,14 @@ internal fun WorkScreen(s: DeskWorkState, nowMs: Long, onMute: (String) -> Unit,
                 Banner(
                     "${n.distractionSeconds / 60} min on ${n.nudgeKey} during \"${n.block?.title ?: ""}\"",
                     tone = Tone.WARNING,
-                    title = "Drift",
+                    title = "Off plan",
                 ) { n.nudgeKey?.let { k -> VfButton("Stop suggesting $k", { onMute(k) }, kind = ButtonKind.GHOST, compact = true) } }
             }
         }
         val spans = view?.spans.orEmpty()
-        item(key = "bars-h") { SectionHeader("Timeline", count = spans.size, caption = "5-minute buckets, private titles hashed") }
+        item(key = "bars-h") { SectionHeader("Timeline", count = spans.size, caption = "Every 5 minutes; private window titles are hidden") }
         if (spans.isEmpty()) {
-            item(key = "bars-empty") { EmptyState(EmptyArt.CALENDAR, "No activity yet today", "Buckets are written every 5 minutes while Desk is open.") }
+            item(key = "bars-empty") { EmptyState(EmptyArt.CALENDAR, "No activity yet today", "Saathi notes what you work on every 5 minutes while it is open.") }
         } else {
             item(key = "bars") { DayBars(spans, nowMs) }
             items(spans, key = { "s:${it.startMs}:${it.app}:${it.repo}" }) { SpanRow(it, spans) }
@@ -128,13 +127,11 @@ internal fun WorkScreen(s: DeskWorkState, nowMs: Long, onMute: (String) -> Unit,
         val pva = view?.plannedVsActual.orEmpty()
         item(key = "pva-h") { SectionHeader("Planned vs actual", count = pva.size) }
         if (pva.isEmpty()) {
-            item(key = "pva-empty") { Text("No plan blocks today. Open Plan or type /plan in the command bar.", style = Vf.type.bodySmall, color = c.textMuted) }
+            item(key = "pva-empty") { Text("Nothing planned today. Open Plan to make one.", style = Vf.type.bodySmall, color = c.textMuted) }
         }
         items(pva, key = { "p:" + it.blockId }) { PlannedRow(it) }
         item(key = "settings") {
             VfCard {
-                Text("Settings file", style = Vf.type.bodyStrong, color = c.text)
-                Text(s.settingsPath.ifEmpty { "–" }, style = Vf.type.mono, color = c.textMuted, modifier = Modifier.padding(top = VfSpace.xxs))
                 s.settings?.errors?.forEach { Text("Warning: $it", style = Vf.type.caption, color = c.danger) }
                 if (s.mutedKeys.isNotEmpty()) {
                     Row(Modifier.padding(top = VfSpace.s), horizontalArrangement = Arrangement.spacedBy(VfSpace.xs), verticalAlignment = Alignment.CenterVertically) {
@@ -142,7 +139,11 @@ internal fun WorkScreen(s: DeskWorkState, nowMs: Long, onMute: (String) -> Unit,
                         for (k in s.mutedKeys.sorted()) VfChip("$k · allow again", onClick = { onUnmute(k) }, outlined = true)
                     }
                 }
-                Row(Modifier.padding(top = VfSpace.m)) { VfButton("Reload settings", onReload, icon = VfIcons.Refresh, compact = true) }
+                com.vaultflow.shared.ui.kit.DetailsDisclosure(label = "Settings file", hideLabel = "Hide settings file") {
+                    Text(s.settingsPath.ifEmpty { "–" }, style = Vf.type.mono, color = c.textMuted)
+                    Text("Hotkey ${s.settings?.settings?.hotkey ?: "default"} ${if (s.hotkeyRegistered) "on" else "off"}", style = Vf.type.caption, color = c.textFaint)
+                    Row { VfButton("Reload settings", onReload, icon = VfIcons.Refresh, kind = ButtonKind.GHOST, compact = true) }
+                }
             }
         }
     }
@@ -214,7 +215,7 @@ private fun SpanRow(w: WorkSpan, all: List<WorkSpan>) {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            val labels = w.titleLabels.joinToString(" | ") + if (w.hasPrivateTitles) "  (private: hashed)" else ""
+            val labels = w.titleLabels.joinToString(" | ") + if (w.hasPrivateTitles) "  (private title hidden)" else ""
             if (labels.isNotBlank()) Text(labels, style = Vf.type.caption, color = c.textFaint, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Box(Modifier.width(VfSize.inspector / 2).height(VfSpace.xs + VfSpace.xxs).clip(VfRadius.pill).background(c.sunken)) {
@@ -247,7 +248,7 @@ private fun PlannedRow(p: PlannedVsActual) {
             if (p.activeSeconds > 0) Box(Modifier.weight(p.activeSeconds.toFloat() / total).height(VfSpace.xs + VfSpace.xxs).background(c.accent))
             if (p.distractionSeconds > 0) Box(Modifier.weight(p.distractionSeconds.toFloat() / total).height(VfSpace.xs + VfSpace.xxs).background(c.warning))
         }
-        Text("active ${mins(p.activeSeconds)} · distraction ${mins(p.distractionSeconds)}", style = Vf.type.caption, color = c.textFaint, modifier = Modifier.padding(top = VfSpace.xs))
+        Text("focused ${mins(p.activeSeconds)} · distracted ${mins(p.distractionSeconds)}", style = Vf.type.caption, color = c.textFaint, modifier = Modifier.padding(top = VfSpace.xs))
     }
 }
 
