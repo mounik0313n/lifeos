@@ -124,6 +124,7 @@ fun main(args: Array<String>) {
     ).also {
         runtimeRef[0] = it
         it.start()
+        it.startAskRelay() // Ask relay (proposed): answer phone asks after each sync + every minute (no-op in safe mode)
     }
     // Local MCP relay (2026-12-26): answers `--mcp` processes while Desk holds the profile lock (DPAPI files, no socket).
     com.vaultflow.desk.mcp.McpRelay.Server(

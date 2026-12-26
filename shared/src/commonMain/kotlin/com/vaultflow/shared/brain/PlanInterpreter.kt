@@ -232,7 +232,7 @@ class PlanInterpreter(
         val trustedContext = plannerContext(startMs)
 
         // 2. Call privileged planner (never sees untrusted rows). Failure = safe, recorded.
-        val plan = try {
+        val plannedRaw = try {
             planner.plan(request, trustedContext)
         } catch (e: CancellationException) {
             throw e
@@ -254,6 +254,10 @@ class PlanInterpreter(
                 },
             )
         }
+        // Medical reply guardrail (2026-12-26): a dose / dosage-change / diagnosis reply is replaced before it is stored
+        // or shown; only the code goes into the trace (the blocked text is never recorded).
+        val medicalCode = BrainGuardrails.medicalReplyCode(request, plannedRaw.reply)
+        val plan = if (medicalCode != null) plannedRaw.copy(reply = BrainGuardrails.MEDICAL_SAFE_REPLY) else plannedRaw
         val planJson = EventCodec.json.encodeToString(plan)
 
         // 3. Static check (loop-free, branch-free, max 12 steps, valid refs, reply length).
@@ -278,6 +282,7 @@ class PlanInterpreter(
 
         val stepOutputs = mutableMapOf<String, TaggedValue<Map<String, String>>>()
         val trace = mutableListOf<StepTrace>()
+        if (medicalCode != null) trace.add(StepTrace("guard", "medical_reply", "read", "NONE", emptyList(), medicalCode))
         val committedItems = mutableListOf<String>()
         val queuedActions = mutableListOf<String>()
         val reminders = mutableListOf<Pair<String, Long>>()
@@ -465,7 +470,8 @@ class PlanInterpreter(
             queuedActionIds = queuedActions,
             deniedCount = deniedCount,
             reply = ReplyComposer.compose(BrainGuardrails.scriptSafeReply(request, plan.reply), outcomes, untrustedSeen, clockNowMs(), ReplyComposer.readAnswers(toolResults, request))
-                ?.let(BrainGuardrails::redact),
+                ?.let(BrainGuardrails::redact)
+                .let { r -> if (medicalCode == null || r?.contains(BrainGuardrails.MEDICAL_SAFE_REPLY) == true) r else listOfNotNull(r, BrainGuardrails.MEDICAL_SAFE_REPLY).joinToString("\n") },
             plannerReply = plan.reply?.let(BrainGuardrails::redact),
             latencyMs = latency,
             scheduledReminders = reminders,

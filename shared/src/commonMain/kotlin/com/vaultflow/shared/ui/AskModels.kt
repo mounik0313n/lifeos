@@ -79,7 +79,39 @@ data class AskUiState(
     val questionAnswer: String = "",
     /** Audit #6: approval cards with a decision in flight (action ids, `run:<runId>`): their buttons are disabled. */
     val deciding: Set<String> = emptySet(),
+    /** Ask relay (proposed): newest-first asks answered by the laptop over sync (phone: sent; Desk: from the phone). */
+    val relay: List<AskRelayUi> = emptyList(),
 )
+
+/** One relayed ask (`ask_requests` row). [reply] is display-only text from the laptop's run. */
+data class AskRelayUi(
+    val askId: String,
+    val text: String,
+    val at: Long,
+    /** pending | answered | expired | refused */
+    val status: String,
+    val reply: String? = null,
+    val outcome: String? = null,
+    val answeredAt: Long? = null,
+    val fromThisDevice: Boolean = true,
+) {
+    /** The companion line under the ask (status-true, never invented). */
+    val answerText: String get() = when (status) {
+        "pending" -> if (fromThisDevice) SENT_TO_LAPTOP else FROM_PHONE_PENDING
+        "expired" -> EXPIRED
+        "refused" -> REFUSED
+        else -> reply?.takeIf { it.isNotBlank() } ?: if (outcome == "queued") QUEUED else DONE
+    }
+
+    companion object {
+        const val SENT_TO_LAPTOP = "Sent to your laptop\u2026 (answers when synced)"
+        const val FROM_PHONE_PENDING = "From your phone: waiting for the local model."
+        const val EXPIRED = "Your laptop didn't answer within 48 h, so this ask expired. Nothing was changed."
+        const val REFUSED = "This ask could not be verified as yours, so it was not run."
+        const val QUEUED = "Your laptop queued changes for your approval (see Inbox)."
+        const val DONE = "Done on your laptop."
+    }
+}
 
 /** Ask tab intents (Slice 8c). Handled by [AskIntentHandler]. */
 sealed interface AskIntent : VaultFlowIntent {

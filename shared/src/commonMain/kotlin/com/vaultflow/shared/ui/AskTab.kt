@@ -75,11 +75,13 @@ fun AskTab(state: AskUiState, onIntent: (VaultFlowIntent) -> Unit, updates: Brai
             ) {
                 state.message?.let { m -> item(key = "msg") { AskMessageBanner(m, state, onIntent) } }
                 val last = state.last
-                if (last == null && state.approvals.isEmpty() && state.history.isEmpty() && !state.running) {
+                if (last == null && state.approvals.isEmpty() && state.history.isEmpty() && state.relay.isEmpty() && !state.running) {
                     item(key = "empty") {
                         EmptyState(EmptyArt.CHAT, "Ask your companion", "Plans run on this device. Anything that changes your data waits for your approval.")
                     }
                 }
+                // Ask relay (proposed): asks answered by the laptop over sync, oldest first, like a chat thread.
+                items(state.relay.asReversed(), key = { "relay-" + it.askId }) { r -> RelayTurn(r) }
                 if (last != null) item(key = "last") { CompanionTurn(last, onIntent) }
                 if (state.running) item(key = "thinking") { Thinking() }
                 state.question?.let { q -> item(key = "question") { AskQuestionCard(q, state.questionAnswer, state.running, onIntent) } } // Slice 8d
@@ -171,6 +173,19 @@ private fun CompanionTurn(last: AskResultUi, onIntent: (VaultFlowIntent) -> Unit
             }
         },
     )
+}
+
+/** Ask relay: the owner's ask, then the laptop's status-true answer (display-only text). */
+@Composable
+private fun RelayTurn(r: AskRelayUi) {
+    Column(verticalArrangement = Arrangement.spacedBy(VfSpace.s)) {
+        ChatBubble(text = r.text, fromCompanion = false, meta = if (r.fromThisDevice) "You" else "You, from your phone")
+        ChatBubble(
+            text = r.answerText,
+            fromCompanion = true,
+            meta = "Companion \u00B7 " + if (r.status == "pending") "on your laptop" else "answered on your laptop",
+        )
+    }
 }
 
 private fun seconds(ms: Long): String = if (ms < 1000) "$ms ms" else "${ms / 1000}.${(ms % 1000) / 100} s"

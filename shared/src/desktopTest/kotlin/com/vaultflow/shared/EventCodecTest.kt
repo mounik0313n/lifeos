@@ -99,6 +99,8 @@ class EventCodecTest {
         com.vaultflow.shared.events.LedgerEntryRecordedPayload(1_798_000_000_000L, 25_000L, "debit", "Demo Shop", source = "upi.gpay", rawRef = "sig-1"),
         com.vaultflow.shared.events.LedgerCategorizedPayload(before = null, after = "Food"), // Money view
         com.vaultflow.shared.events.MoneySettingSetPayload(key = "budget:Food", before = null, after = "500000"), // Money view
+        com.vaultflow.shared.events.AskRequestedPayload("ask-1", "what should I do now", 1_798_000_000_000L), // Ask relay
+        com.vaultflow.shared.events.AskAnsweredPayload("ask-1", "Start the report.", "run-1", "completed", 1_798_000_001_000L), // Ask relay
         // Slice 9a
         com.vaultflow.shared.events.ClarifyRequestedPayload("item-1", "area", "Which area is this?", listOf("work", "home", "money")),
         com.vaultflow.shared.events.ClarifyResolvedPayload("item-1", "area", "work"),

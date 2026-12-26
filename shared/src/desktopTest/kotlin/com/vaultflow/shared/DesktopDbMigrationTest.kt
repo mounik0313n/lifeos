@@ -689,6 +689,6 @@ class DesktopDbMigrationTest {
         val H2_TABLES = listOf("local_capture_dead_letter", "local_quarantine", "local_chain_anchors", "local_guardian_state")
 
         /** Schema version after the latest migration (Slice 10: 12.sqm migrates 12 -> 13). Bump with every new .sqm. */
-        const val EXPECTED_SCHEMA_VERSION = 18L // 10 = sync, 11 = H2, 12 = Slice 10 rules/ledger, 13 = life areas, 14 = takeout people, 15 = food + slot templates, 16 = health profile, 17 = money view
+        const val EXPECTED_SCHEMA_VERSION = 19L // 10 = sync, 11 = H2, 12 = Slice 10 rules/ledger, 13 = life areas, 14 = takeout people, 15 = food + slot templates, 16 = health profile, 17 = money view, 18 = ask relay
     }
 }

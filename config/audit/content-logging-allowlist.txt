@@ -3,3 +3,4 @@
 desk/src/main/kotlin/com/vaultflow/desk/NightSelfTest.kt # TODO-AUDIT: --selftest only, prints model-written episode summaries of SYNTHETIC selftest data to stdout; never runs on the real profile
 desk/src/main/kotlin/com/vaultflow/desk/EvalSelfTest.kt # 9c --selftest: SuiteResult.note is metrics only (counts/ratios built in EvalRunner.kt), not user content; name-heuristic false positive
 desk/src/main/kotlin/com/vaultflow/desk/sync/SyncSelfTest.kt # 7b --selftest only: summary = timings/booleans/message_codes/4-char node prefix, note = sync warning message_code; synthetic profiles; name-heuristic false positive
+desk/src/main/kotlin/com/vaultflow/desk/sync/AskRelaySelfTest.kt # Ask relay --selftest only: summary = timings/counts/status+outcome codes/exception class; never ask text or reply; synthetic profiles; name-heuristic false positive

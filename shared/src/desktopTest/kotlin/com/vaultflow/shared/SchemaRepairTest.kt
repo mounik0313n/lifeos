@@ -113,6 +113,7 @@ class SchemaRepairTest {
             "medications", "med_doses", "wellbeing_limits", "life_cards", "life_logs", // 13.sqm
             "people", "food_logs", "slot_templates", "health_profile", "health_records", // 14–16.sqm
             "ledger_category_override", "money_settings", // 17.sqm
+            "ask_requests", // 18.sqm (Ask relay)
         )
     }
 }

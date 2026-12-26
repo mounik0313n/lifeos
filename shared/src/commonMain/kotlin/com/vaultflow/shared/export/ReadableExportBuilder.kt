@@ -255,6 +255,7 @@ class ReadableExportBuilder(private val driver: SqlDriver) {
             "clarify_cards" to "clarifying questions the app asked you.",
             "action_queue" to "assistant actions that waited for your approval (and your decision).",
             "agent_runs" to "assistant runs: the plan it made and the outcome.",
+            "ask_requests" to "questions you asked on the phone that the laptop answered (text, status, reply).",
             "brain_versions" to "self-update candidates (prompts / thresholds) and their stage.",
             "brain_stage_history" to "stage changes of self-update candidates.",
         )

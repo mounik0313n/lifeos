@@ -103,6 +103,7 @@ class EventStore(
         database.peopleQueries,
         database.healthQueries,
         database.moneyQueries, // Money view
+        database.askRelayQueries, // Ask relay (proposed)
     )
     private val writerMutex = Mutex()
     private var clockJumpWarned = false
@@ -589,6 +590,7 @@ class EventStore(
             is SetProfileCommand -> writeEvent(nowMs, SetProfileCommand.ENTITY_PROFILE, Id(SetProfileCommand.PROFILE_ID), actor, cmd.caps, null, sagaId, com.vaultflow.shared.events.ProfileSetPayload(cmd.changes)) // Onboarding
             // Slice 5a: goals / projects / habits / habit check-ins / block progress.
             is MoneyCommand -> writeEvent(nowMs, cmd.entity, cmd.entityId, actor, cmd.caps, null, sagaId, cmd.payload()) // Money view
+            is AskRelayCommand -> writeEvent(nowMs, AskRelayCommand.ENTITY_ASK, cmd.askId, actor, cmd.caps, null, sagaId, cmd.payload()) // Ask relay
             is GoalsCommand -> writeEvent(nowMs, cmd.entity, cmd.entityId, actor, cmd.caps, null, sagaId, cmd.payload())
             is LifeCommand -> writeEvent(nowMs, cmd.entity, cmd.entityId, actor, cmd.caps, null, sagaId, cmd.payload()) // Life areas + Coach
             is HealthCommand -> writeEvent(nowMs, cmd.entity, cmd.entityId, actor, cmd.caps, null, sagaId, cmd.payload()) // Health profile

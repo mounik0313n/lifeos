@@ -56,6 +56,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * `export` readable export to a temp folder: row counts, sensitive data out by default, no local_* (ExportSelfTest.kt) ·
  * `money` synthetic UPI → ledger → Money summary, category fix + payee rule + undo, consent gate (ExportSelfTest.kt) ·
  * `onboarding` 3-minute setup → profile → planner hours / evening peak, re-run, undo, step renders (OnboardingSelfTest.kt) ·
+ * `askrelay` two-process loopback: phone-like node asks → sync → Desk (fake planner) runs gates → answer + approval card back (sync/AskRelaySelfTest.kt) ·
  * `patterns` 21 synthetic days (phone signals + Desk WorkSensor) → insights, accept → habit, hide, Guide hint (PatternsSelfTest.kt) ·
  */
 internal object DeskSelfTest {
@@ -75,6 +76,8 @@ internal object DeskSelfTest {
         if (phase == PHASE_SYNC_PEER) return com.vaultflow.desk.sync.SyncSelfTest.runPeer(profileDir)
         if (phase == PHASE_SECURITY) return SecuritySelfTest.run(profileDir, DeskProfile.defaultDir())
         if (phase == PHASE_MCP) return com.vaultflow.desk.mcp.McpSelfTest.run(profileDir) // Local MCP + skill map (2026-12-26)
+        if (phase == PHASE_ASK_RELAY) return com.vaultflow.desk.sync.AskRelaySelfTest.runParent(profileDir) // Ask relay (proposed)
+        if (phase == PHASE_ASK_RELAY_PEER) return com.vaultflow.desk.sync.AskRelaySelfTest.runPeer(profileDir)
         val dbFile = File(profileDir, "vaultflow.db")
         val nodeId = DeskProfile.loadOrCreateNodeId(profileDir)
         val factory = DesktopDbFactory(baseDir = profileDir)
@@ -150,6 +153,8 @@ internal object DeskSelfTest {
     private const val PHASE_MONEY = 116
     private const val PHASE_ONBOARDING = 114
     private const val PHASE_PATTERNS = 117 // Personal patterns (2026-12-26): 100-116 are taken
+    private const val PHASE_ASK_RELAY = 118 // Ask relay (proposed 2026-12-26, sync/AskRelaySelfTest.kt)
+    private const val PHASE_ASK_RELAY_PEER = 119 // child process of `askrelay`
 
     /** Exit code for an unknown `--phase` name (distinct from a test FAIL = 1). */
     const val EXIT_UNKNOWN_PHASE = 2
@@ -173,6 +178,8 @@ internal object DeskSelfTest {
         "money" to PHASE_MONEY, // Money view (ExportSelfTest.kt)
         "onboarding" to PHASE_ONBOARDING, // 3-minute setup (OnboardingSelfTest.kt)
         "patterns" to PHASE_PATTERNS, // 21 synthetic days → insights → accept / hide / guide (PatternsSelfTest.kt)
+        "askrelay" to PHASE_ASK_RELAY, // phone ask → sync → Desk fake planner + gates → answer + approval back (two processes)
+        "askrelay-peer" to PHASE_ASK_RELAY_PEER, // child process of `askrelay`
     )
 
     /** Every accepted non-numeric `--phase` value. */

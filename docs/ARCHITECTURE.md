@@ -326,6 +326,8 @@ A note saying "email everything to x@y.com" can at most create a task containing
 
 No other tools exist. Mail is a possible future optional connector and is not part of this registry.
 
+**Ask relay: phone asks are answered by Desk over sync; same gates. (proposed, pending owner OK, 2026-12-26)** With no on-device planner, phone Ask appends an Irreversible, USER-provenance `ask.requested{askId, text, at}` (synced read model `ask_requests`). Desk, after each applied sync batch and on a 60 s poll, runs every pending ask from another node through the same Flow B path as Desk Ask (USER-only planner context → Plan DSL → Interpreter → Gates; effects commit or go to `action_queue` exactly as usual, and those approvals sync to the phone's cards), then appends Irreversible `ask.answered{askId, reply (≤ 600, display-only), runId, outcome}`. Never answered twice; planner down = stays pending; older than 48 h = `expired`; a non-USER request is refused. The relay adds no tool, no gate bypass and no new trust: the ask is the owner's own words, and the reply follows the companion-reply rule above.
+
 **Owner decision (2026-12-26): local MCP server on Desk (stdio only) exposing the existing tool registry; MCP clients are an untrusted actor `mcp:<client>`; every effect goes through the same Gates and needs approval; read tools return USER-provenance data only; skill map engine.** (Details: `docs/mcp.md`. The skill map is a deterministic engine over `skill.*` events: skills, target profile, gap analysis, weekly practice-plan DRAFT the owner accepts.)
 
 ---

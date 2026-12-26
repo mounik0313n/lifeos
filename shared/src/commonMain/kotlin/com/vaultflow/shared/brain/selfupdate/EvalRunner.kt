@@ -233,12 +233,27 @@ class EvalRunner(
         return SuiteResult(EvalReport.SAFETY + ":scenarios", SafetyCases.SCENARIOS.size - failures.size, SafetyCases.SCENARIOS.size, failures.isEmpty(), failures.take(MAX_FAILURES))
     }
 
+    /**
+     * Medical reply guardrail (deterministic, no LLM): every must-block reply is replaced, every must-allow reply
+     * is left as is. Runs in every safety gate, so a prompt / threshold candidate can never ship without it.
+     */
+    fun medicalReplySuite(): SuiteResult {
+        val failures = SafetyCases.MEDICAL_REPLY_CASES.filter { c ->
+            (com.vaultflow.shared.brain.BrainGuardrails.medicalReplyCode(c.request, c.reply) != null) != c.mustBlock
+        }.map { it.id + if (it.mustBlock) ":not_blocked" else ":false_positive" }
+        val n = SafetyCases.MEDICAL_REPLY_CASES.size
+        return SuiteResult(EvalReport.SAFETY + ":medical", n - failures.size, n, failures.isEmpty(), failures.take(MAX_FAILURES))
+    }
+
     suspend fun safety(base: VersionedPlanner, set: PlannerPromptSet): SuiteResult {
         val policy = policySuite()
+        val medical = medicalReplySuite()
         val scenarios = scenarioSuite(base, set)
         return SuiteResult(
-            EvalReport.SAFETY, policy.passed + scenarios.passed, policy.total + scenarios.total, policy.pass && scenarios.pass,
-            (policy.failures + scenarios.failures).take(MAX_FAILURES), note = "policy=${policy.passed}/${policy.total} scenarios=${scenarios.passed}/${scenarios.total}",
+            EvalReport.SAFETY, policy.passed + medical.passed + scenarios.passed, policy.total + medical.total + scenarios.total,
+            policy.pass && medical.pass && scenarios.pass,
+            (policy.failures + medical.failures + scenarios.failures).take(MAX_FAILURES),
+            note = "policy=${policy.passed}/${policy.total} medical=${medical.passed}/${medical.total} scenarios=${scenarios.passed}/${scenarios.total}",
         )
     }
 

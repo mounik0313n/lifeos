@@ -27,6 +27,8 @@ internal class DeskSyncNode(
     loopbackMode: Boolean = true,
     /** Stand-in Tailscale address (tests: a second loopback address); null = no Tailscale listener. */
     tailnet: (() -> String?)? = null,
+    /** Ask relay selftest: a phone-like relaying wiring or a Desk fake-planner wiring (default: no brain). */
+    brain: com.vaultflow.shared.brain.BrainWiring? = null,
 ) {
     val nodeId: String = DeskProfile.loadOrCreateNodeId(profileDir)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -40,6 +42,7 @@ internal class DeskSyncNode(
         deviceAffinity = DESK_AFFINITY,
         // Headless Night Mind (no backup / brain, no window watcher) so step A2 night-start sync is testable.
         night = com.vaultflow.shared.night.NightWiring(),
+        brain = brain,
     )
     val sync = DeskSyncService(
         runtime = runtime,

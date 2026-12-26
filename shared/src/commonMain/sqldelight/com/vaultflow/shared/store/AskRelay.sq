@@ -1,0 +1,45 @@
+-- Ask relay (proposed 2026-12-26): phone asks answered by Desk over sync. Event-sourced (synced, rebuildable):
+-- written only by AskRelayProjector from `ask.requested` / `ask.answered`. Order-independent: the earliest
+-- request HLC and the earliest answer HLC win, so live, in-order and shuffled replays converge.
+-- status: pending | answered | expired | refused. reply is display-only text (never parsed or executed).
+CREATE TABLE ask_requests (
+    id TEXT PRIMARY KEY NOT NULL,
+    text TEXT NOT NULL DEFAULT '',
+    at INTEGER NOT NULL DEFAULT 0,
+    node TEXT NOT NULL DEFAULT '',
+    caps TEXT NOT NULL DEFAULT '[]',
+    req_hlc TEXT,
+    status TEXT NOT NULL DEFAULT 'pending',
+    reply TEXT,
+    run_id TEXT,
+    outcome TEXT,
+    answered_at INTEGER,
+    answer_hlc TEXT
+);
+
+CREATE INDEX ask_requests_status_at ON ask_requests(status, at);
+
+-- QUERIES (writes only from AskRelayProjector)
+upsertAskRequested:
+INSERT INTO ask_requests(id, text, at, node, caps, req_hlc, status) VALUES (?, ?, ?, ?, ?, ?, 'pending')
+ON CONFLICT(id) DO UPDATE SET text = excluded.text, at = excluded.at, node = excluded.node, caps = excluded.caps,
+    req_hlc = excluded.req_hlc
+WHERE ask_requests.req_hlc IS NULL OR excluded.req_hlc < ask_requests.req_hlc;
+
+upsertAskAnswered:
+INSERT INTO ask_requests(id, status, reply, run_id, outcome, answered_at, answer_hlc) VALUES (?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET status = excluded.status, reply = excluded.reply, run_id = excluded.run_id,
+    outcome = excluded.outcome, answered_at = excluded.answered_at, answer_hlc = excluded.answer_hlc
+WHERE ask_requests.answer_hlc IS NULL OR excluded.answer_hlc < ask_requests.answer_hlc;
+
+selectPendingAskRequests:
+SELECT * FROM ask_requests WHERE status = 'pending' AND req_hlc IS NOT NULL ORDER BY at ASC, id ASC;
+
+selectAskRequestById:
+SELECT * FROM ask_requests WHERE id = ?;
+
+selectRecentAskRequests:
+SELECT * FROM ask_requests WHERE req_hlc IS NOT NULL ORDER BY at DESC, id DESC LIMIT ?;
+
+deleteAllAskRequests:
+DELETE FROM ask_requests;

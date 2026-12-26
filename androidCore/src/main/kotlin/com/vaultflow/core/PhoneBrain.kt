@@ -97,8 +97,11 @@ class PhoneBrainControl(
 
     override suspend fun stop(): BrainStatus = refresh()
 
-    /** Runtime wiring: no phone planner/reader yet, so every Ask is `planner_unavailable` with this status. */
-    fun wiring() = BrainWiring(UnconfiguredPlanner(), UnconfiguredReader(), this)
+    /**
+     * Runtime wiring: no phone planner/reader yet. Ask relay (proposed): each Ask becomes `ask.requested`, answered
+     * by the paired laptop over sync through the laptop's own gates (approvals come back as phone approval cards).
+     */
+    fun wiring() = BrainWiring(UnconfiguredPlanner(), UnconfiguredReader(), this, relayToPeer = true)
 
     override suspend fun refresh(): BrainStatus = lock.withLock {
         val s = when (installer().state(modelId)) {

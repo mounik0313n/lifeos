@@ -14,4 +14,9 @@ class BrainWiring(
     val control: BrainControl? = null,
     /** Slice 8d: static-check skill for Ask requests (`assistant`, or `assistant_desk` with EXTERNAL-local tools). */
     val skill: String = SkillRegistry.ASSISTANT,
+    /**
+     * Ask relay (proposed 2026-12-26): with an [UnconfiguredPlanner], Ask appends `ask.requested` for the paired
+     * laptop instead of failing with `planner_unavailable` (phone). The laptop answers through its own gates.
+     */
+    val relayToPeer: Boolean = false,
 )

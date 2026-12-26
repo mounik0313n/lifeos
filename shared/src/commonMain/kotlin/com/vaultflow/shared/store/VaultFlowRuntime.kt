@@ -638,6 +638,7 @@ class VaultFlowRuntime(
     /** Called by the transport after remote events were applied: refresh UI + index new items + re-sync alarms. */
     fun onRemoteEventsApplied() {
         refreshState()
+        if (askRelayStarted) askRelayKicks.trySend(Unit) // Ask relay: answer phone asks that just arrived
         if (retrieval != null) scheduleIndexing()
         signalRemindersChanged()
     }
@@ -767,6 +768,7 @@ class VaultFlowRuntime(
      */
     suspend fun runAgentRequest(request: String): AgentRunResult = brainMutex.withLock {
         GuideAskRouter.match(request)?.let { q -> return@withLock guideAnswer(q) } // GUIDE: deterministic, no LLM
+        if (brain?.relayToPeer == true && brain.planner is UnconfiguredPlanner) return@withLock relayAskToPeer(request.trim()) // Ask relay
         val live = brain?.takeUnless { brainDegraded } // H2: Guardian degraded the chat model → offline mode
         val base = live?.planner ?: UnconfiguredPlanner()
         val reader = live?.reader ?: UnconfiguredReader()
@@ -1992,6 +1994,7 @@ class VaultFlowRuntime(
         val askModel = stateMutex.withLock { askReadModel }
         val askApprovals = askModel?.approvalCards(nowMs)
         val askHistory = askModel?.history()
+        val askRelayThread = ready?.let { r -> runCatching { askRelayFor(r).thread() }.getOrNull() } // Ask relay
         val goalsView = goalsServiceOrNull()?.view(nowMs) // Slice 5a
         val (nightUi, pack) = nightUiState(_uiState.value.night) // Slice 9b
         val h2 = readH2State(ready) // H2
@@ -2023,6 +2026,7 @@ class VaultFlowRuntime(
                 ask = state.ask.copy(
                     approvals = askApprovals ?: state.ask.approvals,
                     history = askHistory ?: state.ask.history,
+                    relay = askRelayThread ?: state.ask.relay, // Ask relay
                 ),
                 goals = goalsView?.toUi()?.copy(message = state.goals.message) ?: state.goals,
                 night = nightUi.copy(running = state.night.running, message = state.night.message, undo = state.night.undo, revealedIdentity = state.night.revealedIdentity), // Slice 9b
@@ -2172,7 +2176,80 @@ class VaultFlowRuntime(
         }
         result
     }
+
+    // ---- Ask relay ---- (proposed 2026-12-26, ARCHITECTURE §5 note: phone asks are answered by Desk over sync; same gates)
+
+    private var askRelayRef: AskRelayService? = null
+    private val askRelayKicks = Channel<Unit>(Channel.CONFLATED)
+    private var askRelayStarted = false
+
+    private suspend fun askRelayFor(ready: DbState.Ready): AskRelayService = stateMutex.withLock {
+        askRelayRef ?: AskRelayService(ready.database, ready.eventStore, nodeId, clockNowMs).also { askRelayRef = it }
+    }
+
+    /** Phone (no local planner): records `ask.requested` and shows it in the Ask thread until the laptop answers. */
+    private suspend fun relayAskToPeer(request: String): AgentRunResult {
+        val ready = awaitReady()
+        val id = withContext(ioDispatcher) { askRelayFor(ready).request(request) }
+        _uiState.update { it.copy(ask = it.ask.copy(input = "", last = null, message = null)) }
+        refreshStateAwait()
+        return AgentRunResult(
+            runId = id, outcome = AskRelayService.OUTCOME_RELAYED, trace = emptyList(), committedItemIds = emptyList(),
+            queuedActionIds = emptyList(), deniedCount = 0, reply = com.vaultflow.shared.ui.AskRelayUi.SENT_TO_LAPTOP,
+        )
+    }
+
+    /**
+     * Desk: answers pending phone asks through the SAME brain path as Desk Ask (USER-only planner context →
+     * Interpreter → Gates; effects commit or queue for approval). No-op without a configured local planner.
+     */
+    suspend fun answerRelayedAsks(): AskRelayService.Report {
+        val wiring = brain ?: return AskRelayService.Report()
+        if (wiring.planner is UnconfiguredPlanner) return AskRelayService.Report()
+        val ready = awaitReady()
+        val report = askRelayFor(ready).answerPending { text ->
+            brainMutex.withLock {
+                val live = wiring.takeUnless { brainDegraded }
+                val base = live?.planner ?: UnconfiguredPlanner()
+                val reader = live?.reader ?: UnconfiguredReader()
+                val (planner, skillVer) = selfUpdatePlanner(base, text)
+                val result = runAgentRequest(text, planner, reader, wiring.skill, skillVer)
+                for ((rid, at) in result.scheduledReminders) onReminderScheduled?.invoke(rid, at)
+                result
+            }
+        }
+        if (report.total > 0) refreshStateAwait()
+        return report
+    }
+
+    /** Desk composition root: answer relayed asks after every applied sync batch and every [pollMs] (restart retry). */
+    fun startAskRelay(pollMs: Long = ASK_RELAY_POLL_MS) {
+        val wiring = brain ?: return
+        if (askRelayStarted || wiring.planner is UnconfiguredPlanner) return
+        askRelayStarted = true
+        scope.launch {
+            while (true) {
+                askRelayKicks.trySend(Unit)
+                delay(pollMs)
+            }
+        }
+        scope.launch {
+            for (kick in askRelayKicks) {
+                try {
+                    answerRelayedAsks()
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (t: Throwable) {
+                    recordUncaught(t)
+                }
+            }
+        }
+    }
+    // ---- end Ask relay ----
 }
 
 /** AgentRunResult.outcome of a deterministic guide answer (no planner call, no agent_runs row). */
 const val OUTCOME_GUIDE = "guide"
+
+/** Ask relay: Desk re-checks pending phone asks this often (besides every applied sync batch). */
+const val ASK_RELAY_POLL_MS = 60_000L

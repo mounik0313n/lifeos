@@ -104,6 +104,7 @@ class Projector(
     peopleQueries: PeopleQueries, // Takeout bridge
     healthQueries: HealthQueries, // Health profile + companion
     moneyQueries: MoneyQueries, // Money view
+    askRelayQueries: AskRelayQueries, // Ask relay (proposed)
 ) {
     private val plan = PlanProjector(queries)
     private val goals = GoalsProjector(goalsQueries) // Slice 5a
@@ -118,6 +119,7 @@ class Projector(
     private val people = PeopleProjector(peopleQueries) // Takeout bridge
     private val health = com.vaultflow.shared.health.HealthProjector(healthQueries) // Health profile + companion
     private val money = com.vaultflow.shared.money.MoneyProjector(moneyQueries) // Money view
+    private val askRelay = AskRelayProjector(askRelayQueries) // Ask relay (proposed)
 
     fun apply(event: Event) {
         when (val payload = event.payload) {
@@ -201,6 +203,8 @@ class Projector(
             is PersonDeletedPayload -> people.applyDeleted(event.entityId.value, event.hlc) // Takeout bridge
             is LedgerCategorizedPayload -> money.applyCategorized(event.entityId.value, event.hlc, payload) // Money view
             is MoneySettingSetPayload -> money.applySetting(event.hlc, payload) // Money view
+            is com.vaultflow.shared.events.AskRequestedPayload -> askRelay.applyRequested(event, payload) // Ask relay
+            is com.vaultflow.shared.events.AskAnsweredPayload -> askRelay.applyAnswered(event.hlc, payload) // Ask relay
             // Slice 5a goals / projects / habits / habit check-ins / block progress.
             is GoalCreatedPayload, is GoalDeletedPayload, is GoalUpdatedPayload,
             is ProjectCreatedPayload, is ProjectDeletedPayload, is ProjectUpdatedPayload,
@@ -249,6 +253,7 @@ class Projector(
         people.clear() // Takeout bridge
         health.clear() // Health profile + companion
         money.clear() // Money view
+        askRelay.clear() // Ask relay
         goals.clear()
         memory.clear() // Slice 9b
         queries.deleteAllCards()

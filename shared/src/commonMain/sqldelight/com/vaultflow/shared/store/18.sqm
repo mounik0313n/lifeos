@@ -1,0 +1,18 @@
+-- Ask relay (schema v18 -> v19): synced `ask_requests` read model (phone asks answered by Desk). Additive only;
+-- mirrors AskRelay.sq.
+CREATE TABLE IF NOT EXISTS ask_requests (
+    id TEXT PRIMARY KEY NOT NULL,
+    text TEXT NOT NULL DEFAULT '',
+    at INTEGER NOT NULL DEFAULT 0,
+    node TEXT NOT NULL DEFAULT '',
+    caps TEXT NOT NULL DEFAULT '[]',
+    req_hlc TEXT,
+    status TEXT NOT NULL DEFAULT 'pending',
+    reply TEXT,
+    run_id TEXT,
+    outcome TEXT,
+    answered_at INTEGER,
+    answer_hlc TEXT
+);
+
+CREATE INDEX IF NOT EXISTS ask_requests_status_at ON ask_requests(status, at);
