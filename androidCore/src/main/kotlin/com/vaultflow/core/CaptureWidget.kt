@@ -34,7 +34,7 @@ import com.vaultflow.shared.capture.LaunchIntentSanitizer
 class CaptureWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         provideContent {
-            // Dark glass tile with the accent pill; the whole tile is the tap target. Label stays "+ Capture".
+            // Solid surface (day/night) with the accent pill; the whole tile is the tap target. Label stays "+ Capture".
             Box(
                 modifier = GlanceModifier
                     .fillMaxSize()

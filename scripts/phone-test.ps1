@@ -385,6 +385,9 @@ if ($Smoke) {
     Add-Result "Smoke: all engines started" ($(if ($en -and ($en -notmatch "=FAILED")) { "PASS" } else { "FAIL" })) ($(if ($en) { ($en -replace '.*ENGINE_STATUS ', '') } else { "no ENGINE_STATUS line" }))
     $nu = Invoke-PhoneDebug "NUDGE_STOP" "--es rule storage_low" "VF_RULES" "NUDGE_STOP_CHECK"
     Add-Result "Smoke: nudge 'Stop suggesting this' mutes rule" ($(if ($nu -match "muted=true restored=true") { "PASS" } else { "FAIL" })) ($(if ($nu) { ($nu -replace '.*NUDGE_STOP_CHECK ', '') } else { "no NUDGE_STOP_CHECK line" }))
+    # Widgets: the snapshot every widget renders builds on the device (field names + counts only; one filterspec).
+    $ws = Invoke-PhoneDebug "WIDGET_SNAPSHOT" "" "VF_DEBUG" "WIDGET_SNAPSHOT"
+    Add-Result "Smoke: widget snapshot builds" ($(if ($ws -match "ok=true fields=\S*date\S*headline") { "PASS" } else { "FAIL" })) ($(if ($ws) { ($ws -replace '.*WIDGET_SNAPSHOT ', '') } else { "no WIDGET_SNAPSHOT line" }))
     $smokeWatch.Stop()
     $secs = [int]$smokeWatch.Elapsed.TotalSeconds
     Add-Result "Smoke: finished under 5 min" ($(if ($secs -lt 300) { "PASS" } else { "FAIL" })) "${secs}s"

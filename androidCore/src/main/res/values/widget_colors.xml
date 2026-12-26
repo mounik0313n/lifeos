@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widget preview / loading colours: the shared VfPalette (light), one accent. -->
+<resources>
+    <color name="vf_w_text">#FF14141B</color>
+    <color name="vf_w_muted">#FF545466</color>
+    <color name="vf_w_accent">#FF6D3FE0</color>
+    <color name="vf_w_on">#FFFFFFFF</color>
+</resources>

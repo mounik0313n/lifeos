@@ -85,6 +85,18 @@ internal fun AskQuestionCard(q: AskQuestionUi, answer: String, running: Boolean,
     }
 }
 
+/**
+ * "Tomorrow" / "Tomorrow · Morning": the scope is shown only when it narrows the day (audit 2026-12-26: the card
+ * read "Tomorrow · tomorrow" / "Today · day").
+ */
+internal fun planDraftHeading(dayLabel: String, scope: String): String {
+    val sc = scope.trim()
+    val redundant = sc.isEmpty() || sc.equals("day", ignoreCase = true) || sc.equals("today", ignoreCase = true) ||
+        sc.equals("tomorrow", ignoreCase = true) || sc.equals(dayLabel, ignoreCase = true)
+    val day = dayLabel.replaceFirstChar { it.uppercase() }
+    return if (redundant) day else "$day · ${sc.replaceFirstChar { it.uppercase() }}"
+}
+
 /** Slice 8d: a `propose_plan` draft in the Plan tab. Nothing changes until Accept. */
 @Composable
 internal fun PlanDraftCard(d: PlanDraftUi, onIntent: (VaultFlowIntent) -> Unit) {
@@ -94,7 +106,7 @@ internal fun PlanDraftCard(d: PlanDraftUi, onIntent: (VaultFlowIntent) -> Unit) 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 VfChip("Draft", tone = Tone.AI, icon = VfIcons.Sparkle)
                 Spacer(Modifier.width(VfSpace.s))
-                Text("${HumanFormat.friendlyDay(d.day, LocalVfNowMs.current)} · ${d.scope}", style = Vf.type.bodyStrong, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(planDraftHeading(HumanFormat.friendlyDay(d.day, LocalVfNowMs.current), d.scope), style = Vf.type.bodyStrong, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Text(
                 "${d.blocks.size} blocks · ${d.supersededCount} moved off · ${d.notTodayCount} not today",

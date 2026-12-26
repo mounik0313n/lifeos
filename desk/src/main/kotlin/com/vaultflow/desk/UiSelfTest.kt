@@ -180,6 +180,7 @@ internal object UiSelfTest {
                             extraDestinations = deskExtras,
                             initialExtraId = shot.extraId,
                             sidebar = DeskNav.layout, // the live Desk sidebar (7 items + Settings)
+                            todaySummary = SyntheticUi.todaySummary(state), // Now: the Today strip (WidgetSnapshot)
                         )
                     }
                 }
@@ -228,7 +229,7 @@ internal object UiSelfTest {
             val result = runCatching {
                 val state = SyntheticUi.lang(lang, SyntheticUi.state(VaultFlowTab.NOW))
                 renderPng(WIDTH, HEIGHT) {
-                    VaultFlowApp(state = state, onIntent = {}, themeMode = ThemeMode.DARK, clockNowMs = { SyntheticUi.NOW_MS }, extraDestinations = deskExtras, sidebar = DeskNav.layout)
+                    VaultFlowApp(state = state, onIntent = {}, themeMode = ThemeMode.DARK, clockNowMs = { SyntheticUi.NOW_MS }, extraDestinations = deskExtras, sidebar = DeskNav.layout, todaySummary = SyntheticUi.todaySummary(state))
                 }
             }
             val png = result.getOrNull()
@@ -376,6 +377,18 @@ internal object UiSelfTest {
 internal object SyntheticUi {
     fun at(h: Int, m: Int, day: Int = 25): Long = java.time.ZonedDateTime.of(2026, 12, day, h, m, 0, 0, java.time.ZoneId.of("Asia/Kolkata")).toInstant().toEpochMilli()
     val NOW_MS: Long = at(14, 10)
+
+    /** Synthetic life read models for the Desk Today strip (one dose due, water 5/8, 2h 05m focus). */
+    private val life = com.vaultflow.shared.ui.widget.WidgetLife(
+        waterGlasses = 5, waterTarget = 8, steps = 6_400, focusMin = 125,
+        doses = listOf(
+            com.vaultflow.shared.ui.widget.WidgetDose("med1", at(8, 0), marked = true),
+            com.vaultflow.shared.ui.widget.WidgetDose("med1", at(14, 30), marked = false),
+            com.vaultflow.shared.ui.widget.WidgetDose("med1", at(21, 0), marked = false),
+        ),
+    )
+
+    fun todaySummary(state: VaultFlowUiState) = com.vaultflow.shared.ui.widget.WidgetSnapshotBuilder.build(state, life, NOW_MS)
     private val user = listOf(CapSource.USER)
 
     private val projects = listOf(

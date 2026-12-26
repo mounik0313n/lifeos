@@ -32,6 +32,15 @@ class DeskNavTest {
     }
 
     @Test
+    fun labsIdsAreTheDeskExtrasAndStayInTheHubs() {
+        // Settings → Labs hides exactly these from navigation (OFF by default); the hubs still list them for Labs ON.
+        assertEquals(setOf(DESK_MCP_ID, SKILLS_DESTINATION_ID, DESK_CONNECTORS_ID, DESK_SCRIPTS_ID), com.vaultflow.shared.ui.Labs.DESTINATION_IDS)
+        val inHubs = (DeskNav.life + DeskNav.more).map { it.id }
+        assertTrue(inHubs.containsAll(com.vaultflow.shared.ui.Labs.DESTINATION_IDS))
+        assertTrue(inHubs.count { !com.vaultflow.shared.ui.Labs.visible(it, labsOn = false) } == 4)
+    }
+
+    @Test
     fun hubsListOnlyWiredDestinations() {
         val hubs = DeskNav.hubs(DeskNav.alwaysPresent)
         assertEquals(listOf(DESK_HUB_LIFE_ID, DESK_HUB_MORE_ID), hubs.map { it.nav.id })

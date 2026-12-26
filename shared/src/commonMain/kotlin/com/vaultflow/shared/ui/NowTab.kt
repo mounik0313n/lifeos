@@ -64,11 +64,14 @@ import com.vaultflow.shared.ui.i18n.tr
 @Composable
 internal fun NowTab(state: VaultFlowUiState, onIntent: (VaultFlowIntent) -> Unit) {
     val layout = NowLayout.of(state)
+    // Desk: the Today strip (WidgetSnapshot) sits on top and REPLACES the block pills + the hero's "N/M done".
+    val summary = LocalTodaySummary.current?.takeIf { !Vf.compact }
     LazyColumn(
         Modifier.readableWidth().fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(VfSpace.m),
         contentPadding = PaddingValues(bottom = VfSpace.huge),
     ) {
+        if (summary != null) item(key = "today-strip") { TodaySummaryStrip(summary, onIntent) }
         when (layout.banner) {
             NowBanner.GOALS_DANGER -> state.goals.message?.let { msg ->
                 item(key = "msg") {
@@ -83,11 +86,11 @@ internal fun NowTab(state: VaultFlowUiState, onIntent: (VaultFlowIntent) -> Unit
         when (layout.primary) {
             NowPrimary.GUIDE -> item(key = "guide") { com.vaultflow.shared.guide.GuidePrimaryCard(state.guide, onIntent) }
             NowPrimary.HERO -> layout.hero?.let { hero ->
-                item(key = "hero") { HeroCard(hero, state.goals.projects, state.nowItems.count { it.status == "done" }, state.nowItems.size, onIntent) }
+                item(key = "hero") { HeroCard(hero, state.goals.projects, state.nowItems.count { it.status == "done" }, if (summary != null) 0 else state.nowItems.size, onIntent) }
             }
             NowPrimary.NONE -> item(key = "empty") { EmptyState(EmptyArt.CHECK, tr(S.NOW_EMPTY_TITLE), tr(S.NOW_EMPTY_BODY)) }
         }
-        item(key = "today") { TodayStrip(state.plan, layout.stripMax, onIntent) }
+        if (summary == null) item(key = "today") { TodayStrip(state.plan, layout.stripMax, onIntent) }
         if (layout.moreCount > 0) {
             item(key = "more-today") {
                 VfButton(

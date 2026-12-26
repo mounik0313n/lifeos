@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widget picker previews: static synthetic text (never user data). -->
+<resources>
+    <string name="wp_vaultflow" translatable="false">VaultFlow</string>
+    <string name="wp_capture" translatable="false">+ Capture</string>
+    <string name="wp_next_action" translatable="false">NEXT ACTION</string>
+    <string name="wp_call_the_plumber" translatable="false">Call the plumber</string>
+    <string name="wp_in_1h_20m" translatable="false">in 1h 20m</string>
+    <string name="wp_done" translatable="false">Done</string>
+    <string name="wp_today" translatable="false">TODAY</string>
+    <string name="wp_3_6_done" translatable="false">3/6 done</string>
+    <string name="wp_14_00_gym" translatable="false">14:00 · Gym</string>
+    <string name="wp_2h_30m_free_today" translatable="false">2h 30m free today</string>
+    <string name="wp_agenda" translatable="false">AGENDA</string>
+    <string name="wp_now_deep_work" translatable="false">now · Deep work</string>
+    <string name="wp_16_30_review_notes" translatable="false">16:30 · Review notes</string>
+    <string name="wp_sat_26_dec" translatable="false">Sat 26 Dec</string>
+    <string name="wp_free_until_14_00" translatable="false">Free until 14:00</string>
+    <string name="wp_then_gym_3_6_done" translatable="false">then Gym · 3/6 done</string>
+    <string name="wp_meds_ndue_08_00" translatable="false">Meds\nDue 08:00</string>
+    <string name="wp_water_n4_8" translatable="false">Water\n4/8</string>
+    <string name="wp_steps_n4_2k" translatable="false">Steps\n4.2k</string>
+    <string name="wp_screen_n1h_10m" translatable="false">Screen\n1h 10m</string>
+    <string name="wp_track" translatable="false">TRACK</string>
+    <string name="wp_1_water_n4_8" translatable="false">+1 water\n4/8</string>
+    <string name="wp_med_taken_ndue_08_00" translatable="false">Med taken\nDue 08:00</string>
+    <string name="wp_stretch_ncheck_in" translatable="false">Stretch\nCheck in</string>
+    <string name="wp_energy_n1_2_3_4_5" translatable="false">Energy\n1 2 3 4 5</string>
+    <string name="wp_habits" translatable="false">HABITS</string>
+    <string name="wp_stretch_n5_days" translatable="false">Stretch\n5 days</string>
+    <string name="wp_read_ncheck_in" translatable="false">Read\nCheck in</string>
+    <string name="wp_walk_n2_days" translatable="false">Walk\n2 days</string>
+</resources>

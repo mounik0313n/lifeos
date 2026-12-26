@@ -82,6 +82,7 @@ class PhoneSettingsHost(
 object PhoneUiPrefs {
     private const val PREFS = "vaultflow_ui"
     private const val KEY_THEME = "theme"
+    private const val KEY_LABS = "labs"
 
     fun theme(context: Context): ThemeMode {
         val stored = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_THEME, null)
@@ -90,6 +91,11 @@ object PhoneUiPrefs {
 
     fun setTheme(context: Context, mode: ThemeMode) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putString(KEY_THEME, mode.name) }
+
+    /** Settings → Labs (OFF by default): early extras (Skill map) in navigation. */
+    fun labs(context: Context): Boolean = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_LABS, false)
+
+    fun setLabs(context: Context, on: Boolean) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean(KEY_LABS, on) }
 }
 
 /** Android 13+ notification runtime permission, asked once from the launcher (moved out of MainActivity). */

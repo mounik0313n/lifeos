@@ -49,6 +49,9 @@ internal fun SettingsScreen(
     onRunSetup: (() -> Unit)? = null,
     /** Platform-only rows (phone: notification access, sync); empty = none. */
     platform: PlatformSettingsUi = PlatformSettingsUi(),
+    /** Labs (device-local UI pref, OFF by default): shows the half-done extras in navigation. */
+    labs: Boolean = false,
+    onLabs: (Boolean) -> Unit = {},
 ) {
     Column(Modifier.readableWidth().fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(VfSpace.l)) {
         if (onRunSetup != null) VfCard {
@@ -75,6 +78,11 @@ internal fun SettingsScreen(
                     onTheme,
                     description = "Theme",
                 )
+            }
+        }
+        VfCard {
+            SettingRow(VfIcons.Sparkle, "Labs", if (Vf.compact) "Show early features: Skill map." else "Show early features: Local MCP, Skill map, Takeout import, Scripts.") {
+                Segmented(listOf(false to "Off", true to "On"), labs, onLabs, description = "Labs")
             }
         }
         VfCard {

@@ -53,7 +53,7 @@ internal const val DESK_SYNC_ID = "desk-sync"
 internal fun syncDestination(content: @Composable () -> Unit) = ExtraDestination(
     nav = NavItem(DESK_SYNC_ID, "Sync", VfIcons.Link, group = "Desk"),
     title = "Sync",
-    subtitle = "Phone and laptop over your home network only · end-to-end encrypted",
+    subtitle = "Phone and laptop over your Wi-Fi (LAN) or Tailscale · end-to-end encrypted",
     content = content,
 )
 

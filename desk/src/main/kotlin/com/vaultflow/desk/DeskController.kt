@@ -365,6 +365,18 @@ internal class DeskController(
     /** Persisted Settings-screen theme (`system` | `light` | `dark`). */
     fun theme(): String = settings.settings.theme
 
+    /** Settings → Labs (OFF by default): shows Local MCP, Skill map, Takeout import and Scripts in the sidebar hubs. */
+    fun labs(): Boolean = settings.settings.labs
+
+    fun saveLabs(on: Boolean) {
+        if (on == settings.settings.labs) return
+        val errors = settingsStore.save(settingsStore.load().settings.copy(labs = on))
+        if (errors.isEmpty()) {
+            settings = settings.copy(settings = settings.settings.copy(labs = on))
+            _state.value = _state.value.copy(settings = settings)
+        }
+    }
+
     fun saveTheme(theme: String) {
         if (theme == settings.settings.theme) return
         val errors = settingsStore.save(settingsStore.load().settings.copy(theme = theme))

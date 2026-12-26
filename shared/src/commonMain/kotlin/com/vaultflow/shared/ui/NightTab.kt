@@ -178,7 +178,8 @@ private fun NightRunCard(night: NightUiState, onIntent: (VaultFlowIntent) -> Uni
                                 Text(s.label, style = Vf.type.bodySmall, color = c.text, modifier = Modifier.weight(1f))
                                 s.ms?.let { Text("$it ms", style = Vf.type.caption, color = c.textFaint) }
                             }
-                            Text(statusLabel(s.status), style = Vf.type.caption, color = t.fg)
+                            // The dot carries the status colour; the word stays neutral (audit: no green dot + green "DONE").
+                            Text(statusLabel(s.status), style = Vf.type.caption, color = c.textMuted)
                             val detail = s.error ?: s.summary
                             if (detail.isNotBlank()) Text(detail, style = Vf.type.caption, color = c.textFaint)
                         }
@@ -268,14 +269,14 @@ private fun stepTone(status: String): Tone = when (status) {
 }
 
 private fun statusLabel(status: String): String = when (status) {
-    JobStatus.DONE -> "DONE"
-    JobStatus.UNAVAILABLE -> "UNAVAILABLE"
-    JobStatus.NOT_IMPLEMENTED -> "NOT IMPLEMENTED"
-    JobStatus.FAILED -> "FAILED"
-    JobStatus.SKIPPED -> "SKIPPED"
-    JobStatus.RUNNING -> "RUNNING"
-    JobStatus.READY, JobStatus.PENDING -> "WAITING"
-    else -> status.uppercase()
+    JobStatus.DONE -> "Done"
+    JobStatus.UNAVAILABLE -> "Unavailable"
+    JobStatus.NOT_IMPLEMENTED -> "Not built yet"
+    JobStatus.FAILED -> "Failed"
+    JobStatus.SKIPPED -> "Skipped"
+    JobStatus.RUNNING -> "Running"
+    JobStatus.READY, JobStatus.PENDING -> "Waiting"
+    else -> status.lowercase().replaceFirstChar { it.uppercase() }
 }
 
 internal fun sectionTitle(kind: String): String = when (kind) {

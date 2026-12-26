@@ -30,6 +30,8 @@ data class DeskSettings(
     val scripts: List<DeskScript> = emptyList(),
     /** UI theme override from the Settings screen: `system` | `light` | `dark`. */
     val theme: String = DeskSettingsCodec.THEME_DEFAULT,
+    /** Settings → Labs: show the early extras (Local MCP, Skill map, Takeout import, Scripts) in navigation. */
+    val labs: Boolean = false,
 )
 
 /**

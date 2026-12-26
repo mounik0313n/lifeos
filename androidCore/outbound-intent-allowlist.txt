@@ -37,7 +37,12 @@ exported-component:com.vaultflow.core.DebugPhoneReceiver
 exported-component:com.vaultflow.core.NextActionWidgetReceiver
 exported-component:com.vaultflow.core.DayRingWidgetReceiver
 exported-component:com.vaultflow.core.AgendaWidgetReceiver
-# Glance widget tap callback opening the internal MainActivity (explicit component, no extras, no data):
+# Glance home-screen widgets (Day overview, Tracker, Habits; 2026-12-26): APPWIDGET_UPDATE receivers required by the
+# launcher; they render local state only, their taps append events through the app's own services, nothing leaves the device:
+exported-component:com.vaultflow.core.DayOverviewWidgetReceiver
+exported-component:com.vaultflow.core.TrackerWidgetReceiver
+exported-component:com.vaultflow.core.HabitsWidgetReceiver
+# Glance widget tap callback opening the internal MainActivity on Now (explicit component, one boolean extra, no data):
 call:src/main/kotlin/com/vaultflow/core/HomeWidgets.kt:context.startActivity(intent)
 # Connectors: Health Connect privacy rationale (static text, no input, starts nothing). The Android 14+ alias
 # is additionally guarded by android.permission.START_VIEW_PERMISSION_USAGE (system-only):
@@ -50,6 +55,9 @@ call:src/main/kotlin/com/vaultflow/core/ConnectorPermissions.kt:runCatching { ac
 
 # Debug-only connectors harness hook for automated phone tests (protected by android.permission.DUMP; never in release):
 exported-component:com.vaultflow.core.DebugConnectorsReceiver
+
+# Debug-only widget render check for scripts/phone-test.ps1 -Smoke (android.permission.DUMP; logs field names only; never in release):
+exported-component:com.vaultflow.core.DebugWidgetReceiver
 
 # §3.1 phone model installer: Brain card Start opens our own non-exported ModelInstallActivity (explicit; no data):
 call:src/main/kotlin/com/vaultflow/core/PhoneBrain.kt:app.startActivity(Intent(app, ModelInstallActivity::class.java)

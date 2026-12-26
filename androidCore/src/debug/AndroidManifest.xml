@@ -47,5 +47,15 @@
                 <action android:name="com.vaultflow.core.debug.CONNECTORS_PULL" />
             </intent-filter>
         </receiver>
+
+        <!-- Widget render check (debug only, DUMP-protected; logs field names and counts, never content). -->
+        <receiver
+            android:name=".DebugWidgetReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="com.vaultflow.core.debug.WIDGET_SNAPSHOT" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

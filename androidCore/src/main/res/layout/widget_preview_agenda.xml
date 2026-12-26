@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Agenda preview (static: synthetic text, never user data). -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/widget_bg" android:orientation="vertical" android:padding="14dp">
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/wp_agenda" android:textColor="@color/vf_w_accent" android:textSize="12sp" android:textStyle="bold" />
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/wp_now_deep_work" android:textColor="@color/vf_w_text" android:textSize="14sp" />
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/wp_14_00_gym" android:textColor="@color/vf_w_text" android:textSize="14sp" />
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/wp_16_30_review_notes" android:textColor="@color/vf_w_text" android:textSize="14sp" />
+</LinearLayout>

@@ -124,12 +124,18 @@ fun VaultFlowApp(
     backRequests: kotlinx.coroutines.flow.Flow<Unit>? = null,
     /** Phone: Back on Now (or during setup) leaves the app. */
     onBackAtRoot: () -> Unit = {},
+    /** Settings → Labs (persisted device-local UI pref, OFF by default): shows the [Labs] extras in navigation. */
+    initialLabs: Boolean = false,
+    onLabsChange: (Boolean) -> Unit = {},
+    /** Desk: the "Today" strip on Now (built by `WidgetSnapshotBuilder`); null = no strip (phone, tests). */
+    todaySummary: com.vaultflow.shared.ui.widget.WidgetSnapshot? = null,
 ) {
     val lang = uiLang ?: UiLang.fromCode(state.language)
     val snackbarHostState = remember { SnackbarHostState() }
     val onboardingState = onboarding?.state?.collectAsState()?.value
     val focusRequester = remember { FocusRequester() }
     var settingsTheme by remember { mutableStateOf(initialTheme) }
+    var labsOn by remember { mutableStateOf(initialLabs) }
     var extraId by remember { mutableStateOf(initialExtraId) }
     val nowMs by produceState<Long?>(clockNowMs?.invoke(), clockNowMs) {
         val clock = clockNowMs ?: return@produceState
@@ -173,7 +179,7 @@ fun VaultFlowApp(
         nav = NavItem(SETTINGS_ID, S.NAV_SETTINGS.of(lang), VfIcons.Settings),
         title = S.NAV_SETTINGS.of(lang),
         subtitle = S.SUB_SETTINGS.of(lang),
-    ) { SettingsScreen(state, settingsTheme, { settingsTheme = it; onThemeChange(it) }, onIntent, onRunSetup = onboarding?.let { ob -> fun() { ob.reopen() } }, platform = platformSettings) }
+    ) { SettingsScreen(state, settingsTheme, { settingsTheme = it; onThemeChange(it) }, onIntent, onRunSetup = onboarding?.let { ob -> fun() { ob.reopen() } }, platform = platformSettings, labs = labsOn, onLabs = { labsOn = it; onLabsChange(it) }) }
     val extras = extraDestinations.map { localizedExtra(it, lang) } + settings
     val openCommand = onCommandEntry ?: {
         extraId = null
@@ -211,7 +217,7 @@ fun VaultFlowApp(
       val phoneNav = bottomNav?.takeIf { compact }
       // Phone: Night only where its capability is wired (Desk); System only where Guardian runs (navItems).
       val baseItems = navItems(state, lang).filter { phoneNav == null || it.id != VaultFlowTab.NIGHT.name || state.night.available } +
-          extras.filter { it.nav.id != SETTINGS_ID }.map { it.nav }
+          extras.filter { it.nav.id != SETTINGS_ID && Labs.visible(it.nav.id, labsOn) }.map { it.nav }
       val presentIds = baseItems.map { it.id } + SETTINGS_ID
       val present = presentIds.toSet()
       val placeNavigate: (String) -> Unit = { id -> navigate(phoneNav?.resolve(id, present) ?: id) }
@@ -221,7 +227,7 @@ fun VaultFlowApp(
           }
       }
       val shown = extras + listOfNotNull(moreHub)
-      CompositionLocalProvider(LocalVfCompact provides compact, LocalVfNavigate provides placeNavigate, LocalVfInboxQueue provides (phoneNav != null)) {
+      CompositionLocalProvider(LocalVfCompact provides compact, LocalVfNavigate provides placeNavigate, LocalVfInboxQueue provides (phoneNav != null), LocalVfLabs provides labsOn, LocalTodaySummary provides todaySummary) {
         val allItems = baseItems
         val items = when {
             phoneNav != null -> phoneBottomItems(phoneNav, baseItems, state, lang)

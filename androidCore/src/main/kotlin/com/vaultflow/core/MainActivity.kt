@@ -97,7 +97,8 @@ class MainActivity : ComponentActivity() {
                 bottomNav = PhoneNav.layout, // 5 places: Now · Plan · Inbox · Life · More
                 onIntent = { uiIntent -> intentHandler.handle(uiIntent) },
                 onboarding = onboarding,
-                initialTheme = PhoneUiPrefs.theme(this), onThemeChange = { PhoneUiPrefs.setTheme(this, it) }, // device-local pref, not an event
+                initialTheme = PhoneUiPrefs.theme(this), onThemeChange = { PhoneUiPrefs.setTheme(this, it) }, // device-local prefs, not events
+                initialLabs = PhoneUiPrefs.labs(this), onLabsChange = { PhoneUiPrefs.setLabs(this, it) },
                 platformSettings = settingsHost.state.collectAsState().value,
                 navigationRequests = navRequests,
                 backRequests = backPresses, onBackAtRoot = { moveTaskToBack(true) }, // Back: up a level, then out from Now
@@ -128,6 +129,7 @@ class MainActivity : ComponentActivity() {
 
     private fun handleLaunchIntent(intent: Intent?, mode: String, fallbackStartNs: Long) {
         if (intent == null) return
+        if (intent.getBooleanExtra(EXTRA_OPEN_NOW, false)) navRequests.tryEmit(com.vaultflow.shared.ui.VaultFlowTab.NOW.name) // widget tap
         val openFlag = intent.getBooleanExtra(LaunchIntentSanitizer.EXTRA_OPEN_CAPTURE, false)
         // Strict security gate: incoming text extras are ALWAYS ignored.
         if (LaunchIntentSanitizer.shouldOpenCapture(intent.action, openFlag)) {
@@ -141,5 +143,6 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val TAG_LAT = "VF_CAPTURE_LAT"
+        const val EXTRA_OPEN_NOW = "com.vaultflow.core.extra.OPEN_NOW"
     }
 }

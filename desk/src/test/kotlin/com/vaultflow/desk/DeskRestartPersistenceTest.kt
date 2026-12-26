@@ -78,7 +78,7 @@ class DeskRestartPersistenceTest {
             a.runtime.setLanguage("te")
             val settings = DeskSettingsStore(profile)
             val base = settings.load().settings
-            assertTrue(settings.save(base.copy(theme = "light", maxNudgesPerDay = 1, quietHoursStart = "23:00", quietHoursEnd = "07:00")).isEmpty())
+            assertTrue(settings.save(base.copy(theme = "light", labs = true, maxNudgesPerDay = 1, quietHoursStart = "23:00", quietHoursEnd = "07:00")).isEmpty())
             DeskSyncSettingsStore(profile).save(DeskSyncSettings(enabled = true, bindAddress = "192.168.1.20", port = 47999, tailscale = false))
             DriftNudgeEngine(a.ready.database) { t0 }.mute("youtube", t0)
             RulesEngine(a.ready.database, a.ready.eventStore, { t0 }, NudgeSink { }).mute("drift", t0)
@@ -96,6 +96,7 @@ class DeskRestartPersistenceTest {
             assertEquals("te", UserProfileReader(b.ready.database).read().language, "language")
             val s = DeskSettingsStore(profile).load().settings
             assertEquals("light", s.theme, "theme")
+            assertTrue(s.labs, "Settings → Labs survives a restart")
             assertEquals(1, s.maxNudgesPerDay, "nudges/day")
             assertEquals("23:00" to "07:00", s.quietHoursStart to s.quietHoursEnd, "quiet hours")
             val sync = DeskSyncSettingsStore(profile).load()

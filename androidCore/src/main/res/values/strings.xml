@@ -11,6 +11,9 @@
     <string name="next_action_widget_label">VaultFlow Next action</string>
     <string name="day_ring_widget_label">VaultFlow Day ring</string>
     <string name="agenda_widget_label">VaultFlow Agenda</string>
+    <string name="day_overview_widget_label">VaultFlow Day overview</string>
+    <string name="tracker_widget_label">VaultFlow Tracker</string>
+    <string name="habits_widget_label">VaultFlow Habits</string>
     <string name="health_rationale">VaultFlow reads only daily totals from Health Connect: steps, sleep minutes, resting heart rate and exercise minutes. They stay on your devices (no internet permission), are kept for 30 days, and are used only to shape your day plan and Morning Pack. You can turn this off any time in VaultFlow Settings → Connectors or in Health Connect.</string>
     <string name="nudge_stop_suggesting">Stop suggesting this</string>
     <string name="model_install_result">AI model install: %1$s</string>

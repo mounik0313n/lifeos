@@ -15,6 +15,8 @@ import com.vaultflow.desk.sync.DESK_SYNC_ID
 import com.vaultflow.shared.health.HEALTH_DESTINATION_ID
 import com.vaultflow.shared.money.MONEY_DESTINATION_ID
 import com.vaultflow.shared.ui.ExtraDestination
+import com.vaultflow.shared.ui.Labs
+import com.vaultflow.shared.ui.LocalVfLabs
 import com.vaultflow.shared.ui.LocalVfNavigate
 import com.vaultflow.shared.ui.SETTINGS_ID
 import com.vaultflow.shared.ui.SKILLS_DESTINATION_ID
@@ -93,12 +95,13 @@ internal object DeskNav {
 @Composable
 private fun HubList(entries: List<DeskNav.Entry>) {
     val navigate = LocalVfNavigate.current
+    val labs = LocalVfLabs.current // Settings → Labs: early extras hidden from the hubs unless on
     val c = Vf.colors
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).readableWidth(),
         verticalArrangement = Arrangement.spacedBy(VfSpace.s),
     ) {
-        for (e in entries) {
+        for (e in entries.filter { Labs.visible(it.id, labs) }) {
             ListRow(
                 title = e.label,
                 subtitle = e.caption,
