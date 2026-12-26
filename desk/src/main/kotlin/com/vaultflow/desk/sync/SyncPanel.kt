@@ -2,6 +2,8 @@ package com.vaultflow.desk.sync
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.vaultflow.shared.sync.HeldSyncEntry
+import com.vaultflow.shared.sync.SasOutcome
 import com.vaultflow.shared.ui.ExtraDestination
 import com.vaultflow.shared.ui.IstFormatter
 import com.vaultflow.shared.ui.kit.Banner
@@ -53,7 +56,7 @@ internal const val DESK_SYNC_ID = "desk-sync"
 internal fun syncDestination(content: @Composable () -> Unit) = ExtraDestination(
     nav = NavItem(DESK_SYNC_ID, "Sync", VfIcons.Link, group = "Desk"),
     title = "Sync",
-    subtitle = "Phone and laptop over your Wi-Fi (LAN) or Tailscale · end-to-end encrypted",
+    subtitle = "Phone and laptop, on Wi-Fi or Tailscale · end-to-end encrypted",
     content = content,
 )
 
@@ -73,6 +76,9 @@ internal class SyncActions(
     val retryHeld: (HeldSyncEntry) -> Unit = {},
     val dismissHeld: (HeldSyncEntry) -> Unit = {},
     val copy: (String) -> Unit = {},
+    val openPairWindow: () -> Unit = {},
+    val closePairWindow: () -> Unit = {},
+    val decideSas: (Boolean) -> Unit = {},
 )
 
 @Composable
@@ -97,17 +103,23 @@ internal fun SyncPanel(service: DeskSyncService, scope: CoroutineScope) {
             retryHeld = { h -> scope.launch { service.retryHeld(h) } },
             dismissHeld = { h -> scope.launch { service.dismissHeld(h) } },
             copy = { Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(it), null) },
+            openPairWindow = { scope.launch { service.openPairWindow() } },
+            closePairWindow = { scope.launch { service.closePairWindow() } },
+            decideSas = { match -> scope.launch { service.decideSas(match) } },
         )
     }
     SyncScreen(s, nowMs, actions)
 }
 
 /** Stateless Sync screen (rendered by the UI selftest with synthetic state). */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SyncScreen(s: DeskSyncUiState, nowMs: Long, actions: SyncActions) {
     var address by remember(s.settings.bindAddress) { mutableStateOf(s.settings.bindAddress) }
     var portText by remember(s.settings.port) { mutableStateOf(s.settings.port.toString()) }
     var pairCode by remember { mutableStateOf("") }
+    var otherWays by remember { mutableStateOf(false) }
+    val picked = address.ifBlank { s.autoLan.orEmpty() }
     val c = Vf.colors
     LazyColumn(
         Modifier.readableWidth().fillMaxSize(),
@@ -137,17 +149,19 @@ internal fun SyncScreen(s: DeskSyncUiState, nowMs: Long, actions: SyncActions) {
                         Text("No up, site-local IPv4 interface found (connect to your home Wi-Fi / LAN).", style = Vf.type.bodySmall, color = c.warning)
                     } else {
                         Text("Bind to one interface only, never all:", style = Vf.type.label, color = c.textMuted)
-                        Row(horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
+                        // Real Wi-Fi / Ethernet first (LanInterfaces.order); chips wrap instead of clipping.
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(VfSpace.s), verticalArrangement = Arrangement.spacedBy(VfSpace.xs)) {
                             for (ni in s.interfaces) {
                                 VfChip(
                                     "${ni.address}  ${ni.displayName}",
-                                    selected = address == ni.address,
+                                    selected = picked == ni.address,
                                     // Choice chip: picked = accent-soft, others = neutral outline (not two accent pills).
-                                    outlined = address != ni.address,
+                                    outlined = picked != ni.address,
                                     onClick = { address = ni.address },
                                 )
                             }
                         }
+                        if (address.isBlank() && s.autoLan != null) Text("Picked automatically: ${s.autoLan}", style = Vf.type.caption, color = c.textFaint)
                     }
                     Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
                         VfTextField(portText, { portText = it.filter(Char::isDigit).take(5) }, placeholder = "Port", label = "Port", modifier = Modifier.width(VfSpace.huge * 3))
@@ -173,36 +187,10 @@ internal fun SyncScreen(s: DeskSyncUiState, nowMs: Long, actions: SyncActions) {
             VfCard {
                 Text("Pair a device", style = Vf.type.title, color = c.text)
                 Column(Modifier.padding(top = VfSpace.s), verticalArrangement = Arrangement.spacedBy(VfSpace.s)) {
-                    val offer = s.offer?.takeIf { nowMs < it.expiresAtMs }
-                    if (offer == null) {
-                        Row { VfButton("Show pairing code", actions.createOffer, icon = VfIcons.Link, enabled = s.listening != null) }
-                    } else {
-                        Text(
-                            "Scan with the phone, or paste the code into the other Desk. One use, expires in ${(offer.expiresAtMs - nowMs) / 1000}s.",
-                            style = Vf.type.bodySmall,
-                            color = c.textMuted,
-                        )
-                        PairingQrImage(offer.code)
-                        SelectionContainer { Text(offer.code, style = Vf.type.mono, color = c.text) }
-                        Row(horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
-                            VfButton("Copy code", { actions.copy(offer.code) }, compact = true)
-                            VfButton("Cancel", actions.cancelOffer, kind = ButtonKind.GHOST, compact = true)
-                        }
-                    }
+                    SasPairSection(s, nowMs, actions)
                     VfDivider(Modifier.padding(vertical = VfSpace.xs))
-                    VfTextField(
-                        pairCode,
-                        { pairCode = it },
-                        placeholder = "Paste the code shown on the other Desk",
-                        label = "Pair with code",
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        VfButton("Pair", {
-                            val code = pairCode
-                            pairCode = ""
-                            actions.pairWithCode(code)
-                        }, kind = ButtonKind.PRIMARY, enabled = pairCode.isNotBlank() && s.settings.enabled, compact = true)
-                    }
+                    Row { VfButton(if (otherWays) "Hide other ways to pair" else "Other ways to pair", { otherWays = !otherWays }, kind = ButtonKind.GHOST, compact = true) }
+                    if (otherWays) OtherWaysToPair(s, nowMs, actions, pairCode) { pairCode = it }
                 }
             }
         }
@@ -284,5 +272,83 @@ private fun TailnetRow(s: DeskSyncUiState, actions: SyncActions) {
             kind = ButtonKind.GHOST,
             compact = true,
         )
+    }
+}
+
+/** The 6-digit flow: open the window, compare the digits, Match / Don't match (owner decision 2026-12-26). */
+@Composable
+private fun SasPairSection(s: DeskSyncUiState, nowMs: Long, actions: SyncActions) {
+    val c = Vf.colors
+    val w = s.sas
+    if (!w.open) {
+        when (w.outcome) {
+            SasOutcome.PAIRED -> Banner("Paired. The phone syncs now.", tone = Tone.SUCCESS)
+            SasOutcome.MISMATCH_HERE, SasOutcome.MISMATCH_PEER -> Banner(
+                "The numbers did not match, so nothing was paired. If the two screens showed different numbers, another device may be on this network.",
+                tone = Tone.WARNING,
+                title = "Pairing stopped",
+            )
+            SasOutcome.LOCKED_OUT -> Banner("Too many pairing attempts, so pairing closed. Open it again when you are ready.", tone = Tone.WARNING)
+            SasOutcome.EXPIRED -> Banner("Pairing closed after 5 minutes.", tone = Tone.INFO)
+            else -> Unit
+        }
+        Text("On the phone: VaultFlow, More, Pair with laptop. Both screens then show the same 6 digits.", style = Vf.type.bodySmall, color = c.textMuted)
+        Row { VfButton("Pair a phone", actions.openPairWindow, icon = VfIcons.Link, kind = ButtonKind.PRIMARY, enabled = s.listening != null) }
+        return
+    }
+    val digits = w.digits
+    if (digits == null) {
+        val left = ((w.expiresAtMs - nowMs) / 1000).coerceAtLeast(0)
+        Text("Waiting for the phone. On the phone tap Pair with laptop; if it does not find this laptop, type ${s.listening ?: "-"}", style = Vf.type.bodySmall, color = c.text)
+        Text("Open for ${left / 60}:${(left % 60).toString().padStart(2, '0')} · attempt ${w.attemptsUsed} of 3", style = Vf.type.caption, color = c.textFaint)
+        if (w.outcome != null) Text("The last attempt did not finish. Try again on the phone.", style = Vf.type.caption, color = c.warning)
+        Row { VfButton("Cancel", actions.closePairWindow, kind = ButtonKind.GHOST, compact = true) }
+        return
+    }
+    Text(digits, style = Vf.type.display, color = c.text)
+    Text("Do the numbers match the phone?", style = Vf.type.title, color = c.text)
+    if (w.awaitingDecision) {
+        Row(horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
+            VfButton("Match", { actions.decideSas(true) }, kind = ButtonKind.PRIMARY)
+            VfButton("Don't match", { actions.decideSas(false) }, kind = ButtonKind.GHOST)
+        }
+    } else {
+        Text("Waiting for the phone…", style = Vf.type.caption, color = c.textFaint)
+    }
+}
+
+/** Fallback (Desk <-> Desk and older phones): the one-time QR / text code, and pasting another Desk's code. */
+@Composable
+private fun OtherWaysToPair(s: DeskSyncUiState, nowMs: Long, actions: SyncActions, pairCode: String, setPairCode: (String) -> Unit) {
+    val c = Vf.colors
+    val offer = s.offer?.takeIf { nowMs < it.expiresAtMs }
+    if (offer == null) {
+        Row { VfButton("Show pairing code", actions.createOffer, icon = VfIcons.Link, enabled = s.listening != null) }
+    } else {
+        Text(
+            "Scan with the phone, or paste the code into the other Desk. One use, expires in ${(offer.expiresAtMs - nowMs) / 1000}s.",
+            style = Vf.type.bodySmall,
+            color = c.textMuted,
+        )
+        PairingQrImage(offer.code)
+        SelectionContainer { Text(offer.code, style = Vf.type.mono, color = c.text) }
+        Row(horizontalArrangement = Arrangement.spacedBy(VfSpace.s)) {
+            VfButton("Copy code", { actions.copy(offer.code) }, compact = true)
+            VfButton("Cancel", actions.cancelOffer, kind = ButtonKind.GHOST, compact = true)
+        }
+    }
+    VfDivider(Modifier.padding(vertical = VfSpace.xs))
+    VfTextField(
+        pairCode,
+        setPairCode,
+        placeholder = "Paste the code shown on the other Desk",
+        label = "Pair with code",
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        VfButton("Pair", {
+            val code = pairCode
+            setPairCode("")
+            actions.pairWithCode(code)
+        }, kind = ButtonKind.PRIMARY, enabled = pairCode.isNotBlank() && s.settings.enabled, compact = true)
     }
 }

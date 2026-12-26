@@ -13,7 +13,8 @@ import com.vaultflow.shared.sync.PipeBinderStub
  *   or logs payloads. All crypto (Noise) and the sync protocol run inside CORE.
  */
 class PipeService : Service() {
-    private val engine by lazy { SocketPipeEngine(resolver = NsdLanResolver(this)) }
+    private val nsd by lazy { NsdLanResolver(this) }
+    private val engine by lazy { SocketPipeEngine(resolver = nsd, browser = nsd) }
     private val verifier by lazy { CallerVerifier(AndroidPackageFacts(packageManager, packageName)) }
     private val binder by lazy { PipeBinderStub(engine) { uid -> verifier.isAllowed(uid) } }
 

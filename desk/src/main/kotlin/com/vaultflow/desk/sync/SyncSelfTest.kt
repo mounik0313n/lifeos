@@ -55,6 +55,13 @@ internal object SyncSelfTest {
             a.start()
             val ready = expect("${P}READY", 90_000)
             val bNode = ready[0]
+            // Full history (bug 3, 2026-12-26): both sides hold events from BEFORE pairing; a newly paired
+            // device must exchange the whole log both ways, not only what is written after pairing.
+            repeat(HISTORY_A) { a.runtime.submitCapture("vf sync selftest history a $it") }
+            a.runtime.flushPending()
+            send("SEED $HISTORY_B")
+            val eB = expect("${P}SEEDED", 20_000)[0].toInt()
+            val eA = events(a)
             send("OFFER")
             val code = expect("${P}OFFER", 20_000).joinToString(" ")
             var t = System.nanoTime()
@@ -62,6 +69,12 @@ internal object SyncSelfTest {
             results["pair_ms"] = ms(t)
             send("PEERS")
             check(expect("${P}PEERS", 10_000)[0] == "1") { "B did not pin A" }
+            t = System.nanoTime()
+            send("WAIT_EVENTS 40000 ${eA + eB}")
+            expect("${P}EVENTS", 45_000)
+            waitUntil(40_000) { events(a).takeIf { it >= eA + eB } } ?: error("A has ${events(a)} of ${eA + eB} events after pairing")
+            results["history"] = "${eA}+${eB}"
+            results["history_ms"] = ms(t)
 
             val title = "vf sync selftest a2b"
             t = System.nanoTime()
@@ -103,6 +116,25 @@ internal object SyncSelfTest {
             results["unpair_refused"] = (!after.ok).toString()
             results["refused_ms"] = ms(t)
             check(!after.ok) { "B still accepted A after Unpair" }
+
+            // 6-digit pairing (owner decision 2026-12-26) re-pairs the same two Desks over the live listener:
+            // Noise XX + commitment + numeric comparison; B's window auto-confirms (selftest flag only).
+            send("SAS_OPEN")
+            val bAddr = expect("${P}SAS_OPEN", 10_000)[0]
+            t = System.nanoTime()
+            var shownLen = 0
+            val sas = a.sync.pairWithAddress(bAddr) { prompt ->
+                shownLen = prompt.digits.count(Char::isDigit)
+                true
+            }
+            check(sas.isSuccess) { "6-digit pairing failed: ${sas.exceptionOrNull()?.message}" }
+            check(shownLen == 6) { "SAS digits_len=$shownLen" }
+            send("PEERS")
+            check(expect("${P}PEERS", 10_000)[0] == "1") { "B did not pin A after 6-digit pairing" }
+            val resumed = a.runtime.syncNow("selftest_after_sas")
+            check(resumed.ok) { "sync after 6-digit pairing failed" }
+            results["sas_pair_ms"] = ms(t)
+            results["sas_digits_len"] = "$shownLen"
             results["peer"] = bNode.take(4) + "..."
             ok = true
         } catch (e: Exception) {
@@ -119,7 +151,8 @@ internal object SyncSelfTest {
 
     /** Desk B: same wiring, driven by line commands on stdin; replies `PEER_*` lines on stdout. */
     fun runPeer(profileDir: File): Int = runBlocking {
-        val b = DeskSyncNode(profileDir)
+        // Selftest-only: B answers Match by itself in 6-digit pairing (never set in a normal run).
+        val b = DeskSyncNode(profileDir, autoConfirmSas = true)
         try {
             b.start()
             println("${P}READY ${b.nodeId} ${b.sync.state.value.listening}")
@@ -129,6 +162,19 @@ internal object SyncSelfTest {
                 val parts = line.trim().split(" ")
                 when (parts[0]) {
                     "OFFER" -> println("${P}OFFER ${checkNotNull(b.sync.createPairingOffer()).code}")
+                    "SEED" -> {
+                        repeat(parts[1].toInt()) { b.runtime.submitCapture("vf sync selftest history b $it") }
+                        b.runtime.flushPending()
+                        println("${P}SEEDED ${events(b)}")
+                    }
+                    "WAIT_EVENTS" -> {
+                        val n = waitUntil(parts[1].toLong()) { events(b).takeIf { it >= parts[2].toInt() } }
+                        println(if (n != null) "${P}EVENTS $n" else "${P}FAIL events ${events(b)} of ${parts[2]}")
+                    }
+                    "SAS_OPEN" -> {
+                        check(b.sync.openPairWindow())
+                        println("${P}SAS_OPEN ${b.sync.state.value.listening}")
+                    }
                     "PEERS" -> {
                         b.sync.refresh()
                         println("${P}PEERS ${b.sync.state.value.peers.size}")
@@ -168,6 +214,11 @@ internal object SyncSelfTest {
             b.close()
         }
     }
+
+    private const val HISTORY_A = 12
+    private const val HISTORY_B = 3
+
+    private suspend fun events(n: DeskSyncNode): Int = n.db().vaultFlowQueries.selectAllEventsOrderedByHlc().executeAsList().size
 
     private suspend fun priority(n: DeskSyncNode, itemId: String): Long? =
         n.db().vaultFlowQueries.selectItemById(itemId).executeAsOneOrNull()?.priority

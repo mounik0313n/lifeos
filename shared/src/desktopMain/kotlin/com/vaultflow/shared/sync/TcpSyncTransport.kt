@@ -123,7 +123,21 @@ interface SyncResponderPolicy {
     fun onServed(report: SyncServedReport) {}
 
     fun onPaired(node: String) {}
+
+    /** 6-digit pairing (owner decision 2026-12-26); null = this listener refuses pairing-mode connections. */
+    val sas: SasResponderHooks? get() = null
 }
+
+/**
+ * What the listener needs for 6-digit pairing: the "Pair a phone" [window], this Desk's display [name]
+ * (shown on the phone) and its current routes (sent inside the encrypted channel).
+ */
+class SasResponderHooks(
+    val window: SasPairingWindow,
+    val name: String,
+    val lanHint: () -> String,
+    val tsHint: () -> String?,
+)
 
 /** Legacy / test policy: one fixed PSK for every peer, no pairing, no locks (Slice 7 tests). */
 class FixedPskResponderPolicy(private val psk: ByteArray) : SyncResponderPolicy {
@@ -144,6 +158,7 @@ class KeyringResponderPolicy(
     private val locks: SyncPeerLocks,
     private val served: (SyncServedReport) -> Unit = {},
     private val paired: (String) -> Unit = {},
+    override val sas: SasResponderHooks? = null,
 ) : SyncResponderPolicy {
     /**
      * Nodes this responder paired whose first real (session-PSK) sync has not been served yet. If the PAIR_OK
@@ -365,7 +380,9 @@ class DesktopTcpSyncServer(
             pskLookup = { rs -> policy.resolve(SyncSession.bytesToHex(rs)).also { chosen = it }?.psk },
         )
         // Pre-auth frames are tiny Noise messages: cap them so an unauthenticated peer cannot make us allocate 16 MiB.
-        resp.readMessage(readFrame(inp, MAX_HANDSHAKE_FRAME))
+        val first = readFrame(inp, MAX_HANDSHAKE_FRAME)
+        if (SasPairing.isMagic(first)) return serveSasPairing(socket, inp, out, onHandshakeComplete)
+        resp.readMessage(first)
         writeFrame(out, resp.writeMessage(ByteArray(0)))
         resp.readMessage(readFrame(inp, MAX_HANDSHAKE_FRAME)) // PSK mixed here: a wrong / expired / reused PSK fails to decrypt
         val transport = resp.split()
@@ -375,6 +392,31 @@ class DesktopTcpSyncServer(
         when (val mode = checkNotNull(chosen)) {
             is ResponderPsk.Pairing -> servePairing(transport, inp, out, mode.claim, peerPubHex)
             is ResponderPsk.Session -> serveSync(transport, inp, out, peerPubHex)
+        }
+    }
+
+    /**
+     * 6-digit pairing (owner decision 2026-12-26): only while the owner's "Pair a phone" window is open, at most
+     * its attempt budget, one at a time. Noise XX (no PSK) under the same handshake deadline, then commitment +
+     * numeric comparison ([SasResponder]); the initiator is pinned only after BOTH owners tapped Match.
+     */
+    private fun serveSasPairing(socket: Socket, inp: DataInputStream, out: DataOutputStream, onHandshakeComplete: () -> Unit) {
+        val hooks = policy.sas ?: throw SecurityException("pairing mode not offered")
+        val attempt = runBlocking { hooks.window.beginAttempt() } ?: throw SecurityException("pairing window closed")
+        var outcome = SasOutcome.FAILED
+        try {
+            val ch = StreamFrameChannel(inp, out)
+            val t = runBlocking { SasPairing.handshake(ch, staticKey, initiator = false) }
+            onHandshakeComplete()
+            socket.soTimeout = SasPairing.IO_TIMEOUT_MS.toInt()
+            val node = runBlocking {
+                SasResponder.serve(t, ch, attempt, hooks.window, localNode, hooks.name, hooks.lanHint(), hooks.tsHint(), policy::completePairing)
+            }
+            outcome = SasOutcome.PAIRED
+            policy.onPaired(node)
+        } finally {
+            // No-op when the responder already finished the attempt (paired / mismatch).
+            if (outcome != SasOutcome.PAIRED) runBlocking { hooks.window.finish(attempt, SasOutcome.FAILED) }
         }
     }
 
@@ -497,6 +539,28 @@ object TcpSyncPairing {
             connectSyncPeer(payload.lanHint, listOfNotNull(payload.tsHint)).use { socket ->
                 socket.soTimeout = SYNC_SOCKET_TIMEOUT_MS
                 asJavaSecurity { SyncInitiator.pair(SocketFrameChannel(socket), localNode, keyring, payload, myLanHint) }
+            }
+        }
+}
+
+/** [SyncFrameChannel] over the responder's already-wrapped socket streams. */
+private class StreamFrameChannel(private val inp: DataInputStream, private val out: DataOutputStream) : SyncFrameChannel {
+    override suspend fun writeFrame(data: ByteArray) = writeFrame(out, data)
+
+    override suspend fun readFrame(maxLen: Int): ByteArray = readFrame(inp, maxLen)
+}
+
+/**
+ * Initiator side of 6-digit pairing over TCP (Desk -> another Desk, and the selftests): dials [address]
+ * (a LAN / Tailscale literal), then [SasInitiator.pair]. [decide] shows the digits and returns Match.
+ */
+object TcpSasPairing {
+    suspend fun pair(localNode: String, keyring: SyncKeyring, address: String, myLanHint: String, decide: suspend (SasPrompt) -> Boolean): String =
+        withContext(Dispatchers.IO) {
+            val target = SyncAddresses.normalizeManual(address, SyncKeyring.DEFAULT_SYNC_PORT) ?: throw IllegalArgumentException("not a LAN or Tailscale address")
+            connectSyncPeer(target, emptyList()).use { socket ->
+                socket.soTimeout = SasPairing.IO_TIMEOUT_MS.toInt()
+                SasInitiator.pair(SocketFrameChannel(socket), localNode, keyring, target, myLanHint, decide)
             }
         }
 }

@@ -57,7 +57,7 @@ internal object DeskNav {
         Entry(VaultFlowTab.HEALTH.name, "System", "Checks, problems and repairs", VfIcons.System),
         Entry(VaultFlowTab.NIGHT.name, "Night", "Overnight prep, Morning Pack and backups", VfIcons.Moon),
         Entry(DESK_CONNECTORS_ID, "Connectors", "Google Takeout and other imports", VfIcons.Database),
-        Entry(DESK_SYNC_ID, "Sync", "Phone and laptop on your Wi-Fi", VfIcons.Link),
+        Entry(DESK_SYNC_ID, "Sync", "Phone and laptop, on Wi-Fi or Tailscale · end-to-end encrypted", VfIcons.Link),
         Entry(DESK_RULES_ID, "Rules", "When something happens, do something", VfIcons.Flag),
         Entry(DESK_SCRIPTS_ID, "Scripts", "Laptop scripts the assistant may ask to run", VfIcons.Command),
         Entry(DESK_MCP_ID, "Local MCP", "Let other apps on this laptop use VaultFlow", VfIcons.Command),

@@ -1,6 +1,7 @@
 package com.vaultflow.shared.sync
 
 import com.vaultflow.shared.store.VaultFlowRuntime
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -10,6 +11,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * [SyncFrameChannel] over LINK's dumb [BytePipe] (ARCHITECTURE §3/§9): the same 4-byte big-endian
@@ -88,6 +90,8 @@ class LocalBytePipe(private val server: BytePipeServer) : BytePipe, BytePipeProv
 
     override suspend fun close(handle: Int) = server.close(handle)
 
+    override suspend fun discover(timeoutMs: Int): List<String> = server.discover(timeoutMs)
+
     override suspend fun <T> withPipe(block: suspend (BytePipe) -> T): T = block(this)
 }
 
@@ -154,12 +158,36 @@ data class PhoneSyncPeer(
         get() = tailnetHint.isNullOrBlank() && SyncAddresses.parseHostPort(lanHint)?.first?.let(SyncAddresses::isTailnet) != true
 }
 
+/** A Desk found on the LAN by LINK's NSD browse (a hint: the 6 digits authenticate it). */
+data class FoundDesk(val node: String, val name: String, val address: String) {
+    companion object {
+        /** "n_abc Laptop-Name<TAB>192.168.1.5:47811" -> FoundDesk; null when malformed or not a LAN literal. */
+        fun parse(raw: String): FoundDesk? {
+            val instance = raw.substringBefore('\t', "").trim()
+            val addr = raw.substringAfter('\t', "").trim()
+            val hp = SyncAddresses.parseHostPort(addr) ?: return null
+            if (!SyncAddresses.isLanV4(hp.first) || instance.isEmpty()) return null
+            val node = instance.substringBefore(' ').removePrefix("vaultflow-")
+            val name = instance.substringAfter(' ', "").trim().ifEmpty { node }
+            return FoundDesk(node, name.take(SasInitiator.MAX_NAME), SyncAddresses.formatHostPort(hp.first, hp.second))
+        }
+    }
+}
+
 data class PhoneSyncUiState(
     val ready: Boolean = false,
     val nodeId: String = "",
     val peers: List<PhoneSyncPeer> = emptyList(),
     val lastSession: SyncSessionRecord? = null,
     val message: String? = null,
+    /** 6-digit pairing in progress (owner decision 2026-12-26). */
+    val pairing: Boolean = false,
+    /** The digits to compare, while waiting for Match / Don't match. Display only: never log. */
+    val sas: SasPrompt? = null,
+    val found: List<FoundDesk> = emptyList(),
+    val searched: Boolean = false,
+    /** True after a mismatch / failed security check: the UI shows [message] as a warning. */
+    val warning: Boolean = false,
 )
 
 /**
@@ -183,6 +211,7 @@ class PhoneSyncService(
     private var coordinator: SyncCoordinator? = null
     private var tickJob: Job? = null
     private val startLock = Mutex()
+    private var sasDecision: CompletableDeferred<Boolean>? = null
 
     suspend fun start() = startLock.withLock { startLocked() }
 
@@ -227,6 +256,78 @@ class PhoneSyncService(
         return result
     }
 
+    /** LINK's NSD browse for Desks with "Pair a phone" open; empty (old LINK / none found) = show the address field. */
+    suspend fun discoverDesks(timeoutMs: Int = DISCOVER_TIMEOUT_MS): List<FoundDesk> {
+        start()
+        val found = runCatching { pipes.withPipe { it.discover(timeoutMs) } }.getOrDefault(emptyList())
+            .mapNotNull(FoundDesk::parse).distinctBy { it.node }
+        _state.update { it.copy(found = found, searched = true) }
+        return found
+    }
+
+    /**
+     * 6-digit pairing with the Desk at [address] (LAN or Tailscale literal, port optional): Noise XX through
+     * LINK, commitment, then the digits appear in [PhoneSyncUiState.sas] until [confirmSas] (or 2 min = no).
+     * [onSasShown] gets the digit count only (debug harness). Success pins the Desk and syncs at once.
+     */
+    suspend fun pairWithAddress(address: String, onSasShown: (digitsLen: Int) -> Unit = {}): Result<String> {
+        start()
+        val ring = keyring ?: return Result.failure(IllegalStateException("sync not started"))
+        val target = SyncAddresses.normalizeManual(address, SyncKeyring.DEFAULT_SYNC_PORT)
+        if (target == null) {
+            _state.update { s -> s.copy(message = "Type the laptop address shown in Desk, Sync (for example 192.168.1.5)", warning = false) }
+            return Result.failure(IllegalArgumentException("not a LAN or Tailscale address"))
+        }
+        _state.update { it.copy(pairing = true, sas = null, message = "Connecting to the laptop…", warning = false) }
+        val result = runCatching {
+            pipes.withPipe { pipe ->
+                val (host, port) = checkNotNull(SyncAddresses.parseHostPort(target))
+                val h = pipe.open(PipeTarget(host, port, serviceName = ""), CONNECT_TIMEOUT_MS)
+                try {
+                    val ch = PipeFrameChannel(pipe, h, frameTimeoutMs = SasPairing.IO_TIMEOUT_MS, nowMs = clockNowMs)
+                    SasInitiator.pair(ch, nodeId, ring, target, myLanHint = "") { prompt ->
+                        val d = CompletableDeferred<Boolean>()
+                        sasDecision = d
+                        _state.update { it.copy(sas = prompt, message = null) }
+                        onSasShown(prompt.digits.count(Char::isDigit))
+                        val match = withTimeoutOrNull(SasPairing.DECISION_TIMEOUT_MS) { d.await() } ?: false
+                        sasDecision = null
+                        _state.update { it.copy(sas = null, message = if (match) "Waiting for the laptop…" else null) }
+                        match
+                    }
+                } finally {
+                    pipe.close(h)
+                }
+            }
+        }
+        sasDecision = null
+        _state.update {
+            it.copy(
+                pairing = false,
+                sas = null,
+                message = result.fold({ "Paired. Syncing now." }, ::pairFailureText),
+                warning = result.exceptionOrNull().let { e -> e is SasPairingException && e.code != SasPairingException.WINDOW_CLOSED },
+            )
+        }
+        refresh()
+        if (result.isSuccess) scope.launch { runCatching { syncNow("paired") } }
+        return result
+    }
+
+    /** The owner's Match (true) / Don't match (false) for the digits on screen. False when nothing is shown. */
+    fun confirmSas(match: Boolean): Boolean = sasDecision?.complete(match) ?: false
+
+    private fun pairFailureText(e: Throwable): String = if (e !is SasPairingException) {
+        "Could not reach the laptop: ${SyncCoordinator.safeError(e).substringBefore(':')}"
+    } else when (e.code) {
+        SasPairingException.REJECTED_HERE -> "Pairing stopped: you said the numbers don't match. Nothing was paired."
+        SasPairingException.REJECTED_BY_PEER -> "Pairing stopped: the laptop said the numbers don't match. Nothing was paired. If the numbers really differed, another device may be on this network."
+        SasPairingException.COMMIT_MISMATCH -> "Pairing stopped: the laptop's answer failed a security check. Nothing was paired."
+        SasPairingException.WINDOW_CLOSED -> "The laptop is not ready to pair: on the laptop open Sync and tap Pair a phone, then try again."
+        SasPairingException.ALREADY_PAIRED_OTHER_KEY -> "This laptop is already paired under another key: unpair it first."
+        else -> "Pairing failed (${e.code})."
+    }
+
     suspend fun syncNow(reason: String): SyncNowReport {
         start()
         return coordinator?.syncNow(reason) ?: SyncNowReport.disabled(reason)
@@ -256,12 +357,14 @@ class PhoneSyncService(
         for (p in keyring?.pairedPeers().orEmpty()) unpair(p.node)
     }
 
-    /** One content-free line (node ids, counts, error class only) for the phone harness. */
+    /** One content-free line (node ids, counts, cursors, error class only) for the phone harness. */
     fun statusLine(): String {
         val s = _state.value
         val last = s.lastSession
         val lastPart = last?.let { "last=${it.peer}:${if (it.ok) "ok" else "err"} sent=${it.sent} recv=${it.received} held=${it.heldByUs}" } ?: "last=none"
-        return "node=${s.nodeId} peers=${s.peers.size} [${s.peers.joinToString(",") { it.node }}] $lastPart"
+        val ring = keyring
+        val cursors = runCatching { ring?.pairedPeers().orEmpty().joinToString(",") { "${it.node}@${it.lastAckSeq}" } }.getOrDefault("")
+        return "node=${s.nodeId} peers=${s.peers.size} [${s.peers.joinToString(",") { it.node }}] acks=[$cursors] $lastPart"
     }
 
     fun refresh() {
@@ -274,5 +377,9 @@ class PhoneSyncService(
     fun shutdown() {
         tickJob?.cancel()
         runtime.attachSyncTrigger(null)
+    }
+
+    companion object {
+        const val DISCOVER_TIMEOUT_MS = 4_000
     }
 }

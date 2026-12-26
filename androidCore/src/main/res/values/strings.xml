@@ -17,4 +17,19 @@
     <string name="health_rationale">VaultFlow reads only daily totals from Health Connect: steps, sleep minutes, resting heart rate and exercise minutes. They stay on your devices (no internet permission), are kept for 30 days, and are used only to shape your day plan and Morning Pack. You can turn this off any time in VaultFlow Settings → Connectors or in Health Connect.</string>
     <string name="nudge_stop_suggesting">Stop suggesting this</string>
     <string name="model_install_result">AI model install: %1$s</string>
+    <!-- 6-digit pairing (owner decision 2026-12-26) -->
+    <string name="pair_sas_question">Do the numbers match the laptop?</string>
+    <string name="pair_sas_question_named">Do the numbers match %1$s?</string>
+    <string name="pair_match">Match</string>
+    <string name="pair_no_match">Don\'t match</string>
+    <string name="pair_address_hint">Laptop address, e.g. 192.168.1.5 or 100.101.102.103</string>
+    <string name="pair_with_address">Pair with this address</string>
+    <string name="pair_with_laptop">Pair with laptop</string>
+    <string name="pair_with_code">Pair with code</string>
+    <string name="pair_save_address">Save laptop address</string>
+    <string name="pair_other_ways">Other ways to pair</string>
+    <string name="pair_sync_now">Sync now</string>
+    <string name="pair_unpair_all">Unpair all</string>
+    <string name="pair_none_found">No laptop found. Type the address shown on the laptop under Sync → Pair a phone.</string>
+    <string name="pair_found_desk">%1$s  (%2$s)</string>
 </resources>

@@ -58,6 +58,13 @@ interface BytePipe {
 
     suspend fun close(handle: Int)
 
+    /**
+     * Desks announcing `_vaultflow._tcp` on the LAN (6-digit pairing, owner decision 2026-12-26), as raw
+     * "instanceName<TAB>ip:port" entries. Discovery is a hint only: identity comes from the 6 digits.
+     * Default: none (older LINK builds), so the phone shows an address field.
+     */
+    suspend fun discover(timeoutMs: Int): List<String> = emptyList()
+
     companion object {
         /** Binder transactions stay far below the 1 MB binder buffer. */
         const val MAX_CHUNK = 64 * 1024
@@ -87,4 +94,7 @@ interface BytePipeServer {
     fun receive(handle: Int, maxBytes: Int, timeoutMs: Int): Pair<Int, ByteArray?>
 
     fun close(handle: Int)
+
+    /** NSD browse for `_vaultflow._tcp`: "instanceName<TAB>ip:port" entries (LAN IPv4 only). Default none. */
+    fun discover(timeoutMs: Int): List<String> = emptyList()
 }

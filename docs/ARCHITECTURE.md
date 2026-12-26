@@ -413,6 +413,26 @@ Desk shows QR: {nodeId, X25519 static pubkey, one-time PSK (32B), lan_hint}
 Phone CORE scans → stores peer → Noise XXpsk3 handshake over LINK pipe → both pin keys
 ```
 
+**Owner decision (2026-12-26): Pairing: 6-digit numeric comparison with commitment; QR/code kept as fallback.**
+```
+Desk Sync → "Pair a phone": opens a pairing window on the running listener (5 min, single use, ≤ 3 attempts,
+  one at a time) and announces _vaultflow._tcp (mDNS, send-only, bound LAN interface only) while it is open
+Phone "Pair with laptop": LINK NSD browse (names) → pick one, or type the LAN / Tailscale address
+CORE → MAGIC frame "vf-sas-pair-v1" → Noise_XX_25519_ChaChaPoly_BLAKE2s (no PSK, prologue "vf-pair-sas-v1")
+  Desk → C = SHA-256("vf-pair-commit" || Nd)      Nd, Np = 16 random bytes each
+  Phone → Np ; Desk → Nd ; phone checks C (mismatch = abort)
+  both show SAS = first 20 bits of SHA-256("vf-pair-sas" || handshakeHash || Nd || Np) mod 1 000 000 ("482 913")
+  phone owner taps Match → CONFIRM{fresh random 32-byte session PSK} ; Desk owner taps Match → DONE ok
+  → both pin the peer static key + session PSK; every later session is Noise XXpsk3 with that PSK, unchanged
+"Don't match" on either side aborts both and closes the window with a warning; nothing is pinned.
+```
+The 6 digits are never a key or a PSK (20 bits can be brute-forced offline); they only authenticate one
+handshake, and the commitment stops a man in the middle from choosing his nonce after seeing the other one
+(success chance 10⁻⁶ per attempt, 3 attempts per window). Logs carry `digits_len=6` only. The QR / text code
+(one-time 32-byte PSK) stays under "Other ways to pair" for Desk ↔ Desk and older phones; existing pins stay
+valid. A newly paired device exchanges the FULL event log both ways on its first session (both cursors start
+at -1; `SasPairingTest` and the Desk `sync` selftest check it).
+
 ### Session
 ```
 LINK: NSD discover "_vaultflow._tcp" → TCP connect → bytes ⇄ AIDL ⇄ CORE

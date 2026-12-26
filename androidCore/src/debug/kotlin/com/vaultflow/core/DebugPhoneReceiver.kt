@@ -19,6 +19,8 @@ import kotlinx.coroutines.withTimeout
  * Logs ONLY node ids, counts, result kinds and error classes: never codes, PSKs, keys or notification text.
  *
  *   SYNC_PAIR --es code_b64 <Base64(Desk pairing JSON)>   VF_SYNC SYNC_PAIR=PASS|FAIL
+ *   SYNC_PAIR_SAS --es addr <ip:port>                     VF_SYNC SAS_SHOWN digits_len=6 (never the digits), then SYNC_PAIR_SAS=PASS|FAIL
+ *   SYNC_PAIR_CONFIRM [--ez match false]                  VF_SYNC SYNC_PAIR_CONFIRM=<delivered> (taps Match / Don't match)
  *   SYNC_NOW / SYNC_STATUS / SYNC_UNPAIR_ALL              VF_SYNC ...
  *   UPI_INJECT --es pkg <pkg> --es title <t> --es text <x>  VF_CONNECTOR UPI_INJECT result=<kind> (synthetic text only)
  *   CONNECTOR_STATUS                                       VF_CONNECTOR counters + ledger/signal counts
@@ -63,6 +65,19 @@ class DebugPhoneReceiver : BroadcastReceiver() {
                             val r = c.sync.pairWithCode(code)
                             Log.i(TAG_SYNC, if (r.isSuccess) "SYNC_PAIR=PASS peer=${r.getOrNull()}" else "SYNC_PAIR=FAIL reason=${r.exceptionOrNull()?.let { it::class.simpleName }}")
                         }
+                    }
+                    "SYNC_PAIR_SAS" -> {
+                        val addr = intent.getStringExtra("addr").orEmpty()
+                        // The pairing outlives this broadcast (it waits up to 2 min for SYNC_PAIR_CONFIRM): own scope.
+                        CoroutineScope(Dispatchers.IO).launch {
+                            val r = c.sync.pairWithAddress(addr) { n -> Log.i(TAG_SYNC, "SAS_SHOWN digits_len=$n") }
+                            Log.i(TAG_SYNC, if (r.isSuccess) "SYNC_PAIR_SAS=PASS peer=${r.getOrNull()}" else "SYNC_PAIR_SAS=FAIL reason=${r.exceptionOrNull()?.let { (it as? com.vaultflow.shared.sync.SasPairingException)?.code ?: it::class.simpleName }}")
+                        }
+                        Log.i(TAG_SYNC, "SYNC_PAIR_SAS=STARTED")
+                    }
+                    "SYNC_PAIR_CONFIRM" -> {
+                        val match = intent.getBooleanExtra("match", true)
+                        Log.i(TAG_SYNC, "SYNC_PAIR_CONFIRM=${c.sync.confirmSas(match)} match=$match")
                     }
                     "SYNC_NOW" -> {
                         val rep = c.sync.syncNow("debug")

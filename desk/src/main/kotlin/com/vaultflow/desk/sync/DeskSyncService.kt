@@ -10,6 +10,11 @@ import com.vaultflow.shared.sync.PairingOffer
 import com.vaultflow.shared.sync.PairingOfferBook
 import com.vaultflow.shared.sync.PairingQrPayload
 import com.vaultflow.shared.sync.PeerSyncState
+import com.vaultflow.shared.sync.SasPairingWindow
+import com.vaultflow.shared.sync.SasPrompt
+import com.vaultflow.shared.sync.SasResponderHooks
+import com.vaultflow.shared.sync.SasWindowState
+import com.vaultflow.shared.sync.TcpSasPairing
 import com.vaultflow.shared.sync.SyncAddresses
 import com.vaultflow.shared.sync.SyncBackoff
 import com.vaultflow.shared.sync.SyncCoordinator
@@ -57,6 +62,10 @@ internal data class DeskSyncUiState(
     val lastServed: SyncServedReport? = null,
     val held: List<HeldSyncEntry> = emptyList(),
     val message: String? = null,
+    /** The interface auto-picked when the owner chose none (bug fix 2026-12-26), else null. */
+    val autoLan: String? = null,
+    /** "Pair a phone" 6-digit window (owner decision 2026-12-26). */
+    val sas: SasWindowState = SasWindowState(),
 )
 
 /**
@@ -81,6 +90,12 @@ internal class DeskSyncService(
     offerTtlMs: Long = PairingOfferBook.DEFAULT_TTL_MS,
     /** Tailscale address to bind, or null. Default: [TailnetInterfaces.detect]; loopback mode: none unless injected. */
     tailnet: (() -> String?)? = null,
+    /** Answers Match on this Desk by itself. ONLY the `--selftest` sync phases set it; never a normal run. */
+    autoConfirmSas: Boolean = false,
+    /** Shown on the phone while pairing. */
+    private val deskName: String = defaultDeskName(),
+    /** mDNS `_vaultflow._tcp` announcements while the pairing window is open (null in loopback / tests). */
+    private val announcer: ((lanAddress: String, port: Int) -> AutoCloseable?)? = null,
 ) {
     private val tailnetAddress: () -> String? = tailnet ?: if (loopbackMode) ({ null }) else TailnetInterfaces::detect
     private val _state = MutableStateFlow(DeskSyncUiState(nodeId = nodeId, loopbackMode = loopbackMode))
@@ -88,6 +103,8 @@ internal class DeskSyncService(
 
     private val locks = SyncPeerLocks()
     private val offers = PairingOfferBook(clockNowMs, offerTtlMs)
+    private val sasWindow = SasPairingWindow(clockNowMs, autoConfirm = autoConfirmSas)
+    private var announcement: AutoCloseable? = null
     private val lifecycle = Mutex()
     private var keyring: SyncKeyring? = null
     private var coordinator: SyncCoordinator? = null
@@ -127,6 +144,12 @@ internal class DeskSyncService(
             resolver = WarningHeldSyncResolver(ready.database, ready.eventStore, clockNowMs)
         }
         scope.launch { coord.status.collect { refresh() } }
+        scope.launch {
+            sasWindow.state.collect { w ->
+                _state.update { it.copy(sas = w) }
+                if (!w.open) stopAnnouncing()
+            }
+        }
         applySettings(settingsStore.load(), persist = false)
         if (autoTick && !loopbackMode) tailnetWatch = scope.launch { watchTailnet() }
     }
@@ -183,13 +206,14 @@ internal class DeskSyncService(
                 return@withLock
             }
             val address = resolveBindAddress(s)
+            _state.update { it.copy(autoLan = if (s.bindAddress.isBlank() && !loopbackMode) address?.hostAddress else null) }
             val detectedTs = if (s.tailscale) resolveTailnetAddress() else null
             lastTailnetTried = detectedTs?.hostAddress?.substringBefore('%')
             _state.update { it.copy(tailnetDetected = detectedTs != null) }
             val tsAddress = detectedTs?.takeIf { it != address }
             if (address == null && tsAddress == null) {
                 runtime.attachSyncTrigger(null)
-                _state.update { it.copy(listening = null, tailnet = null, listenerStatus = "pick a LAN interface (\"${s.bindAddress}\" is not an up, site-local IPv4 address)") }
+                _state.update { it.copy(listening = null, tailnet = null, listenerStatus = if (s.bindAddress.isBlank()) "no Wi-Fi or Ethernet network found: connect to your home network" else "pick a LAN interface (\"${s.bindAddress}\" is not an up, site-local IPv4 address)") }
                 return@withLock
             }
             val ring = checkNotNull(keyring)
@@ -208,6 +232,7 @@ internal class DeskSyncService(
                             refresh()
                         }
                     },
+                    sas = SasResponderHooks(sasWindow, deskName, { _state.value.listening.orEmpty() }, { _state.value.tailnet }),
                 )
                 var lanHint: String? = null
                 var port = s.port
@@ -252,6 +277,41 @@ internal class DeskSyncService(
         val offer = offers.create(nodeId, ring.staticPublicHex(), hint, _state.value.tailnet)
         _state.update { it.copy(offer = offer, message = null) }
         return offer
+    }
+
+    /**
+     * "Pair a phone" (owner decision 2026-12-26): opens the 5-minute, 3-attempt 6-digit pairing window on the
+     * running listener, and announces `_vaultflow._tcp` on the LAN while it is open so the phone can find us.
+     */
+    suspend fun openPairWindow(): Boolean {
+        val hint = _state.value.listening ?: return false.also { message("Turn sync on (listener running) before pairing") }
+        sasWindow.open()
+        message(null)
+        stopAnnouncing()
+        val lan = _state.value.listening?.takeIf { _state.value.tailnet != it }
+        val hp = lan?.let(SyncAddresses::parseHostPort)
+        val announce = announcer
+        if (hp != null && announce != null) announcement = runCatching { announce(hp.first, hp.second) }.getOrNull()
+        return hint.isNotEmpty()
+    }
+
+    suspend fun closePairWindow() = sasWindow.close()
+
+    /** The owner's Match / Don't match on this Desk. */
+    suspend fun decideSas(match: Boolean) = sasWindow.decide(match)
+
+    /** Desk-initiated 6-digit pairing with another Desk at [address] (selftests; [decide] shows the digits). */
+    suspend fun pairWithAddress(address: String, decide: suspend (SasPrompt) -> Boolean): Result<String> {
+        val ring = keyring ?: return Result.failure(IllegalStateException("sync not started"))
+        val result = runCatching { TcpSasPairing.pair(nodeId, ring, address, _state.value.listening.orEmpty(), decide) }
+        message(result.fold({ "Paired with $it" }, { "Pairing failed: ${it.message ?: it::class.simpleName}" }))
+        refresh()
+        return result
+    }
+
+    private fun stopAnnouncing() {
+        runCatching { announcement?.close() }
+        announcement = null
     }
 
     suspend fun cancelPairingOffer() {
@@ -310,6 +370,7 @@ internal class DeskSyncService(
     }
 
     fun shutdown() {
+        stopAnnouncing()
         tickJob?.cancel()
         tailnetWatch?.cancel()
         stopListenerLocked()
@@ -340,13 +401,19 @@ internal class DeskSyncService(
 
     private fun resolveBindAddress(s: DeskSyncSettings): InetAddress? {
         if (loopbackMode) return InetAddress.getByName(LOOPBACK)
-        val chosen = interfaces().firstOrNull { it.address == s.bindAddress } ?: return null
+        val list = interfaces()
+        // Bug fix 2026-12-26: no (or a vanished) choice = the best real LAN adapter, never a Hyper-V / VPN one.
+        val chosen = list.firstOrNull { it.address == s.bindAddress } ?: LanInterfaces.best(list) ?: return null
         val addr = InetAddress.getByName(chosen.address)
         return addr.takeIf { !it.isAnyLocalAddress && !it.isLoopbackAddress && it.isSiteLocalAddress }
     }
 
     companion object {
         const val LOOPBACK = "127.0.0.1"
+
+        /** The laptop's name for the phone's "Do the numbers match?" screen (no DNS lookup). */
+        fun defaultDeskName(): String =
+            (System.getenv("COMPUTERNAME") ?: System.getenv("HOSTNAME"))?.trim()?.takeIf { it.isNotEmpty() }?.take(40) ?: "Desk"
         const val TAILNET_WATCH_MS = 60_000L
     }
 }

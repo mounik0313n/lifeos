@@ -166,6 +166,8 @@ fun main(args: Array<String>) {
         settingsStore = DeskSyncSettingsStore(profileDir),
         scope = appScope,
         clockNowMs = clock,
+        // 6-digit pairing: announce _vaultflow._tcp on the bound LAN interface while "Pair a phone" is open.
+        announcer = { ip, port -> com.vaultflow.desk.sync.MdnsAnnouncer.start(ip, port, nodeId, com.vaultflow.desk.sync.DeskSyncService.defaultDeskName()) },
     ).also { s -> Runtime.getRuntime().addShutdownHook(Thread { s.shutdown() }) }
     appScope.launch { sync.start() }
 

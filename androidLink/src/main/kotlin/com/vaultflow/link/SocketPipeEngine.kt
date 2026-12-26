@@ -20,6 +20,11 @@ fun interface LanResolver {
     fun resolve(serviceName: String, timeoutMs: Int): List<InetSocketAddress>
 }
 
+/** Lists every `_vaultflow._tcp` instance (name -> endpoints) seen within [timeoutMs] (Android: [NsdLanResolver]). */
+fun interface LanBrowser {
+    fun browse(timeoutMs: Int): List<Pair<String, InetSocketAddress>>
+}
+
 /**
  * LINK's dumb TCP byte pipe (ARCHITECTURE §3, §9). Opaque bytes only: never parsed, stored or logged
  * (this class has no logger at all). Targets must be IP literals (no DNS, no internet hosts): LAN IPv4
@@ -29,6 +34,7 @@ fun interface LanResolver {
  */
 class SocketPipeEngine(
     private val resolver: LanResolver? = null,
+    private val browser: LanBrowser? = null,
     private val maxStreams: Int = 4,
     private val idleTimeoutMs: Long = 120_000L,
     private val nsdTimeoutMs: Int = 3_000,
@@ -61,6 +67,16 @@ class SocketPipeEngine(
             connect = ::connect,
         )
         return socket?.let(::register) ?: PipeCodes.CONNECT_FAILED
+    }
+
+    /** "instance<TAB>ip:port" for LAN IPv4 endpoints only (6-digit pairing). Names are NSD data, never trusted. */
+    override fun discover(timeoutMs: Int): List<String> {
+        val b = browser ?: return emptyList()
+        return runCatching { b.browse(timeoutMs) }.getOrDefault(emptyList()).mapNotNull { (name, a) ->
+            val ip = (a.address as? Inet4Address)?.hostAddress ?: return@mapNotNull null
+            if (!SyncAddresses.isLanV4(ip) || a.port !in 1..65535) return@mapNotNull null
+            "${name.replace('\t', ' ').take(63)}\t$ip:${a.port}"
+        }.distinct()
     }
 
     override fun send(handle: Int, bytes: ByteArray): Int {

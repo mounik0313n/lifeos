@@ -29,6 +29,8 @@ internal class DeskSyncNode(
     tailnet: (() -> String?)? = null,
     /** Ask relay selftest: a phone-like relaying wiring or a Desk fake-planner wiring (default: no brain). */
     brain: com.vaultflow.shared.brain.BrainWiring? = null,
+    /** Selftests / tests only: this Desk answers Match on its own in 6-digit pairing. */
+    autoConfirmSas: Boolean = false,
 ) {
     val nodeId: String = DeskProfile.loadOrCreateNodeId(profileDir)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -56,6 +58,7 @@ internal class DeskSyncNode(
         backoff = backoff,
         offerTtlMs = offerTtlMs,
         tailnet = tailnet,
+        autoConfirmSas = autoConfirmSas,
     )
 
     suspend fun start(enable: Boolean = true, port: Int = 0) {

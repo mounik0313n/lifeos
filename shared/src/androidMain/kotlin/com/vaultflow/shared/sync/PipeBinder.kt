@@ -23,6 +23,11 @@ object PipeBinderContract {
     const val TX_RECEIVE = IBinder.FIRST_CALL_TRANSACTION + 2
     const val TX_CLOSE = IBinder.FIRST_CALL_TRANSACTION + 3
 
+    /** NSD browse for Desks (6-digit pairing, 2026-12-26). Old LINK builds refuse it: CORE shows an address field. */
+    const val TX_DISCOVER = IBinder.FIRST_CALL_TRANSACTION + 4
+    const val MAX_DISCOVERED = 8
+    const val MAX_DISCOVER_MS = 8_000
+
     const val CORE_PACKAGE = "com.vaultflow.core"
     const val LINK_PACKAGE = "com.vaultflow.link"
     const val PIPE_SERVICE_CLASS = "com.vaultflow.link.PipeService"
@@ -50,7 +55,7 @@ class PipeBinderStub(
             reply?.writeString(PipeBinderContract.DESCRIPTOR)
             return true
         }
-        if (code !in PipeBinderContract.TX_OPEN..PipeBinderContract.TX_CLOSE) return super.onTransact(code, data, reply, flags)
+        if (code !in PipeBinderContract.TX_OPEN..PipeBinderContract.TX_DISCOVER) return super.onTransact(code, data, reply, flags)
         data.enforceInterface(PipeBinderContract.DESCRIPTOR)
         val out = reply ?: return true
         if (!authorize(Binder.getCallingUid())) {
@@ -87,6 +92,11 @@ class PipeBinderStub(
             PipeBinderContract.TX_CLOSE -> {
                 server.close(data.readInt())
                 out.writeInt(PipeCodes.OK)
+            }
+            PipeBinderContract.TX_DISCOVER -> {
+                val timeout = data.readInt().coerceIn(500, PipeBinderContract.MAX_DISCOVER_MS)
+                out.writeInt(PipeCodes.OK)
+                out.writeStringList(server.discover(timeout).filter { it.length <= 128 }.take(PipeBinderContract.MAX_DISCOVERED))
             }
         }
         return true
@@ -135,6 +145,10 @@ class PipeBinderProxy(private val remote: IBinder) : BytePipe {
 
     override suspend fun close(handle: Int) {
         runCatching { call(PipeBinderContract.TX_CLOSE, { p -> p.writeInt(handle) }) { it.readInt() } }
+    }
+
+    override suspend fun discover(timeoutMs: Int): List<String> = call(PipeBinderContract.TX_DISCOVER, { p -> p.writeInt(timeoutMs) }) { r ->
+        if (r.readInt() != PipeCodes.OK) emptyList() else r.createStringArrayList().orEmpty().filterNotNull()
     }
 
     private suspend fun <T> call(code: Int, write: (Parcel) -> Unit, read: (Parcel) -> T): T = withContext(Dispatchers.IO) {

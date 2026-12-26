@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit
  * no longer answers (e.g. the laptop got a new DHCP address). Matches the NSD instance name against
  * the paired node id. Identity is NOT trusted from NSD: CORE still requires the pinned Noise key.
  */
-class NsdLanResolver(context: Context) : LanResolver {
+class NsdLanResolver(context: Context) : LanResolver, LanBrowser {
     private val nsd = context.getSystemService(NsdManager::class.java)
     private val executor = Executors.newSingleThreadExecutor()
 
@@ -39,6 +39,40 @@ class NsdLanResolver(context: Context) : LanResolver {
             emptyList()
         } finally {
             runCatching { manager.stopServiceDiscovery(listener) }
+        }
+    }
+
+    /** Every instance seen within [timeoutMs], each resolved (6-digit pairing: "which laptop?"). */
+    override fun browse(timeoutMs: Int): List<Pair<String, InetSocketAddress>> {
+        val manager = nsd ?: return emptyList()
+        val found = LinkedBlockingQueue<NsdServiceInfo>()
+        val listener = object : NsdManager.DiscoveryListener {
+            override fun onDiscoveryStarted(serviceType: String) = Unit
+            override fun onDiscoveryStopped(serviceType: String) = Unit
+            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) = Unit
+            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) = Unit
+            override fun onServiceLost(serviceInfo: NsdServiceInfo) = Unit
+            override fun onServiceFound(serviceInfo: NsdServiceInfo) {
+                found.offer(serviceInfo)
+            }
+        }
+        val infos = mutableListOf<NsdServiceInfo>()
+        try {
+            manager.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener)
+            val deadline = System.currentTimeMillis() + timeoutMs
+            while (infos.size < MAX_BROWSE) {
+                val left = deadline - System.currentTimeMillis()
+                if (left <= 0) break
+                val info = found.poll(left, TimeUnit.MILLISECONDS) ?: break
+                if (infos.none { it.serviceName == info.serviceName }) infos += info
+            }
+        } catch (_: RuntimeException) {
+            return emptyList()
+        } finally {
+            runCatching { manager.stopServiceDiscovery(listener) }
+        }
+        return infos.flatMap { info ->
+            runCatching { resolveOne(manager, info, RESOLVE_MS) }.getOrDefault(emptyList()).map { (info.serviceName ?: "") to it }
         }
     }
 
@@ -84,6 +118,8 @@ class NsdLanResolver(context: Context) : LanResolver {
 
     companion object {
         const val SERVICE_TYPE = "_vaultflow._tcp"
+        private const val MAX_BROWSE = 8
+        private const val RESOLVE_MS = 2_000
 
         /** NSD instance names may get a " (2)" suffix on collisions; match on the node-id prefix. */
         fun matches(instanceName: String?, nodeId: String): Boolean {

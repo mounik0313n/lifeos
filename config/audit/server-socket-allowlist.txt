@@ -5,3 +5,4 @@
 # Format: <repo-relative path> # <1-line justification>
 # (empty: DesktopTcpSyncServer uses ServerSocket(port, backlog, bindAddress) with an explicit address)
 desk/src/main/kotlin/com/vaultflow/desk/GuardianSelfTest.kt # H2 --selftest only: LoopbackFake HttpServer bound to explicit 127.0.0.1 on an ephemeral port, stand-in for llama-server/embedder /health; closed after the phase
+desk/src/main/kotlin/com/vaultflow/desk/sync/MdnsAnnouncer.kt # 6-digit pairing: send-only mDNS announcer, MulticastSocket bound to the explicit LAN interface address the sync listener uses (never wildcard), only while "Pair a phone" is open
