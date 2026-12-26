@@ -666,7 +666,7 @@ UI event ─▶ Intent ─▶ Reducer/UseCase ─▶ Command ─▶ EventStore �
 - **Owner decision (2026-12-26): logo and theme.** One original two-ring "together" mark, solid lime on near-black (Android adaptive icon + monochrome layer, Desk PNG/ICO, splash). One theme: electric lime `#C8F031` on near-black `#0B0B0C` (light: dark lime `#536E00` on `#F4F5F0`), text on lime is black, 20–24 dp cards, bold numbers; status colours muted and only when needed. `VfContrastTest` keeps WCAG AA.
 - **Owner decision (2026-12-26): no "AI" wording** in any UI string (EN/TE/HI); log tags and identifiers may keep it.
 - **Owner decision (2026-12-26): Money removed from the UI** of both apps (screen, Dashboard tile, export option, phone Life segment, Desk selftest phase). Ledger events, projector and the OTP-drop safety code stay so old events replay; nothing money-related is user-visible.
-- **Owner decision (2026-12-26): no sample data in production paths**; synthetic fixtures live only in tests and selftests. Screens fit 320–480 dp phones (font scale 1.3) and 1024–2560 px Desk windows; the Desk sidebar collapses to an icon rail under ~1100 px.
+- **Owner decision (2026-12-26): no sample data in production paths**, except the opt-in, one-tap-removable Settings → Data **starter pack** (ids `starter-*`, caps `STARTER`, never USER provenance; Patterns pause while it is live) and **Remove test data** (provenance first, then exact harness strings; tombstones in one undoable saga). Synthetic fixtures otherwise live only in tests and selftests. Screens fit 320–480 dp phones (font scale 1.3) and 1024–2560 px Desk windows; the Desk sidebar collapses to an icon rail under ~1100 px.
 
 ---
 

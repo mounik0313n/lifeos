@@ -52,6 +52,8 @@ class PatternsService(
     }
 
     fun report(nowMs: Long = clockNowMs()): PatternReport {
+        // Starter pack (2026-12-26): no statistics over made-up days; patterns pause while starter rows are live.
+        if (com.vaultflow.shared.datatools.DataToolsService.starterLive(database)) return PatternsEngine.analyze(emptyList())
         val key = IstTime.toLocalDateTime(nowMs).date.toString()
         cache?.takeIf { it.first == key }?.let { return it.second }
         return PatternsEngine.analyze(rows(nowMs)).also { cache = key to it }

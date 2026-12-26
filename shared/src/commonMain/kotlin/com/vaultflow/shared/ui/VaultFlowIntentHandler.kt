@@ -37,6 +37,7 @@ class VaultFlowIntentHandler(
         val state = runtime.uiState.value
         return when (intent) {
             is AskIntent -> askHandler.handle(intent)
+            is DataToolsIntent -> DataToolsIntents.handle(runtime, scope, intent) // Settings → Data (2026-12-26)
             is VaultFlowIntent.SelectTab -> {
                 runtime.updateUi { it.copy(selectedTab = intent.tab) }
                 if (intent.tab == VaultFlowTab.PLAN) scope.launch { runtime.ensureTodayPlanned() } else null

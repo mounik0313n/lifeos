@@ -148,6 +148,7 @@ data class VaultFlowUiState(
     val guide: com.vaultflow.shared.guide.GuideUiState = com.vaultflow.shared.guide.GuideUiState(), // GUIDE (docs/plans/guide-agentic.md)
     /** UI language code (`en` / `te` / `hi`) from the owner's profile (docs/plans/ui-language.md). */
     val language: String = "en",
+    val dataTools: DataToolsUiState = DataToolsUiState(), // Settings → Data (2026-12-26)
 )
 
 sealed interface VaultFlowIntent {

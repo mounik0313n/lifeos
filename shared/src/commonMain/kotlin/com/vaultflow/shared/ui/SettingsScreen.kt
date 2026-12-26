@@ -101,6 +101,7 @@ internal fun SettingsScreen(
             }
         }
         ConnectorsSection(state.connectors, onIntent, platform.connectorRows) // Connectors (hidden when the platform has none)
+        DataToolsSection(state.dataTools, onIntent) // Data: starter pack + remove test data (DataToolsSection.kt)
         if (platform.syncRows.isNotEmpty()) {
             SectionHeader("Sync", caption = "Phone and laptop, end-to-end encrypted, on your own network.")
             PlatformRowsCard(platform.syncRows)

@@ -896,6 +896,14 @@ class VaultFlowRuntime(
         }
     }
 
+    // Settings → Data (owner decision 2026-12-26): remove test data / starter pack; every write is EventStore events.
+    private var dataToolsRef: com.vaultflow.shared.datatools.DataToolsService? = null
+
+    suspend fun dataTools(): com.vaultflow.shared.datatools.DataToolsService {
+        val r = awaitReady()
+        return stateMutex.withLock { dataToolsRef ?: com.vaultflow.shared.datatools.DataToolsService(r.database, r.eventStore, clockNowMs).also { dataToolsRef = it } }
+    }
+
     suspend fun addGoal(title: String, area: String, metric: String, target: String, period: String): PlanEditResult =
         goalsEdit("Added goal") { it.createGoal(GoalSnapshot(title, area, metric, target, period)) }
 

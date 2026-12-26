@@ -435,7 +435,9 @@ class CoachEngine(
 
     /** (sleep_min, steps, resting_hr) of the Health Connect daily aggregate for [day], or null. */
     private fun healthFor(day: String, from: Long, to: Long, now: Long): Triple<Int?, Int?, Int?>? {
+        val hideStarter = com.vaultflow.shared.datatools.StarterGate.hidesStarterSignals(database) // removed starter pack
         val rows = work.selectSignalsBetween(SignalKinds.HEALTH_DAILY, from - DAY_MS, to + DAY_MS, now).executeAsList()
+            .filter { com.vaultflow.shared.datatools.StarterGate.visible(it.source, hideStarter) }
         val o = rows.mapNotNull { runCatching { EventCodec.json.parseToJsonElement(it.data_) as JsonObject }.getOrNull() }
             .lastOrNull { (it["day"] as? JsonPrimitive)?.content == day } ?: return null
         fun n(k: String) = (o[k] as? JsonPrimitive)?.longOrNull?.toInt()

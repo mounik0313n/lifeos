@@ -42,7 +42,7 @@ data class HealthTrend(
  * - output is numbers only; provenance is always [CAPS] (`SENSOR:android.health`), never USER,
  *   so nothing here can enter planner context or be promoted to facts.
  */
-class HealthDailyReader(database: VaultFlowDatabase) {
+class HealthDailyReader(private val database: VaultFlowDatabase) {
     private val work = database.workQueries
 
     fun day(day: LocalDate, nowMs: Long): HealthDay? = range(day, day, nowMs).firstOrNull()
@@ -53,7 +53,9 @@ class HealthDailyReader(database: VaultFlowDatabase) {
         val fromMs = dayStartMs(from)
         val toMs = dayStartMs(to.plus(DatePeriod(days = 32)))
         val wanted = generateSequence(from) { it.plus(DatePeriod(days = 1)) }.takeWhile { it <= to }.map { it.toString() }.toSet()
+        val hideStarter = com.vaultflow.shared.datatools.StarterGate.hidesStarterSignals(database) // removed starter pack
         return work.selectSignalsBetween(SignalKinds.HEALTH_DAILY, fromMs, toMs, nowMs).executeAsList()
+            .filter { com.vaultflow.shared.datatools.StarterGate.visible(it.source, hideStarter) }
             .mapNotNull { row ->
                 val d = runCatching { EventCodec.json.parseToJsonElement(row.data_) as JsonObject }.getOrNull() ?: return@mapNotNull null
                 val dayStr = (d["day"] as? JsonPrimitive)?.content ?: return@mapNotNull null

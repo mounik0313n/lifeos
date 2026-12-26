@@ -33,6 +33,8 @@ queries-package:com.vaultflow.link
 
 # Debug-only sync / connector / guardian / key harness receiver for scripts/phone-test.ps1 (android.permission.DUMP; never in release):
 exported-component:com.vaultflow.core.DebugPhoneReceiver
+# Debug-only Settings -> Data harness receiver (TEST_DATA_SCAN/REMOVE, STARTER_ADD/REMOVE; android.permission.DUMP; logs counts; never in release):
+exported-component:com.vaultflow.core.DebugDataReceiver
 # Glance home-screen widgets (Next action, Day ring, Agenda): APPWIDGET_UPDATE receivers required by the launcher; they render local state only and send no data out:
 exported-component:com.vaultflow.core.NextActionWidgetReceiver
 exported-component:com.vaultflow.core.DayRingWidgetReceiver

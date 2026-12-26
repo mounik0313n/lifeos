@@ -189,6 +189,8 @@ function Restore-And-Cleanup {
         } else {
             adb shell am broadcast -a com.vaultflow.core.debug.CANCEL_TEST_REMINDERS -p $Pkg | Out-Null
         }
+        # Settings -> Data: tombstone every item this harness typed (exact harness texts only; undoable in Settings -> Data).
+        adb shell am broadcast -a com.vaultflow.core.debug.TEST_DATA_REMOVE -p $Pkg | Out-Null
         Start-Sleep -Milliseconds 1000
         Broadcast-Debug "com.vaultflow.core.debug.CANCEL_NOTIFICATIONS"
     } catch {}
@@ -758,6 +760,10 @@ if (-not $SkipPhoneCompletion) {
     Add-Result "Sync: round trip phone <-> Desk" ($(if ($s3Ok) { "PASS" } elseif ($code) { "FAIL" } else { "MANUAL" })) ($(if ($s3) { ($s3 -replace '.*SYNC_NOW=', '') } else { "no SYNC_NOW line" }))
     Add-Result "Sync: phone item visible on Desk" "MANUAL" "capture 'SYNTHETIC sync check' on the phone, Sync now, confirm it appears in the Desk Inbox (and a Desk capture on the phone)"
 }
+
+# ===================== DATA (Settings -> Data hooks, counts only) =====================
+$d1 = Invoke-PhoneDebug "TEST_DATA_SCAN" "" "VF_DEBUG" "TESTDATA count="
+Add-Result "Data: test-data scan hook" ($(if ($d1 -match "TESTDATA count=\d+") { "PASS" } else { "FAIL" })) ($(if ($d1) { ($d1 -replace '.*TESTDATA ', '') } else { "no TESTDATA line" }))
 
 # ===================== CONNECTORS (calendar, Health Connect, usage stats) =====================
 # Synthetic data only. Grants what adb can grant, inserts ONE synthetic calendar event into a

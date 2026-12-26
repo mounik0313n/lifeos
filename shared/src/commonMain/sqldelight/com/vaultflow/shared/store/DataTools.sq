@@ -1,0 +1,22 @@
+-- Data tools (owner decision 2026-12-26): "Remove test data" and the removable "Starter pack".
+-- Read-only queries; every change they lead to is an EventStore event (no tables here).
+
+-- Events whose provenance carries one cap tag (pattern '%"STARTER"%'); undo events inherit the caps.
+selectEventsWithCapsLike:
+SELECT id, type, undo_of, saga_id, hlc FROM events WHERE caps LIKE ? ORDER BY hlc ASC, id ASC;
+
+countUndoOf:
+SELECT COUNT(*) FROM events WHERE undo_of = ?;
+
+-- Live starter rows (ids start with 'starter-'): habits, goals and tasks.
+countLiveStarter:
+SELECT
+  (SELECT COUNT(*) FROM habits WHERE deleted = 0 AND id LIKE 'starter-%') +
+  (SELECT COUNT(*) FROM goals WHERE deleted = 0 AND id LIKE 'starter-%') +
+  (SELECT COUNT(*) FROM items WHERE deleted = 0 AND kind != '' AND id LIKE 'starter-%');
+
+selectActivePlanBlocksForItems:
+SELECT * FROM plan_blocks WHERE deleted = 0 AND kind != '' AND item_id IN ? ORDER BY id ASC;
+
+selectActivePlanBlocksForStarter:
+SELECT * FROM plan_blocks WHERE deleted = 0 AND kind != '' AND item_id LIKE 'starter-%' ORDER BY id ASC;

@@ -57,7 +57,7 @@ internal object SyncSelfTest {
             val bNode = ready[0]
             // Full history (bug 3, 2026-12-26): both sides hold events from BEFORE pairing; a newly paired
             // device must exchange the whole log both ways, not only what is written after pairing.
-            repeat(HISTORY_A) { a.runtime.submitCapture("vf sync selftest history a $it") }
+            repeat(HISTORY_A) { a.runtime.submitCapture("vf sync selftest history a $it", source = "desk_selftest") }
             a.runtime.flushPending()
             send("SEED $HISTORY_B")
             val eB = expect("${P}SEEDED", 20_000)[0].toInt()
@@ -78,7 +78,7 @@ internal object SyncSelfTest {
 
             val title = "vf sync selftest a2b"
             t = System.nanoTime()
-            val itemId = a.runtime.submitCapture(title).itemId.value
+            val itemId = a.runtime.submitCapture(title, source = "desk_selftest").itemId.value
             a.runtime.flushPending()
             send("WAIT_TITLE 40000 $title")
             check(expect("${P}ITEM", 45_000)[0] == itemId) { "B has a different item" }
@@ -163,7 +163,7 @@ internal object SyncSelfTest {
                 when (parts[0]) {
                     "OFFER" -> println("${P}OFFER ${checkNotNull(b.sync.createPairingOffer()).code}")
                     "SEED" -> {
-                        repeat(parts[1].toInt()) { b.runtime.submitCapture("vf sync selftest history b $it") }
+                        repeat(parts[1].toInt()) { b.runtime.submitCapture("vf sync selftest history b $it", source = "desk_selftest") }
                         b.runtime.flushPending()
                         println("${P}SEEDED ${events(b)}")
                     }

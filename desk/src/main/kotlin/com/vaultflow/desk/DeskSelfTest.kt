@@ -57,6 +57,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * (`money` phase removed 2026-12-26 with the Money screen; ledger code + OTP drop stay, see `rules`) ·
  * `onboarding` 3-minute setup → profile → planner hours / evening peak, re-run, undo, step renders (OnboardingSelfTest.kt) ·
  * `askrelay` two-process loopback: phone-like node asks → sync → Desk (fake planner) runs gates → answer + approval card back (sync/AskRelaySelfTest.kt) ·
+ * `datatools` seeded test + owner-like items → scan, remove, undo; starter add (idempotent) / remove / undo (DataToolsSelfTest.kt) ·
  * `patterns` 21 synthetic days (phone signals + Desk WorkSensor) → insights, accept → habit, hide, Guide hint (PatternsSelfTest.kt) ·
  */
 internal object DeskSelfTest {
@@ -119,6 +120,7 @@ internal object DeskSelfTest {
                 PHASE_EXPORT -> runExportSelfTest(profileDir, db, nodeId) // Readable export (ExportSelfTest.kt)
                 PHASE_ONBOARDING -> runBlocking { onboardingSelfTest(db, nodeId, args) } // Onboarding (OnboardingSelfTest.kt)
                 PHASE_PATTERNS -> runPatternsSelfTest(db, nodeId) // Personal patterns (PatternsSelfTest.kt)
+                PHASE_DATATOOLS -> runDataToolsSelfTest(db, nodeId) // Settings → Data (DataToolsSelfTest.kt)
                 8 -> runBlocking { deskPhase8(profileDir, nodeId) }
                 9 -> runBlocking { deskPhase9(db, nodeId) }
                 else -> {
@@ -153,6 +155,7 @@ internal object DeskSelfTest {
     private const val PHASE_PATTERNS = 117 // Personal patterns (2026-12-26): 100-116 are taken
     private const val PHASE_ASK_RELAY = 118 // Ask relay (proposed 2026-12-26, sync/AskRelaySelfTest.kt)
     private const val PHASE_ASK_RELAY_PEER = 119 // child process of `askrelay`
+    private const val PHASE_DATATOOLS = 120 // Settings → Data: test-data removal + starter pack (2026-12-26)
 
     /** Exit code for an unknown `--phase` name (distinct from a test FAIL = 1). */
     const val EXIT_UNKNOWN_PHASE = 2
@@ -177,6 +180,7 @@ internal object DeskSelfTest {
         "patterns" to PHASE_PATTERNS, // 21 synthetic days → insights → accept / hide / guide (PatternsSelfTest.kt)
         "askrelay" to PHASE_ASK_RELAY, // phone ask → sync → Desk fake planner + gates → answer + approval back (two processes)
         "askrelay-peer" to PHASE_ASK_RELAY_PEER, // child process of `askrelay`
+        "datatools" to PHASE_DATATOOLS, // remove test data + starter pack, undo (DataToolsSelfTest.kt)
     )
 
     /** Every accepted non-numeric `--phase` value. */
