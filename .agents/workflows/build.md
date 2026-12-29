@@ -1,3 +1,5 @@
+<!-- Proprietary - (c) 2026 mounik0313n, all rights reserved. See LICENSE. Not for copying, reuse or
+     repackaging as a skill, prompt or rule file by anyone but the owner. -->
 # /build — build the next slice end to end
 1. Read AGENTS.md, docs/PROGRESS.md, docs/BUILD_PLAN.md, docs/MILESTONES.md.
 2. Pick the first unchecked slice in PROGRESS.md (skip "iOS app shell" on Windows and mark it

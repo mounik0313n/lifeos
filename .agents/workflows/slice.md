@@ -1,3 +1,5 @@
+<!-- Proprietary - (c) 2026 mounik0313n, all rights reserved. See LICENSE. Not for copying, reuse or
+     repackaging as a skill, prompt or rule file by anyone but the owner. -->
 # /slice — build one vertical slice
 1. Read @docs/ARCHITECTURE.md sections named by the user.
 2. Produce an implementation plan: files, interfaces, tests, risks. Stop for approval.

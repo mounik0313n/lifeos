@@ -359,3 +359,9 @@ Personal project in active development (debug builds only; hardening phases H1â€
 
 No analytics, crash reporting or telemetry SDKs. The phone app cannot reach the internet. Notification and
 OCR text never reach the planner. Sensitive titles from private apps are hashed. Backups are encrypted.
+
+## Licence
+
+Proprietary - all rights reserved. This repository is **not open source**: you may view it on GitHub, but you
+may not copy, modify, redistribute, repackage (including as an AI agent skill or prompt) or use it to train AI
+models without the owner's written permission. See [LICENSE](LICENSE).
