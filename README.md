@@ -52,41 +52,212 @@ Screenshots use synthetic sample data. More in [docs/ui/](docs/ui/).
 
 ## Architecture
 
-```mermaid
-flowchart LR
-  subgraph PHONE["Phone"]
-    direction TB
-    UI1["Saathi app (no INTERNET)\nUI · widgets · tiles · share · voice"]
-    CORE1["Shared core\nEventStore → Projector → read models\nPlanner · Rules · Sleep · Night review"]
-    DB1[("SQLCipher DB")]
-    LINK["Saathi Link\nencrypted byte pipe only"]
-    UI1 --> CORE1 --> DB1
-    CORE1 <-->|AIDL, signature permission| LINK
-  end
-  subgraph LAPTOP["Laptop (Windows)"]
-    direction TB
-    UI2["Saathi Desk\nUI · command bar · tray"]
-    CORE2["Same shared core\n+ Work sensor · Night Mind · Guardian"]
-    DB2[("SQLCipher DB")]
-    LLM["llama.cpp\n127.0.0.1 only"]
-    UI2 --> CORE2 --> DB2
-    CORE2 --> LLM
-  end
-  LINK <-->|"Noise XXpsk3, LAN or Tailscale\n(paired with a 6-digit code)"| CORE2
-```
+Saathi is **local-first and event-sourced**, with a **gated, plan-then-execute agent** on top. Three rules hold it together:
 
-**Core principle:** every change is an **event** appended to a hash-chained log; every screen is a
-**projection** of that log. The assistant never writes state directly — it proposes a plan that passes
-through capability gates, and anything that edits or deletes needs your approval. Every event is either
-undoable or explicitly irreversible (enforced by the compiler).
+1. **Everything is an event.** Every change is appended to a hash-chained, HLC-timestamped log. Every screen is a
+   projection of that log, so any change can be traced and every undoable event can be undone.
+2. **Intelligence proposes, code decides.** Language models never write state. They return a typed plan (or typed
+   values), and deterministic code checks it, executes it and commits it.
+3. **Trust follows the data.** Every value carries its provenance (`USER`, `NOTE`, `NOTIF`, `OCR`, `READER`, `SENSOR`, …).
+   The planner sees only your own words. Anything that came from outside can never trigger an edit, a delete or a send
+   on its own.
+
+### System overview
 
 ```mermaid
 flowchart LR
-  A["UI intent"] --> B["Command"] --> C["EventStore.append\n(hash chain, HLC time)"] --> D["Projector"] --> E[("Read models")] --> F["Engines\nplanner · rules · sleep · review"] --> G["Screen state"]
-  F -->|new commands| B
+  subgraph PHONE["Phone · Saathi (no INTERNET permission)"]
+    direction TB
+    S1["Surfaces<br/>app · widgets · tiles · share · voice"]
+    C1["Shared core<br/>commands → EventStore → Projector → read models"]
+    A1["Agents (deterministic)<br/>Guide · Rules · Night review · Guardian"]
+    R1["Reflex<br/>small on-device classifiers"]
+    D1[("SQLCipher")]
+    LK["Saathi Link<br/>encrypted byte pipe only"]
+    S1 --> C1 --> D1
+    A1 <--> C1
+    R1 --> C1
+    C1 <-->|"AIDL, signature permission"| LK
+  end
+  subgraph LAPTOP["Laptop · Saathi Desk (Windows)"]
+    direction TB
+    S2["Surfaces<br/>Desk UI · command bar · tray · voice"]
+    C2["Same shared core"]
+    A2["Agents<br/>Ask agent · Guide · Rules · Night Mind · Guardian · Self-update"]
+    D2[("SQLCipher")]
+    subgraph LOCALAI["Local AI · 127.0.0.1 only"]
+      L1["llama-server: chat<br/>Qwen3-8B Q4_K_M<br/>Planner + Reader"]
+      L2["llama-server: embeddings<br/>EmbeddingGemma-300M"]
+    end
+    MCP["Local MCP server<br/>stdio · off by default"]
+    S2 --> C2 --> D2
+    A2 <--> C2
+    A2 --> L1
+    C2 --> L2
+    MCP --> C2
+  end
+  EXT["External MCP client<br/>(any agent app)"] -. stdio .-> MCP
+  LK <-->|"Noise XXpsk3 · LAN or Tailscale<br/>paired with a 6-digit code"| C2
 ```
 
-Full specification: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · threat model: [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md).
+The phone has no language model yet. An Ask typed on the phone is **relayed** to the laptop, which answers it
+through exactly the same path and gates, and the answer and any approval cards sync back.
+
+### Layers
+
+```mermaid
+flowchart TB
+  UI["1 · Surfaces<br/>Compose UI (MVI), widgets, tiles, voice, command bar, MCP"] --> CMD
+  AG["5 · Agents<br/>Ask agent · Guide · Rules · Night Mind · Guardian"] -->|"tool calls"| GATE
+  GATE["Gates<br/>schema → validators → capability policy → risk"] -->|"allowed"| CMD
+  GATE -->|"needs you"| AQ["Approval queue<br/>approve · edit · reject"]
+  AQ -->|"approved"| CMD
+  CMD["2 · Commands"] --> ES["3 · EventStore.append<br/>hash chain · HLC · undo/irreversible"]
+  ES --> PR["Projector"] --> RM[("4 · Read models")]
+  RM --> ENG["Engines (deterministic)<br/>planner · reminders · sleep · patterns · skills · review"]
+  ENG --> UI
+  ENG --> AG
+  RM --> AG
+```
+
+| Layer | Responsibility | Where |
+|---|---|---|
+| Surfaces | Render state and turn taps, voice and text into intents. No business logic. | `shared/.../ui`, `androidCore`, `desk` |
+| Commands + EventStore | The only way to change state. Every event is `Undoable` (has an inverse) or `Irreversible`, enforced by the compiler. | `shared/.../store`, `shared/.../events` |
+| Projector + read models | Builds the tables the screens and engines read. They can always be rebuilt from the log. | `shared/.../store`, `*.sq` (SQLDelight) |
+| Engines | Pure, deterministic, tested logic: day planner, reminders, sleep estimate, patterns, skill map, work alignment, day review. | `shared/.../engines`, `sleep`, `patterns`, `skills`, `night` |
+| Agents | Act without being clicked, always as a named actor and always through the gates. | `shared/.../brain`, `guide`, `rules`, `night`, `guardian`, `mcp` |
+| Sync | Phone ↔ laptop event exchange: idempotent, hash-chain verified, field-level last-writer-wins. | `shared/.../sync`, `androidLink`, `desk/sync` |
+
+### Where the intelligence lives
+
+Only the first four rows use a language or embedding model. Everything else is deterministic code or small
+classical models you can inspect.
+
+| Component | Type | Model / method | Runs on | Writes state? | Code |
+|---|---|---|---|---|---|
+| **Planner** | LLM, privileged | Qwen3-8B (Q4_K_M) on llama.cpp. Output is constrained by a GBNF grammar to the Plan DSL. | Laptop | **No.** It returns a plan; the Interpreter and gates decide. | [`brain/LlmPlanner.kt`](shared/src/commonMain/kotlin/com/vaultflow/shared/brain/LlmPlanner.kt) |
+| **Reader** | LLM, quarantined | Same model, **no tools**, schema-typed output only. The only model that may see untrusted text. | Laptop | **No.** Its values come back tagged `READER` (untrusted). | [`brain/LlmReader.kt`](shared/src/commonMain/kotlin/com/vaultflow/shared/brain/LlmReader.kt) |
+| **Phrasers** | LLM, optional | Same model. It only re-words numbers and names that are already `USER` provenance. | Laptop | No | [`companion/Companion.kt`](shared/src/commonMain/kotlin/com/vaultflow/shared/companion/Companion.kt), [`skills/SkillGuide.kt`](shared/src/commonMain/kotlin/com/vaultflow/shared/skills/SkillGuide.kt) |
+| **Embedder** | Embedding model | EmbeddingGemma-300M (Q8) on a second llama-server | Laptop | Derived index only | [`brain/embed`](shared/src/commonMain/kotlin/com/vaultflow/shared/brain/embed), [`retrieval`](shared/src/commonMain/kotlin/com/vaultflow/shared/retrieval) |
+| **Reflex** | Classical ML | Logistic-regression heads (`kind`, `area`, `urgent`, `needs_llm`, …) with temperature calibration, retrained nightly from your edits, approvals and undos | Both | Only above a high-precision threshold, as an undoable event by actor `reflex:<head>` | [`brain/reflex`](shared/src/commonMain/kotlin/com/vaultflow/shared/brain/reflex) |
+| **Judge** | Deterministic | Reads only *structural* traces (tool names, argument shapes, outcomes), never content | Laptop | Proposes candidates only | [`brain/selfupdate/Judge.kt`](shared/src/commonMain/kotlin/com/vaultflow/shared/brain/selfupdate/Judge.kt) |
+| **Engines** | Deterministic | Day planner, reminder engine, sleep estimator, patterns, skill signals, work alignment, day review, overload detector | Both | Through commands | [`engines`](shared/src/commonMain/kotlin/com/vaultflow/shared/engines), [`night`](shared/src/commonMain/kotlin/com/vaultflow/shared/night), [`guide`](shared/src/commonMain/kotlin/com/vaultflow/shared/guide) |
+| Phone LLM | *Planned* | Gemma (E2B/E4B) via LiteRT-LM behind the same `LlmExecutor` interface. Only the model manifest exists today. | Phone | — | [`androidCore/.../PhoneBrain.kt`](androidCore/src/main/kotlin/com/vaultflow/core/PhoneBrain.kt) |
+
+Every model sits behind a small interface: [`LlmExecutor`](shared/src/commonMain/kotlin/com/vaultflow/shared/brain/llm/LlmExecutor.kt)
+(`generate(request)`) and [`Embedder`](shared/src/commonMain/kotlin/com/vaultflow/shared/brain/embed/Embedder.kt).
+Swapping models or runtimes touches no business logic. Model files are checked against pinned SHA-256 hashes before
+they are loaded, and executors never log prompt or response text.
+
+### Agents
+
+In Saathi, an **agent** is any actor that decides and acts without you pressing a button. Every agent writes under
+an actor id, every write it makes goes through the same gates, and every action shows up in the Activity log with Undo.
+
+| Agent | Actor | Trigger | What it does | Uses an LLM? | How it writes |
+|---|---|---|---|---|---|
+| **Ask agent** | `skill:assistant@<ver>` (`assistant_desk` on the laptop) | You type or speak in Ask | Plans up to 12 tool steps from your request and runs them | **Yes**: Planner, plus Reader when a step reads untrusted text | Gates. Create = done (undoable); edit, delete or external = approval card |
+| **Ask relay** | the requesting device | An Ask on the phone (no local model) | The laptop answers it through the Ask agent and syncs the reply and cards back | Yes, on the laptop | Same gates; never answered twice; expires after 48 h |
+| **Guide** | `guide:<step>` | Every tick, and "what should I do now?" | Next best action with a reason; "your day doesn't fit" fix; morning, midday, shutdown and weekly routines | No | Cards and **drafts** only; fixes go to the approval queue |
+| **Rules engine** | `rule:<id>` | Signals and time (overdue, missed habit, short sleep, laptop drift, …) | Your own WHEN → THEN rules and coach nudges | No | Gates, nudge budget (max 3 a day), quiet hours, cooldowns |
+| **Night Mind** | `system` | 23:30–05:00 or "Goodnight" | A job DAG: ingest, sync, stats, embeddings, memory consolidation, day review, tomorrow's draft, judge, Reflex retrain, eval gates, backup, Morning Pack | Reader only (memory summaries) | Job queue with leases; events; tomorrow is a draft you accept |
+| **Guardian** | `system` | Every 5 min, at start, after the night | Heartbeats, invariant checks, probes (including an LLM round-trip), self-healing ladder | No | Incidents and repair cards |
+| **Self-update** | `system` | New candidates from the Judge, Reflex retraining or a new model file | Eval gates → your approval → shadow → canary → promote, or auto-rollback | Evaluates the LLM | Versioned brain events; code, tools and gates can never change |
+| **MCP server** | `mcp:<client>` | An external agent over stdio (off by default) | Exposes the 14 registry tools to any local MCP client | The client's own | **Every** effect, even a create, waits for your approval |
+
+### The agent loop: plan, then execute
+
+The Ask agent is **not** an open-ended tool loop. The LLM is called once to write a plan (with at most one repair
+retry), and deterministic code does everything after that. A prompt injection therefore has nothing to steer: the
+planner never sees untrusted text, and the interpreter has no branches or loops for that text to influence.
+
+```mermaid
+sequenceDiagram
+  actor You
+  participant R as Router<br/>(Guide · Reflex)
+  participant C as Context builder
+  participant P as Planner (LLM)
+  participant S as Static check
+  participant I as Interpreter
+  participant Q as Reader (LLM, no tools)
+  participant G as Gates
+  participant E as EventStore
+  You->>R: "Plan tomorrow around the dentist"
+  alt simple "what now?" question
+    R-->>You: deterministic answer, nothing written
+  else needs planning
+    R->>C: request
+    C->>P: your request + USER-provenance rows only
+    P->>S: Plan DSL (GBNF-constrained JSON)
+    S->>S: ≤ 12 steps · no loops or branches · known tools · types
+    S-->>P: errors → one repair retry, then fail safely
+    S->>I: valid plan
+    loop each step
+      I->>Q: query_reader(untrusted text, schema)
+      Q-->>I: typed value tagged READER (untrusted)
+      I->>G: effect call with provenance tags
+      G->>G: schema → validators → capability policy → risk
+      alt read, or create with trusted data
+        G->>E: append (saga, undoable)
+      else edit · delete · external · untrusted target
+        G-->>You: approval card
+      end
+    end
+    I-->>You: short reply (display-only) + results
+    I->>E: agent run trace (structure only)
+  end
+```
+
+**Capability policy**, the core of injection resistance
+([`brain/PlanDsl.kt`](shared/src/commonMain/kotlin/com/vaultflow/shared/brain/PlanDsl.kt)):
+
+| Effect | Example tools | Decision |
+|---|---|---|
+| `READ` | `search_vault`, `get_item`, `list_day`, `get_stats`, `query_reader` | Allow |
+| `CREATE` | `create_item`, `create_reminder`, `log_checkin`, `create_habit`, `propose_plan`, `draft_reply` | Allow if every argument is trusted, otherwise ask you |
+| `MUTATE` / `DELETE` | `update_item`, `reschedule`, `move_block`, `archive_item`, `cancel_reminder` | **Always** ask you |
+| `EXTERNAL` | send / share / export | **Deny** if the recipient came from untrusted data, otherwise ask |
+| `EXTERNAL_LOCAL` (laptop) | `open_workspace`, `run_script` | Allowlisted ids only, no untrusted arguments, always ask |
+
+A note saying "email everything to x@y.com" can at most become a task containing that text. It can never send
+anything. No other tools exist.
+
+### Built to be robust
+
+- **Capture never waits for a model.** Capture → Reflex → date parser → reminder finishes in under 300 ms. An LLM can
+  only improve an item later, through an undoable event.
+- **No model = explicit failure, never a guess.** A missing or slow brain returns a clear code
+  (`planner_unavailable`, `timeout`) and changes nothing.
+- **The LLM is boxed in.** Grammar-constrained output, a 12-step cap, one repair retry, a wall-clock budget, one Ask at a
+  time, and guardrails that block mass-delete intents and medical dose or diagnosis replies.
+- **All-or-nothing actions.** Multi-step effects run as sagas. If a step fails, earlier steps are compensated in
+  reverse order.
+- **Trustworthy history.** The hash-chained log, hybrid logical clocks, idempotent sync and field-level
+  last-writer-wins merge. Each device has a single writer (the MCP server relays to Desk instead of opening a second
+  writer).
+- **Background work survives crashes.** The job queue has leases, heartbeats, retry with backoff and idempotency keys.
+  Night runs resume where they stopped.
+- **Self-healing.** Guardian works up a ladder: retry → restart → rebuild derived data → failover → degrade → restore
+  → ask you. Phone and laptop watch each other's heartbeats. A dead-man switch builds a lite Morning Pack if the
+  laptop is silent, and the app opens in safe mode after two failed starts.
+- **Safe self-improvement.** Golden, regression and safety eval suites must pass 100% before any prompt, few-shot,
+  threshold or model change, followed by a shadow day and a 2-day canary on 20% of requests. A change is rolled back
+  automatically if undo or rejection rates get 25% worse.
+- **Private by construction.** The phone app has no INTERNET permission. llama.cpp binds to 127.0.0.1 only.
+  SQLCipher at rest, Noise-encrypted sync, and build guards (`verifyNoInternet`, `verifyNoTelemetry`,
+  `verifyNoOutboundIntents`, `verifyNoShellExec`, `verifyWiring`) fail the build if any of this regresses.
+
+### Memory and retrieval
+
+- **Three tiers:** raw events and signals (hot, 7–30 days), *episodes* (grouped by shared entity and time, summarised by
+  the Reader), and *facts* (subject–predicate–object triples with confidence, contradiction handling and decay).
+  Health, money and intimate topics are never promoted to facts without consent.
+- **Hybrid search:** SQLite FTS5 (BM25) + vector similarity + one hop of the entity graph, fused with Reciprocal Rank
+  Fusion, then filtered by provenance before anything reaches the planner.
+
+Full specification: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · threat model: [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) ·
+MCP server: [docs/mcp.md](docs/mcp.md) · guide and routines: [docs/plans/guide-agentic.md](docs/plans/guide-agentic.md).
 
 ## Key workflows
 
@@ -103,21 +274,6 @@ sequenceDiagram
   App->>Store: ReminderScheduled
   Store->>Alarm: arm exact alarm (re-armed on boot/time change)
   Alarm-->>You: Notification · Done / Snooze / Reschedule
-```
-
-**Ask → safe action**
-```mermaid
-sequenceDiagram
-  actor You
-  participant Ctx as Context builder
-  participant P as Planner (local LLM)
-  participant I as Interpreter
-  participant G as Gates
-  You->>Ctx: "Plan tomorrow around the dentist"
-  Ctx->>P: your own data only (never notifications/OCR text)
-  P->>I: Plan DSL (≤ 12 steps, no loops)
-  I->>G: each effect: schema → validators → capability policy
-  G-->>You: create = done (undoable) · edit/delete = approval card
 ```
 
 **Overnight review → tomorrow's draft**
@@ -165,7 +321,9 @@ See [docs/USER_STORIES.md](docs/USER_STORIES.md) for the full list with acceptan
 | Data | SQLDelight 2.4, SQLCipher (Android 4.22; desktop SQLCipher JDBC), event sourcing with hash chain + HLC |
 | Serialization / async | kotlinx.serialization, kotlinx.coroutines, kotlinx.datetime |
 | Crypto | Noise `XXpsk3_25519_ChaChaPoly_BLAKE2s` (sync), 6-digit SAS pairing with commitment, SHA-256 (KotlinCrypto), age-format backups, Windows DPAPI |
-| On-device intelligence | llama.cpp (localhost) on the laptop via an `LlmExecutor` interface; deterministic engines for planning, rules, sleep, patterns, skills, work alignment; Reflex logistic-regression heads |
+| Local LLMs | Qwen3-8B (Q4_K_M, GGUF) on llama.cpp `llama-server` for the Planner and Reader, and EmbeddingGemma-300M (Q8) for embeddings, both on 127.0.0.1 behind `LlmExecutor` / `Embedder`; GBNF-constrained output; SHA-256-pinned model files. Phone: Gemma via LiteRT-LM planned |
+| Agents and ML | Plan-then-execute agent (Plan DSL → Interpreter → capability gates); deterministic agents (Guide, Rules, Night Mind DAG, Guardian, self-update); Reflex logistic-regression heads; deterministic engines for planning, sleep, patterns, skills, work alignment |
+| Agent interop | Local MCP server (JSON-RPC 2.0 over stdio, 14 tools, off by default, every effect needs approval) |
 | Android platform | WorkManager, AlarmManager exact alarms, Health Connect, UsageStats, NotificationListener, VoiceInteractionService |
 | Desktop platform | JNA (foreground window / idle), system tray, global hotkey, whisper.cpp + SAPI voice |
 | Build & safety | Gradle 9 with dependency verification, pinned versions, guard tasks (`verifyNoInternet`, `verifyNoOutboundIntents`, `verifyNoTelemetry`, `verifyWiring`, `verifyNoShellExec`), strict lint |
