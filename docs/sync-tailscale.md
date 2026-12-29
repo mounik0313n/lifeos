@@ -1,6 +1,6 @@
 # Sync when apart: Tailscale setup (owner, about 10 minutes)
 
-Owner decision 2026-12-26: phone and laptop also sync over your own Tailscale tailnet. The data stays end-to-end encrypted by VaultFlow (Noise); Tailscale only carries the encrypted bytes. VaultFlow CORE still has no internet permission; LINK carries the bytes.
+Your phone and laptop can also sync over your own Tailscale network. Your data stays end-to-end encrypted; Tailscale only carries encrypted bytes. The main Saathi phone app still has no internet permission.
 
 1. Laptop: install Tailscale for Windows from tailscale.com and sign in.
 2. Phone: install Tailscale from the Play Store and sign in with the SAME account. Leave the VPN on.

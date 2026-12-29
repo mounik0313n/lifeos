@@ -68,3 +68,30 @@ signing.properties
 .env
 # per-lane agent commit messages (never commit)
 COMMIT_MSG.txt
+
+# Private until lifeos is made private (after the evaluation, 20 Jan 2027). Kept on disk, never pushed.
+# Backup: C:\Dev\lifeos-private-backup\. Remove this block once the repo is private.
+/AGENTS.md
+/.agents/
+/CHANGELOG.md
+/docs/ARCHITECTURE.md
+/docs/AUDIT_REPORT.md
+/docs/BUILD_PLAN.md
+/docs/FLOWS.md
+/docs/HANDOFF.md
+/docs/MILESTONES.md
+/docs/PHONE_TESTS.md
+/docs/PROGRESS.md
+/docs/REVIEW_CHECKLIST.md
+/docs/SIGNING.md
+/docs/TESTING_REMINDERS.md
+/docs/THREAT_MODEL.md
+/docs/USER_STORIES.md
+/docs/mcp.md
+/docs/audit/
+/docs/licensing/
+/docs/phone-results/
+/docs/plans/
+/docs/qa/
+/docs/research/
+/docs/review/
